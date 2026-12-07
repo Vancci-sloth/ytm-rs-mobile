@@ -11,6 +11,10 @@ pub enum Event {
     OpenUrl { url: String },
     /// The lyrics need a Cloudflare Turnstile token: answer with `turnstile_token`.
     TurnstileNeeded,
+    /// Show a sign-in page (`android/login.rs`): `start` in a WebView titled `title`,
+    /// telling `sign_in_page` each page that loads; once it says so, or when it closes,
+    /// `sign_in_closed`. `home` is the site whose cookies it hands over.
+    SignIn { title: String, start: String, home: String },
     /// A backend response, as JSON (`{"type": …, …}`), shaped like `backend::Resp`.
     Response { json: String },
     /// An audio engine event, as JSON, shaped like `audio::AudioEvent`.
@@ -39,6 +43,7 @@ pub(crate) fn emit(event: Event) {
         Event::Media { .. } => "media",
         Event::Content { .. } => "content",
         Event::TurnstileNeeded => "turnstile",
+        Event::SignIn { .. } => "sign in",
     });
     let listener = LISTENER.lock().unwrap().clone();
     match listener {
@@ -204,6 +209,20 @@ pub fn turnstile_token(token: Option<String>, error: Option<String>) {
     crate::turnstile::answer(token.ok_or_else(|| error.unwrap_or_else(|| "cancelled".into())));
 }
 
+/// A page finished loading in the sign-in page (`Event::SignIn`): its `url`, and the
+/// `Cookie` header the browser would send to the site's `home`. Whether it's over: the
+/// page closes then, without `sign_in_closed`.
+#[uniffi::export]
+pub fn sign_in_page(url: String, cookies: String) -> bool {
+    crate::login::page_loaded(&url, &cookies)
+}
+
+/// The sign-in page closed before it was over, or couldn't show (`error`).
+#[uniffi::export]
+pub fn sign_in_closed(error: Option<String>) {
+    crate::login::closed(error);
+}
+
 /// A translated interface string, by its id in `locales/` (the desktop's `tr!`).
 #[uniffi::export]
 pub fn tr(id: String) -> String {
@@ -324,6 +343,13 @@ pub fn content_act(json: String) -> Result<String, CoreError> {
         })?;
     }
     Ok(serde_json::json!({ "copy": out.copy }).to_string())
+}
+
+/// The account, as JSON: `{signedIn, signingIn, name, avatar, revision}` (read again on
+/// `Event::Content`).
+#[uniffi::export]
+pub fn account() -> Result<String, CoreError> {
+    Ok(core()?.content.lock().unwrap().account().to_string())
 }
 
 /// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from

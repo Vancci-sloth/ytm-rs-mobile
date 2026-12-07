@@ -38,6 +38,7 @@ export const I = {
   DISC_3: '\u{e494}',
   CHECK: '\u{e06c}',
   UPLOAD: '\u{e19e}',
+  LOG_OUT: '\u{e10e}',
   LINK: '\u{e102}',
   COPY: '\u{e09e}',
   DOWNLOAD: '\u{e0b2}',

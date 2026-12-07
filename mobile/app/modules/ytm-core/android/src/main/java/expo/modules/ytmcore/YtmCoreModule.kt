@@ -128,6 +128,10 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.contentAct(json)
     }
 
+    Function("account") {
+      uniffi.ytm_mobile.account()
+    }
+
     Function("menu") { json: String ->
       uniffi.ytm_mobile.menu(json)
     }

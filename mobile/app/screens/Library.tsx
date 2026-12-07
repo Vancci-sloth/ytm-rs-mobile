@@ -1,13 +1,17 @@
 // Library (`pages::library`): its tabs as chips, swapped in place (not a page of the way
-// back). Signed out, every tab but Downloads asks to sign in, as the desktop's does; the
-// account's tabs come with signing in (docs/mobile/PLAN.md, milestone 8), Downloads with
-// milestone 10.
-import { View } from 'react-native';
-import { go, shell, tr, useContent, type LibTab, type Page } from '../core';
+// back). Signed out, every tab but Downloads asks to sign in, as the desktop's does.
+// Signed in: Liked songs and Songs are lists like a playlist, History and Uploads their
+// songs, the rest the account's cards. Downloads come with milestone 10, and so does
+// uploading (a phone picks files where the desktop drops them).
+import { View, useWindowDimensions } from 'react-native';
+import { act, go, shell, tr, usePlayer, useContent, type Card as CardData, type LibTab, type Page } from '../core';
 import { Arrive, ArriveGroup } from '../ui/arrive';
+import { Card } from '../ui/Card';
 import { Chip, Pill } from '../ui/controls';
 import { I } from '../ui/icon';
-import { useCardWidth } from '../ui/Shelf';
+import { openItems } from '../ui/Menu';
+import { GUTTER, useCardWidth } from '../ui/Shelf';
+import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
 import { Note, PageScroll, PageTitle, Placeholder } from './common';
 
 /** `LibTab::ALL`, with their names (Podcasts only while podcasts are shown: Settings, milestone 9). */
@@ -22,13 +26,13 @@ const TABS: [LibTab, string][] = [
   ['Downloads', 'settings-downloads'],
 ];
 
-export function Library({ tab }: { tab: LibTab }) {
+/** The account's cards (Playlists, Albums, Artists, Podcasts), in the order sorted. */
+type CardsData = { cards: CardData[]; sort: ListData['sort'] };
+
+function Head({ tab }: { tab: LibTab }) {
   const page: Page = { kind: 'Library', id: tab };
-  const view = useContent(page);
-  const card = useCardWidth();
-  const signedIn = view.state.signedIn;
   return (
-    <PageScroll>
+    <>
       <PageTitle text={tr('nav-library')} />
       <View style={{ height: 12 }} />
       <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
@@ -39,16 +43,111 @@ export function Library({ tab }: { tab: LibTab }) {
         ))}
       </ArriveGroup>
       <View style={{ height: 12 }} />
+    </>
+  );
+}
+
+/** The cards, side by side as many to a line as fit (`horizontal_wrapped`, 20 by 22 apart). */
+function Grid({ cards }: { cards: CardData[] }) {
+  const { width } = useWindowDimensions();
+  const card = useCardWidth();
+  const room = width - 2 * GUTTER;
+  const cols = Math.max(2, Math.floor((room + 20) / (card + 20)));
+  const w = Math.floor((room - 20 * (cols - 1)) / cols);
+  return (
+    <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 22 }}>
+      {cards.map((c, k) => (
+        <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={16}>
+          <Card card={c} width={w} />
+        </Arrive>
+      ))}
+    </ArriveGroup>
+  );
+}
+
+function SortPill({ sort }: { sort: ListData['sort'] }) {
+  if (!sort.options.length) return null;
+  return (
+    <Pill
+      label={sort.label}
+      onPress={(e) =>
+        openItems(
+          sort.options.map((o) => ({ glyph: o.on ? 'CHECK' : null, label: o.label, act: { type: 'Sort', sort: o.key }, choice: true })),
+          e.nativeEvent.pageX,
+          e.nativeEvent.pageY,
+        )
+      }
+    />
+  );
+}
+
+/** Liked songs and Songs: Play and Shuffle, find and sort, then the songs. */
+function Songs({ tab, d }: { tab: LibTab; d: ListData }) {
+  const p = usePlayer();
+  const header = (
+    <View>
+      <Head tab={tab} />
+      {d.tracks.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          <PlayPill p={p} target={d.target} tracks={d.tracks} sorted={d.sorted} />
+          <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} />
+        </View>
+      ) : null}
+      <FindTools d={d} />
+      <View style={{ height: 10 }} />
+    </View>
+  );
+  return <TrackList d={d} header={header} footer={d.complete && !d.tracks.length ? <Note text={tr('nav-empty')} top={20} /> : null} />;
+}
+
+/** History and Uploads: their songs, found and sorted. Uploads can be shuffled. */
+function Listed({ tab, d }: { tab: LibTab; d: SongsData }) {
+  const header = (
+    <View>
+      <Head tab={tab} />
+      {tab === 'Uploads' && d.tracks.length ? (
+        <View style={{ flexDirection: 'row' }}>
+          <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} />
+        </View>
+      ) : null}
+      <FindTools d={d} />
+      <View style={{ height: 10 }} />
+    </View>
+  );
+  return <TrackList d={d} header={header} footer={tab === 'Uploads' && !d.tracks.length ? <Note text={tr('nav-no-uploads')} top={20} /> : null} />;
+}
+
+export function Library({ tab }: { tab: LibTab }) {
+  const page: Page = { kind: 'Library', id: tab };
+  const view = useContent(page);
+  const card = useCardWidth();
+  const signedIn = view.state.signedIn;
+  if (signedIn && view.data && (tab === 'Songs' || tab === 'Saved')) return <Songs tab={tab} d={view.data as ListData} />;
+  if (signedIn && view.data && (tab === 'History' || tab === 'Uploads')) return <Listed tab={tab} d={view.data as SongsData} />;
+  const cards = signedIn ? (view.data as CardsData | null) : null;
+  return (
+    <PageScroll>
+      <Head tab={tab} />
       {!signedIn && tab !== 'Downloads' ? (
         <View style={{ alignItems: 'flex-start' }}>
           <Note text={tr('nav-library-sign-in')} top={10} />
           <View style={{ height: 12 }} />
-          <Pill label={tr('settings-sign-in-with-google')} glyph={I.CIRCLE_USER} primary onPress={() => go({ kind: 'Settings' })} />
+          <Pill label={tr('settings-sign-in-with-google')} glyph={I.CIRCLE_USER} primary onPress={() => act({ type: 'SignIn' })} />
         </View>
       ) : tab === 'Downloads' ? (
         <Note text={tr('nav-no-downloads')} top={20} />
+      ) : cards ? (
+        <>
+          {cards.cards.length ? (
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+              <SortPill sort={cards.sort} />
+            </View>
+          ) : null}
+          <View style={{ height: 14 }} />
+          <Grid cards={cards.cards} />
+        </>
       ) : (
-        <Placeholder state={view.state} rows={2} card={card} />
+        <Placeholder state={view.state} rows={tab === 'Songs' || tab === 'Saved' || tab === 'History' || tab === 'Uploads' ? 1 : 2} card={card} />
       )}
     </PageScroll>
   );

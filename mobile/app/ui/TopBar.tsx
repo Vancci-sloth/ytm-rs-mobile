@@ -2,10 +2,11 @@
 // logo (the sidebar's), then search and the account. Forward has no
 // button: the way forward is kept, as the desktop keeps it, but a phone has no gesture
 // for it.
-import { Pressable, Text, View } from 'react-native';
+import { Image, Pressable, Text, View } from 'react-native';
 import { Triangle } from './shapes';
-import { go, shell, tr, useShell, type Page } from '../core';
+import { go, shell, tr, useAccount, useShell, type Page } from '../core';
 import { useTheme } from '../theme';
+import { css, lerpColor, parse } from '../theme/color';
 import { I, Icon } from './icon';
 
 export const TOP_H = 56;
@@ -43,6 +44,39 @@ function Button({ glyph, label, onPress }: { glyph: string; label: string; onPre
   );
 }
 
+/** The account button (`shell::account_button`): signed in, the account's picture on a
+ * disc of the accent darkened, or its name's first letter; signed out, a person on glass.
+ * It opens Settings › Account. */
+function AccountButton() {
+  const t = useTheme();
+  const a = useAccount();
+  const r = 18;
+  const initial = a.name ? [...a.name][0] : '?';
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={tr('settings-account')} onPress={() => go({ kind: 'Settings' })} hitSlop={4} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: 2 * r,
+          height: 2 * r,
+          borderRadius: r,
+          overflow: 'hidden',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: a.signedIn ? css(lerpColor(parse(t.color.accent), [0, 0, 0, 255], 0.35)) : t.glass(0.12),
+        }}
+      >
+        {!a.signedIn ? (
+          <Icon glyph={I.USER} size={18} color={t.color.textDim} />
+        ) : a.avatar ? (
+          <Image source={{ uri: a.avatar }} style={{ width: 2 * r, height: 2 * r }} />
+        ) : (
+          <Text style={[t.font('bold', 16), { color: '#ffffff' }]}>{initial}</Text>
+        )}
+      </View>
+    </Pressable>
+  );
+}
+
 export function TopBar() {
   const t = useTheme();
   const frame = useShell();
@@ -67,7 +101,7 @@ export function TopBar() {
       {frame.settingsOpen ? null : (
         <>
           <Button glyph={I.SEARCH} label={tr('nav-search-music')} onPress={() => go({ kind: 'Search', id: '' })} />
-          <Button glyph={I.CIRCLE_USER} label={tr('settings-account')} onPress={() => go({ kind: 'Settings' })} />
+          <AccountButton />
         </>
       )}
     </View>

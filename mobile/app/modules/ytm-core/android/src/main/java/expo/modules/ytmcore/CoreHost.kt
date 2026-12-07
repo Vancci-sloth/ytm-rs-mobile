@@ -23,6 +23,7 @@ object CoreHost {
   private val main = Handler(Looper.getMainLooper())
   private var started = false
   private var controller: ListenableFuture<MediaController>? = null
+  private var appContext: Context? = null
 
   /** The JavaScript side's listener (YtmCoreModule), while the app's React instance lives. */
   @Volatile var js: ((Map<String, Any?>) -> Unit)? = null
@@ -41,6 +42,12 @@ object CoreHost {
         }
         return
       }
+      // A sign-in page: the app's own WebView, over whatever shows.
+      if (event is Event.SignIn) {
+        val context = appContext ?: return
+        main.post { SignInActivity.open(context, event.title, event.start, event.home) }
+        return
+      }
       val body: Map<String, Any?> = when (event) {
         is Event.OpenUrl -> mapOf("kind" to "openUrl", "url" to event.url)
         is Event.TurnstileNeeded -> mapOf("kind" to "turnstileNeeded")
@@ -48,7 +55,7 @@ object CoreHost {
         is Event.Audio -> mapOf("kind" to "audio", "json" to event.json)
         is Event.Player -> mapOf("kind" to "player", "json" to event.json)
         is Event.Content -> mapOf("kind" to "content", "revision" to event.revision.toLong())
-        is Event.Media -> return
+        is Event.Media, is Event.SignIn -> return
       }
       // The React instance may be going away (the activity closed while music plays on).
       try {
@@ -63,6 +70,7 @@ object CoreHost {
   @Synchronized
   fun start(context: Context, language: String = "") {
     val app = context.applicationContext
+    appContext = app
     if (!started) {
       CoreNative.initAndroidContext(app)
       started = true

@@ -179,6 +179,18 @@ function readContent(key: string): Content<any> {
   return v.view;
 }
 
+/** The account (mobile/rust/src/content.rs, `account`): signed in, the sign-in page open,
+ * its name and picture. */
+export type Account = { signedIn: boolean; signingIn: boolean; name: string | null; avatar: string | null };
+
+let accountView: { revision: number; view: Account } | null = null;
+function readAccount(): Account {
+  const revision = revisions.get();
+  if (!accountView || accountView.revision !== revision) accountView = { revision, view: JSON.parse(YtmCore.account()) };
+  return accountView.view;
+}
+export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAccount);
+
 export const usePlayer = () => useSyncExternalStore(players.subscribe, players.get);
 export const useShell = () => useSyncExternalStore(shells.subscribe, shells.get);
 export const useToast = () => useSyncExternalStore(toasts.subscribe, toasts.get);

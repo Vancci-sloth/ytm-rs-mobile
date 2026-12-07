@@ -54,6 +54,7 @@ mod shared {
     pub mod scrobble_tests;
     pub mod scene;
     pub mod shader;
+    pub mod signin;
     pub mod sponsorblock;
     pub mod stream;
     pub mod theme;
@@ -70,6 +71,7 @@ mod shared {
         pub mod karaoke;
         pub mod loader;
         pub mod lyric_prefs;
+        pub mod saved;
         /// The desktop's middle-click autoscroll, which a phone hasn't: no scroll is its probe.
         pub mod autoscroll {
             pub(super) fn probing(_: &egui::Context) -> bool {

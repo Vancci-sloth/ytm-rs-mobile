@@ -6,12 +6,15 @@
 //! act (`act`, shaped like the desktop's `ui::Action`).
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::api::{Event, emit};
-use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Req, Resp, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, Req, Resp, SearchResults, SearchSection, compact};
 use crate::find::{ListFind, Sort, sort_options};
 use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start};
 use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, shelf_title};
@@ -29,6 +32,28 @@ const ONLINE_WAIT_MOST: Duration = Duration::from_secs(60);
 const HOME_MORE_FORGOTTEN: Duration = Duration::from_secs(20);
 /// Quick picks grows by at most this many songs (`responses.rs`, `QuickPicksMore`).
 const MORE_PICKS: usize = 24;
+/// Last launch's name, picture and playlists, kept in the data folder (the desktop's
+/// `account_cache`).
+const ACCOUNT_CACHE: &str = "account.json";
+
+/// Counts changes to the pages, for the app to know a page may have changed: also from
+/// outside the pages' lock (a sign-in page closing).
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Tell the app its page may have changed.
+fn changed() {
+    let revision = REVISION.fetch_add(1, Ordering::Relaxed) + 1;
+    emit(Event::Content { revision });
+}
+
+/// The signed-in account as the app shows it: its name and picture, and its playlists
+/// (the desktop's sidebar), as last launch left them until the account says.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AccountCache {
+    name: Option<String>,
+    avatar: Option<String>,
+    playlists: Vec<Card>,
+}
 
 /// Home's feed (the desktop's `HomeState`).
 struct HomeState {
@@ -45,6 +70,15 @@ struct HomeState {
 pub(crate) struct Content {
     backend: Backend,
     logged_in: bool,
+    /// The sign-in page is open (`App::signing_in`).
+    signing_in: Arc<AtomicBool>,
+    account_name: Option<String>,
+    account_avatar: Option<String>,
+    /// Last launch's playlists, until the library comes (`sidebar_cache`).
+    playlists_cache: Option<Vec<Card>>,
+    library: Option<Library>,
+    history: Option<Vec<Track>>,
+    uploads: Option<Vec<Track>>,
     page: Page,
     /// Numbers the page loads (`Backend::request_load`): only the page's own failure fails it.
     loads: u64,
@@ -74,8 +108,6 @@ pub(crate) struct Content {
     /// Play next / Add to queue of a card, waiting for its songs.
     queue_pending: Vec<(Target, bool)>,
     hl: &'static str,
-    /// Counts changes, for the app to know a page may have changed.
-    revision: u64,
 }
 
 /// What an act asks of the frame around the pages.
@@ -175,9 +207,28 @@ fn divider() -> Value {
 impl Content {
     pub(crate) fn new(backend: Backend, page: Page) -> Self {
         let logged_in = backend.is_logged_in();
+        crate::ui::saved::reset(logged_in);
+        // Last launch's name, picture and playlists, so they show at once; the account and
+        // the library replace them when they come.
+        let cache = logged_in.then(|| std::fs::read(account_cache(&backend)).ok().and_then(|b| serde_json::from_slice::<AccountCache>(&b).ok())).flatten().unwrap_or_default();
+        if logged_in {
+            // Opening on the Library asks for it, as visiting the page does.
+            if !matches!(page, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts)) {
+                backend.request(Req::Library);
+            }
+            backend.request(Req::Account);
+            backend.warm_signed_in();
+        }
         Self {
             backend,
             logged_in,
+            signing_in: Arc::new(AtomicBool::new(false)),
+            account_name: cache.name,
+            account_avatar: cache.avatar,
+            playlists_cache: Some(cache.playlists).filter(|p| !p.is_empty()),
+            library: None,
+            history: None,
+            uploads: None,
             page,
             loads: 0,
             page_load: 0,
@@ -200,14 +251,121 @@ impl Content {
             play_pending: None,
             queue_pending: Vec::new(),
             hl: crate::locale::Locale::from_codes(None, None).hl,
-            revision: 0,
         }
     }
 
     /// Tell the app its page may have changed.
     fn changed(&mut self) {
-        self.revision += 1;
-        emit(Event::Content { revision: self.revision });
+        changed();
+    }
+
+    /// The account, for the top bar and Settings › Account, as JSON: `{signedIn,
+    /// signingIn, name, avatar}`.
+    pub(crate) fn account(&self) -> Value {
+        json!({
+            "signedIn": self.logged_in,
+            "signingIn": self.signing_in.load(Ordering::Relaxed),
+            "name": self.account_name,
+            "avatar": self.account_avatar,
+            "revision": REVISION.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Keep the account as it shows now for the next launch (signed out, nothing).
+    fn store_account(&self) {
+        let path = account_cache(&self.backend);
+        let cache = self.logged_in.then(|| AccountCache {
+            name: self.account_name.clone(),
+            avatar: self.account_avatar.clone(),
+            playlists: self.library.as_ref().map(|l| l.playlists.clone()).or_else(|| self.playlists_cache.clone()).unwrap_or_default(),
+        });
+        let write = match cache.and_then(|c| serde_json::to_vec(&c).ok()) {
+            Some(bytes) => std::fs::write(&path, bytes),
+            None => std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        };
+        if let Err(e) = write {
+            log::warn!("couldn't keep the account: {e}");
+        }
+    }
+
+    /// Open the Google sign-in page, once (`App::start_sign_in`).
+    fn start_sign_in(&self) {
+        if self.signing_in.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (backend, busy) = (self.backend.clone(), self.signing_in.clone());
+        crate::login::spawn(crate::login::Site::Google, self.backend.login_profile(), move |outcome| {
+            match outcome {
+                crate::login::Outcome::Cookie(c) => backend.request(Req::SetCookie(c)),
+                crate::login::Outcome::Cancelled => {}
+                crate::login::Outcome::Failed(e) => backend.report_error(crate::tr!("login-failed", error = e.as_str()).to_owned()),
+            }
+            busy.store(false, Ordering::Relaxed);
+            changed();
+        });
+    }
+
+    /// Signed in or out (`responses::on_logged_in`): what was the last account's goes, and
+    /// what's shown is asked for again as this one's.
+    fn on_logged_in(&mut self, v: bool, play: &Play) {
+        self.logged_in = v;
+        crate::ui::saved::reset(v);
+        self.account_name = None;
+        self.account_avatar = None;
+        self.playlists_cache = None;
+        self.library = None;
+        self.history = None;
+        self.uploads = None;
+        // Whether it's subscribed is this account's (or channel's) to say.
+        self.artist = None;
+        // Your own playlists show differently (and private ones not at all) to another
+        // account, and its likes aren't this one's.
+        self.lists.clear();
+        self.lists.edits = Default::default();
+        // What the queue was started from was the last account's: its Liked Music isn't
+        // this one's, which has the same id.
+        play.with(|p| p.queue.fill = None);
+        play.set_source(None);
+        self.play_pending = None;
+        self.queue_pending.clear();
+        // History and Uploads went above: asked for again with a new load, so the page
+        // waits for this account's and its failure shows.
+        if self.page_list().is_some() || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads)) {
+            self.refresh();
+        }
+        self.home = None;
+        self.home_loading = true;
+        self.home_mood = false;
+        self.request_home(None);
+        if v {
+            self.backend.request(Req::Library);
+            self.backend.request(Req::Account);
+        }
+        self.store_account();
+        toast(if v { crate::tr!("status-signed-in") } else { crate::tr!("status-signed-out") });
+    }
+
+    fn on_library(&mut self, mut l: Library) {
+        // A half that didn't load keeps what was shown (or last launch's), rather than
+        // emptying it.
+        if l.playlists_failed {
+            l.playlists = self.library.as_ref().map(|o| o.playlists.clone()).or_else(|| self.playlists_cache.clone()).unwrap_or_default();
+        }
+        if l.albums_failed {
+            l.albums = self.library.as_ref().map(|o| o.albums.clone()).unwrap_or_default();
+        }
+        if l.artists_failed {
+            l.artists = self.library.as_ref().map(|o| o.artists.clone()).unwrap_or_default();
+        }
+        crate::ui::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
+            Target::Album(id) => Some(id.as_str()),
+            _ => None,
+        }));
+        self.library = Some(l);
+        if matches!(self.page, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts)) {
+            self.loading = false;
+        }
+        self.store_account();
     }
 
     fn next_load(&mut self) -> u64 {
@@ -276,6 +434,9 @@ impl Content {
             Page::Library(LibTab::Songs) => self.lists.get(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.lists.get(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
+            Page::Library(LibTab::History) => self.history.is_some(),
+            Page::Library(LibTab::Uploads) => self.uploads.is_some(),
+            Page::Library(_) => self.library.is_some(),
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
@@ -490,7 +651,23 @@ impl Content {
                 }
                 return;
             }
-            Resp::LoggedIn(v) => self.logged_in = v,
+            Resp::LoggedIn(v) => self.on_logged_in(v, play),
+            Resp::Account { name, photo } => {
+                self.account_name = name.or(self.account_name.take());
+                self.account_avatar = photo.or(self.account_avatar.take());
+                self.store_account();
+            }
+            Resp::Library(l) => self.on_library(l),
+            Resp::History(h) => {
+                self.history = Some(h);
+                self.loading = false;
+            }
+            Resp::Uploads(t) => {
+                self.uploads = Some(t);
+                if self.page == Page::Library(LibTab::Uploads) {
+                    self.loading = false;
+                }
+            }
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), Some(load), true),
@@ -524,6 +701,10 @@ impl Content {
         // The feed marks the active mood itself; the bar stays when it sends no chips.
         if chips.is_empty() {
             chips = self.home.as_ref().map(|h| h.chips.clone()).unwrap_or_default();
+        }
+        // Until the account answers (Req::Account).
+        if self.account_avatar.is_none() {
+            self.account_avatar = page.shelves.iter().find(|s| s.own).and_then(|s| s.strap_thumb.clone());
         }
         self.home = Some(HomeState { chips, shelves: page.shelves, continuation: page.continuation, loading_more: None, picks_loading: false, picks_expanded: false });
         self.home_loading = false;
@@ -841,6 +1022,8 @@ impl Content {
             "AddToPlaylist" if !self.logged_in => toast(crate::tr!("status-sign-in-edit")),
             "SaveToLibrary" if !self.logged_in => toast(crate::tr!("status-sign-in-save")),
             "Subscribe" if !self.logged_in => toast(crate::tr!("status-sign-in-subscribe")),
+            "SignIn" => self.start_sign_in(),
+            "SignOut" => self.backend.request(Req::Logout),
             "HomeChip" => {
                 let params = v.get("params").and_then(Value::as_str).map(str::to_owned);
                 if let Some(h) = &mut self.home {
@@ -1020,13 +1203,43 @@ impl Content {
             Page::Album(id) | Page::Playlist(id) => self.list_view(page, id, hide),
             Page::Library(LibTab::Songs) => self.list_view(page, LIKED_MUSIC, hide),
             Page::Library(LibTab::Saved) => self.list_view(page, LIBRARY_SONGS, hide),
+            Page::Library(LibTab::History) => match self.history.clone() {
+                None => Value::Null,
+                Some(h) => self.songs_view(page, &h, hide),
+            },
+            Page::Library(LibTab::Uploads) => match self.uploads.clone() {
+                None => Value::Null,
+                Some(u) => self.songs_view(page, &u, hide),
+            },
+            Page::Library(tab @ (LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts)) => match &self.library {
+                None => Value::Null,
+                Some(l) => {
+                    let list = match tab {
+                        LibTab::Playlists => &l.playlists,
+                        LibTab::Albums => &l.albums,
+                        LibTab::Artists => &l.artists,
+                        _ => &l.podcasts,
+                    };
+                    let list = cards(list);
+                    let order = self.find.cards(page, &list);
+                    let (sort, label, options) = self.sort_of(page, false);
+                    json!({
+                        "cards": order.iter().map(|&i| &list[i]).collect::<Vec<_>>(),
+                        "newPlaylist": *tab == LibTab::Playlists,
+                        "sort": json!({
+                            "label": label,
+                            "options": options.iter().filter(|_| !list.is_empty()).map(|(s, name)| json!({ "key": sort_key(*s), "label": name, "on": *s == sort })).collect::<Vec<_>>(),
+                        }),
+                    })
+                }
+            },
             Page::Artist(id) => match self.artist.as_ref().filter(|a| &a.id == id) {
                 None => Value::Null,
                 Some(a) => artist_view(a, &shows, &cards),
             },
             _ => Value::Null,
         };
-        json!({ "state": state, "data": body, "revision": self.revision })
+        json!({ "state": state, "data": body, "revision": REVISION.load(Ordering::Relaxed) })
     }
 
     fn home_view(&self, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
@@ -1078,6 +1291,46 @@ impl Content {
         out
     }
 
+    /// The page's sort, its pill's label and what it offers (nothing while the list is
+    /// still coming in: it keeps its own order then).
+    fn sort_of(&self, page: &Page, receiving: bool) -> (Sort, String, Vec<(Sort, &'static str)>) {
+        let sort = self.find.sort(page);
+        let options = if receiving { Vec::new() } else { sort_options(page) };
+        let label = match options.iter().find(|(s, _)| *s == sort) {
+            Some((s, name)) if *s != Sort::Default => crate::tr!("ui-sort-by", name = *name),
+            _ => crate::tr!("ui-sort").to_owned(),
+        };
+        (sort, label, options)
+    }
+
+    /// Songs a Library tab lists that aren't a playlist (History, Uploads), as a list's
+    /// songs show: found and sorted the same way.
+    fn songs_view(&mut self, page: &Page, tracks: &[Track], hide: bool) -> Value {
+        self.find.hide_explicit = hide;
+        self.find.hold(page, false);
+        let find_total = self.find.shown(page, tracks);
+        let query = self.find.query(page).to_owned();
+        let shown = self.find.rows(page, tracks);
+        let sorted = self.find.sorted(page, tracks);
+        let (sort, sort_label, options) = self.sort_of(page, false);
+        json!({
+            "tracks": rows(tracks),
+            "isAlbum": false,
+            "complete": true,
+            "receiving": false,
+            "shown": shown,
+            "sorted": sorted,
+            "find": find_total.map(|total| json!({
+                "query": query,
+                "count": shown.as_ref().filter(|_| !query.trim().is_empty()).map(|s| crate::tr!("ui-find-count", found = s.len(), total = total)),
+            })),
+            "sort": json!({
+                "label": sort_label,
+                "options": options.iter().map(|(s, name)| json!({ "key": sort_key(*s), "label": name, "on": *s == sort })).collect::<Vec<_>>(),
+            }),
+        })
+    }
+
     fn list_view(&mut self, page: &Page, id: &str, hide: bool) -> Value {
         self.find.hide_explicit = hide;
         let Some(o) = self.lists.get(id) else { return Value::Null };
@@ -1088,13 +1341,8 @@ impl Content {
         let find_total = self.find.shown(page, &c.tracks);
         let query = self.find.query(page).to_owned();
         let shown = self.find.rows(page, &c.tracks);
-        let sort = self.find.sort(page);
         let sorted = self.find.sorted(page, &c.tracks);
-        let options = if receiving { Vec::new() } else { sort_options(page) };
-        let sort_label = match options.iter().find(|(s, _)| *s == sort) {
-            Some((s, name)) if *s != Sort::Default => crate::tr!("ui-sort-by", name = *name),
-            _ => crate::tr!("ui-sort").to_owned(),
-        };
+        let (sort, sort_label, options) = self.sort_of(page, receiving);
         let total: u32 = c.tracks.iter().filter_map(|t| t.duration).sum();
         let stats = (total > 0).then(|| format!("{} • {}", c.item_count(c.tracks.len() as u64), crate::tr!("transfer-minutes", count = total / 60)));
         let kind = if c.is_album {
@@ -1153,6 +1401,10 @@ impl Content {
             }),
         })
     }
+}
+
+fn account_cache(backend: &Backend) -> PathBuf {
+    backend.data_dir().join(ACCOUNT_CACHE)
 }
 
 /// Songs for the queue, after the one playing (`next`) or at its end; nothing playing,

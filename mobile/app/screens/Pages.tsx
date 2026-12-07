@@ -1,6 +1,6 @@
 // The page shown, by the frame's page (mobile/rust/src/shell.rs). What each shows is the
-// core's (mobile/rust/src/content.rs); Settings and Listen together come with their
-// milestones (docs/mobile/PLAN.md), and are their frame until then.
+// core's (mobile/rust/src/content.rs); Listen together comes with its milestone
+// (docs/mobile/PLAN.md), and is its frame until then. Settings shows its Account so far.
 import { Fragment } from 'react';
 import { RefreshControl, ScrollView } from 'react-native';
 import { go, useShell, type Page } from '../core';
@@ -10,6 +10,7 @@ import { Collection } from './Collection';
 import { Explore, Home, Mood } from './Home';
 import { Library } from './Library';
 import { Search } from './Search';
+import { Settings } from './Settings';
 
 /** A page still to come: its frame, and pulling it down reloads it as the tab tapped again does. */
 function Empty({ page }: { page: Page }) {
@@ -26,7 +27,7 @@ function Empty({ page }: { page: Page }) {
  * things arriving again), even from one album to another. */
 export function PageView() {
   const frame = useShell();
-  if (frame.settingsOpen) return <Empty page={{ kind: 'Settings' }} />;
+  if (frame.settingsOpen) return <Settings />;
   return <Fragment key={frame.visits}>{pageOf(frame.page)}</Fragment>;
 }
 

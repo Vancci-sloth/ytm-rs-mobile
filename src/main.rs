@@ -36,6 +36,7 @@ mod scrobble_store;
 #[cfg(test)]
 mod scrobble_tests;
 mod login;
+mod signin;
 mod link;
 mod listenbrainz;
 mod locale;

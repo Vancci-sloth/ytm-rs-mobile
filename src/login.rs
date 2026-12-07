@@ -16,59 +16,14 @@ use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::WindowBuilder;
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
-/// Which sign-in.
-#[derive(Clone, Copy)]
-pub enum Site {
-    /// youtube.com, for YouTube Music.
-    Google,
-    /// open.spotify.com, for the Spotify transfer.
-    Spotify,
-}
+pub use crate::signin::{Outcome, Site};
 
-impl Site {
-    fn flag(self) -> &'static str {
-        match self {
-            Site::Google => FLAG,
-            Site::Spotify => SPOTIFY_FLAG,
-        }
+/// The command-line flag that makes the binary run `site`'s sign-in window.
+fn flag(site: Site) -> &'static str {
+    match site {
+        Site::Google => FLAG,
+        Site::Spotify => SPOTIFY_FLAG,
     }
-
-    fn title(self) -> &'static str {
-        match self {
-            Site::Google => crate::tr!("login-youtube"),
-            Site::Spotify => crate::tr!("transfer-sign-in-spotify"),
-        }
-    }
-
-    fn start(self) -> &'static str {
-        match self {
-            Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
-            Site::Spotify => "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
-        }
-    }
-
-    /// Where the flow lands once signed in.
-    fn home(self) -> &'static str {
-        match self {
-            Site::Google => "https://music.youtube.com/",
-            Site::Spotify => "https://open.spotify.com/",
-        }
-    }
-
-    /// The cookie that only a signed-in session has.
-    fn session_cookie(self) -> &'static str {
-        match self {
-            Site::Google => "SAPISID",
-            Site::Spotify => "sp_dc",
-        }
-    }
-}
-
-pub enum Outcome {
-    /// Google: the `Cookie` header value for youtube.com. Spotify: the `sp_dc` cookie's value.
-    Cookie(String),
-    Cancelled,
-    Failed(String),
 }
 
 /// Safari's user agent (macOS always reports 10_15_7 here, whatever the version).
@@ -88,7 +43,7 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
                 let mut cmd = std::process::Command::new(exe);
                 crate::proxy::pass_to(&mut cmd);
                 webkit_env(&mut cmd);
-                cmd.arg(site.flag())
+                cmd.arg(flag(site))
                     .arg(&profile_dir)
                     .arg(crate::i18n::current())
                     .stdin(std::process::Stdio::null())
@@ -339,13 +294,9 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
         match event {
             Event::UserEvent(()) => match cookies_for(&webview, site.home()) {
                 Ok(cookies) => {
-                    // Landing there while signed out also fires this; only a signed-in
-                    // session has the session cookie (SAPISID, sp_dc).
-                    if let Some(c) = cookies.iter().find(|c| c.name() == site.session_cookie()) {
-                        outcome = Outcome::Cookie(match site {
-                            Site::Spotify => c.value().to_owned(),
-                            Site::Google => cookies.iter().map(|c| format!("{}={}", c.name(), c.value())).collect::<Vec<_>>().join("; "),
-                        });
+                    // Landing there while signed out also fires this.
+                    if let Some(c) = site.signed_in(cookies.iter().map(|c| (c.name(), c.value()))) {
+                        outcome = Outcome::Cookie(c);
                         *flow = ControlFlow::Exit;
                     }
                 }

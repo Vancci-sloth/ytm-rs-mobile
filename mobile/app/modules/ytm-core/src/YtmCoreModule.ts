@@ -51,6 +51,8 @@ declare class YtmCoreModule extends NativeModule<Events> {
   content(page: string): string;
   /** Something tapped on a page, shaped like the desktop's `ui::Action`; answers `{ copy }`. */
   contentAct(json: string): string;
+  /** The account, as JSON: `{ signedIn, signingIn, name, avatar, revision }`. */
+  account(): string;
   /** A song's (`{ track, album }`) or a card's (`{ card }`) menu, as JSON rows. */
   menu(json: string): string;
   /** Puts text on the clipboard. */

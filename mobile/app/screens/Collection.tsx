@@ -38,6 +38,10 @@ export type ListData = {
   sort: { label: string; options: { key: string; label: string; on: boolean }[] };
 };
 
+/** Songs as a list shows them, found and sorted: an album's or playlist's, or a Library
+ * tab's (History, Uploads). */
+export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'complete' | 'receiving' | 'isAlbum'>;
+
 /** The list's Play: pause or go on while it's what plays; else all of it from the top, in
  * the order it's sorted (`play_pill`, `play_all`). */
 export function PlayPill({ p, target, tracks, sorted }: { p: PlayerState | null; target: Target; tracks: Track[]; sorted?: number[] | null }) {
@@ -106,7 +110,7 @@ function SortPill({ sort }: { sort: ListData['sort'] }) {
 }
 
 /** Find and sort, on a line of their own on a phone: the sort, then the box. */
-export function FindTools({ d }: { d: ListData }) {
+export function FindTools({ d }: { d: Pick<ListData, 'find' | 'sort'> }) {
   if (!d.find && !d.sort.options.length) return null;
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
@@ -199,7 +203,7 @@ function Header({ d }: { d: ListData }) {
 
 /** The songs of a list (`pages::list`): a tap plays the list from there, or what's shown of it
  * once it's narrowed or sorted. */
-export function TrackList({ d, header, footer }: { d: ListData; header: ReactNode; footer?: ReactNode }) {
+export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNode; footer?: ReactNode }) {
   const t = useTheme();
   const { width } = useWindowDimensions();
   const shown = d.shown ?? d.tracks.map((_, i) => i);
