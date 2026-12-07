@@ -60,8 +60,9 @@ struct Wanted {
 /// What the app hands the drawing thread.
 struct Asked {
     wanted: Wanted,
-    /// Touches since the last frame, as egui takes them.
-    input: Vec<egui::Event>,
+    /// Touches since the last frame, as egui takes them, each with when it came (on
+    /// `Play::now`'s clock).
+    input: Vec<(f64, egui::Event)>,
     /// A finger is down: frames go on, for egui to see a long press.
     touching: bool,
 }
@@ -134,6 +135,7 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetShown(_env: 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageTouch(_env: JNIEnv, _class: JClass, handle: jlong, action: jint, pointer: jint, first: jboolean, x: jfloat, y: jfloat) {
     use egui::{Event, PointerButton, TouchDeviceId, TouchId, TouchPhase};
+    let at = crate::api::play().map_or(f64::NAN, |p| p.now());
     with(handle, |a| {
         let pos = egui::pos2(x, y) / a.wanted.density;
         let phase = match action {
@@ -142,24 +144,27 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageTouch(_env: JNI
             2 => TouchPhase::End,
             _ => TouchPhase::Cancel,
         };
-        a.input.push(Event::Touch { device_id: TouchDeviceId(0), id: TouchId(pointer as u64), phase, pos, force: None });
+        let touch = (at, Event::Touch { device_id: TouchDeviceId(0), id: TouchId(pointer as u64), phase, pos, force: None });
         if first == 0 {
+            a.input.push(touch);
             return;
         }
-        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        let button = |pressed| (at, Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() });
         match phase {
             TouchPhase::Start => {
                 a.touching = true;
-                a.input.extend([Event::PointerMoved(pos), button(true)]);
+                a.input.extend([touch, (at, Event::PointerMoved(pos)), button(true)]);
             }
-            TouchPhase::Move => a.input.push(Event::PointerMoved(pos)),
+            TouchPhase::Move => a.input.extend([touch, (at, Event::PointerMoved(pos))]),
             TouchPhase::End => {
                 a.touching = false;
-                a.input.extend([button(false), Event::PointerGone]);
+                // The finger leaves after egui sees it go up: still on the glass in the pass
+                // that looks for a long press first (`passes`).
+                a.input.extend([button(false), touch, (at, Event::PointerGone)]);
             }
             TouchPhase::Cancel => {
                 a.touching = false;
-                a.input.push(Event::PointerGone);
+                a.input.extend([touch, (at, Event::PointerGone)]);
             }
         }
     });
@@ -248,6 +253,31 @@ struct LyricView {
     song: u64,
 }
 
+/// The touches since the last frame as egui's passes, each with its time: one up to a
+/// finger going down, at the time it did, then one up to it going up, at the time it did,
+/// and the rest now (`passed`: the last pass's). egui tells a tap from a long press by the
+/// times of the passes that see the finger go down and up: a frame slow to come mustn't
+/// make a long press a tap (a jump in the song, on the lyrics). Before a finger goes up a
+/// pass sees it still down at that time, for egui to see the long press it was.
+fn passes(input: Vec<(f64, egui::Event)>, passed: f64, now: f64) -> Vec<(f64, Vec<egui::Event>)> {
+    let mut passes = Vec::new();
+    let (mut events, mut at) = (Vec::new(), passed);
+    for (t, e) in input {
+        if let egui::Event::PointerButton { pressed, .. } = e {
+            at = if t.is_finite() { t.clamp(at, now.max(at)) } else { now.max(at) };
+            if !pressed {
+                passes.push((at, std::mem::take(&mut events)));
+            }
+            events.push(e);
+            passes.push((at, std::mem::take(&mut events)));
+        } else {
+            events.push(e);
+        }
+    }
+    passes.push((now.max(at), events));
+    passes
+}
+
 fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()> {
     let mut wanted = shared.0.lock().unwrap().wanted;
     let gl = Gl::new(window, wanted.size)?;
@@ -261,6 +291,8 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     let mut chrome = None;
     let mut moving = true;
     let mut size = wanted.size;
+    // The time of egui's last pass: a touch is never put before it.
+    let mut passed = 0.0;
     loop {
         let (input, touching) = {
             let (m, cv) = &**shared;
@@ -297,18 +329,24 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             art = Some(state.revision);
         }
         let points = egui::vec2(size.0 as f32, size.1 as f32) / wanted.density;
-        let mut raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, points)),
-            time: Some(now),
-            max_texture_side: Some(painter.max_texture_side()),
-            focused: true,
-            events: input,
-            ..Default::default()
+        let raw = |time: f64, events: Vec<egui::Event>| {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, points)),
+                time: Some(time),
+                max_texture_side: Some(painter.max_texture_side()),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(wanted.density);
+            raw
         };
-        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(wanted.density);
+        let passes = passes(input, passed, now);
+        passed = now;
         let light = kind == Kind::Page && wanted.light;
         let mut fading = false;
         let mut animated = false;
+        let mut menus = Vec::new();
         let out = crate::look::drawing(light, |choices, look| {
             let s = crate::look::scene(choices, look, &state);
             clock.tick(&s, now);
@@ -320,33 +358,44 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                 chrome = Some(this.look);
             }
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), s.accent));
-            ctx.run_ui(raw, |ui| {
-                let p = ui.painter().clone();
-                let screen = ui.max_rect();
-                fading = match kind {
-                    Kind::Page => scene::page(&p, screen, now, &s, &clock, Some(&bg)),
-                    Kind::NowPlaying => {
-                        // Never full screen, and no music video yet (docs/mobile/PLAN.md, 10).
-                        let d = NpDim::new(&s, false, false);
-                        let moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
-                        scene::np_over(&p, screen, &s);
-                        moves
-                    }
-                    Kind::Lyrics => {
-                        if let Some(sung) = &sung {
-                            lyrics(ui, play, &mut lyric, sung, look, s.accent, screen, now);
+            // What the passes before the last changed of the font atlas goes with it.
+            let mut textures = egui::TexturesDelta::default();
+            let mut last = None;
+            for (time, events) in passes {
+                let mut out = ctx.run_ui(raw(time, events), |ui| {
+                    let p = ui.painter().clone();
+                    let screen = ui.max_rect();
+                    fading = match kind {
+                        Kind::Page => scene::page(&p, screen, now, &s, &clock, Some(&bg)),
+                        Kind::NowPlaying => {
+                            // Never full screen, and no music video yet (docs/mobile/PLAN.md, 10).
+                            let d = NpDim::new(&s, false, false);
+                            let moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
+                            scene::np_over(&p, screen, &s);
+                            moves
                         }
-                        false
-                    }
-                };
-            })
+                        Kind::Lyrics => {
+                            if let Some(sung) = &sung {
+                                lyrics(ui, play, &mut lyric, sung, look, s.accent, screen, now);
+                            }
+                            false
+                        }
+                    };
+                });
+                menus.extend(karaoke::menu_asked(&ctx));
+                textures.append(std::mem::take(&mut out.textures_delta));
+                last = Some(out);
+            }
+            let mut out = last.expect("a pass at least");
+            out.textures_delta = textures;
+            out
         });
         moving = fading || animated;
         if kind == Kind::Lyrics {
             // The view asks for frames while it moves (the song, a scroll, the resume pill).
             let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
             moving = touching || delay < IDLE;
-            if let Some(line) = karaoke::menu_asked(&ctx) {
+            for line in menus {
                 let items = crate::content::lyric_menu(play, line);
                 crate::api::emit(crate::api::Event::Player { json: serde_json::json!({ "type": "LyricMenu", "items": items }).to_string() });
             }

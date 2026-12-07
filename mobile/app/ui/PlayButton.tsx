@@ -54,16 +54,17 @@ export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playi
           <Animated.View style={[at, { transform: [{ rotate: s.rotate }] }]}>
             <Arc color={glyph} box={glyphBox} />
           </Animated.View>
-        ) : (
-          <View style={at}>
-            <Animated.View style={{ position: 'absolute', inset: 0, opacity: s.triOpacity, transform: [{ scale: s.triScale }] }}>
-              <Triangle r={8.5} color={glyph} box={glyphBox} />
-            </Animated.View>
-            <Animated.View style={{ position: 'absolute', inset: 0, opacity: s.barOpacity, transform: [{ scale: s.barScale }] }}>
-              <PauseBars r={8} color={glyph} box={glyphBox} />
-            </Animated.View>
-          </View>
-        )}
+        ) : null}
+        {/* Kept while the arc turns, only hidden: drawn again, its animated views would come
+            back as the value stood before the load (the triangle, playing). */}
+        <View style={[at, { opacity: buffering ? 0 : 1 }]}>
+          <Animated.View style={{ position: 'absolute', inset: 0, opacity: s.triOpacity, transform: [{ scale: s.triScale }] }}>
+            <Triangle r={8.5} color={glyph} box={glyphBox} />
+          </Animated.View>
+          <Animated.View style={{ position: 'absolute', inset: 0, opacity: s.barOpacity, transform: [{ scale: s.barScale }] }}>
+            <PauseBars r={8} color={glyph} box={glyphBox} />
+          </Animated.View>
+        </View>
       </Animated.View>
     </Pressable>
   );
