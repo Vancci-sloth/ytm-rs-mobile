@@ -24,6 +24,7 @@ settings-clear = Temizle
 
 settings-signed-in-desc = Google ile oturum açıldı. Ana sayfa akışınız, kitaplığınız ve beğenileriniz bu hesaptan gelir. Windows Kimlik Bilgisi Yöneticisi'nde şifrelenmiş olarak kaydedildi.
 settings-signed-in-desc-system = Google ile oturum açıldı. Ana sayfa akışınız, kitaplığınız ve beğenileriniz bu hesaptan gelir. Sistemin anahtarlığında saklanır; kullanılamazsa yalnızca sizin okuyabileceğiniz bir dosyada.
+settings-signed-in-desc-android = Google ile oturum açıldı. Ana sayfa akışınız, kitaplığınız ve beğenileriniz bu hesaptan gelir. Yalnızca bu uygulamanın okuyabileceği bir dosyada saklanır.
 settings-sign-out = Oturumu kapat
 settings-channel = Kanal
 settings-channel-desc = Google hesabınız ve yönettiği her YouTube kanalının kendi kitaplığı, beğenileri, geçmişi ve önerileri vardır.

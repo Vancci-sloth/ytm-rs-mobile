@@ -38,6 +38,7 @@ settings-restart-to-apply = Restart to apply
 
 settings-signed-in-desc = Signed in with Google. Your home feed, library and likes come from this account. Saved encrypted in Windows Credential Manager.
 settings-signed-in-desc-system = Signed in with Google. Your home feed, library and likes come from this account. Saved in the system's keyring, or, if it can't be used, in a file only you can read.
+settings-signed-in-desc-android = Signed in with Google. Your home feed, library and likes come from this account. Saved in a file only this app can read.
 settings-sign-out = Sign out
 settings-channel = Channel
 settings-channel-desc = Your Google account and each YouTube channel it manages have their own library, likes, history and recommendations.

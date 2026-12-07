@@ -2503,7 +2503,7 @@ The nearest Android feature is Picture-in-Picture for videos and the media notif
 
 - While signed in and Settings is showing, `Req::Channels` is re-requested every 60 s (pages.rs:2477-2481).
 - Signed in:
-  - Row title = account name (fallback "YouTube Music"). Description: `settings-signed-in-desc` (Windows) or `-desc-system`.
+  - Row title = account name (fallback "YouTube Music"). Description: `settings-signed-in-desc` (Windows) or `-desc-system`; on Android `-desc-android` (the cookie is in a file in the app's private folder).
   - Control: pill "Sign out" with LOG_OUT. It calls `settle_now()` + `Req::Logout`.
   - If there are more than one channel, or the current one is missing: a divider and a "Channel" row (`settings-channel`) with a dropdown 220 (popup 300, list 320).
     - Label format: "Name (@handle)", "Name (No channel)" (`settings-no-channel`) or the name. The button shows the handle only.

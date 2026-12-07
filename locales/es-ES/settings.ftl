@@ -24,6 +24,7 @@ settings-clear = Borrar
 
 settings-signed-in-desc = Sesión iniciada con Google. Tu feed de inicio, biblioteca y Me gusta vienen de esta cuenta. Guardados cifrados en el Administrador de credenciales de Windows.
 settings-signed-in-desc-system = Sesión iniciada con Google. Tu feed de inicio, biblioteca y Me gusta vienen de esta cuenta. Guardados en el llavero del sistema o, si no se puede usar, en un archivo que solo tú puedes leer.
+settings-signed-in-desc-android = Sesión iniciada con Google. Tu feed de inicio, biblioteca y Me gusta vienen de esta cuenta. Guardados en un archivo que solo esta app puede leer.
 settings-sign-out = Cerrar sesión
 settings-channel = Canal
 settings-channel-desc = Tu cuenta de Google y cada canal de YouTube que gestiona tienen su propia biblioteca, Me gusta, historial y recomendaciones.

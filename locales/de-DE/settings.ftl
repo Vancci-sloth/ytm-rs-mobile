@@ -24,6 +24,7 @@ settings-clear = Leeren
 
 settings-signed-in-desc = Über Google angemeldet. Startseite, Mediathek und Likes stammen aus diesem Konto. Die Anmeldung wird verschlüsselt in der Windows-Anmeldeinformationsverwaltung gespeichert.
 settings-signed-in-desc-system = Über Google angemeldet. Startseite, Mediathek und Likes stammen aus diesem Konto. Die Anmeldung liegt im Schlüsselbund des Systems oder, wenn der nicht benutzt werden kann, in einer Datei, die nur du lesen kannst.
+settings-signed-in-desc-android = Über Google angemeldet. Startseite, Mediathek und Likes stammen aus diesem Konto. Die Anmeldung liegt in einer Datei, die nur diese App lesen kann.
 settings-sign-out = Abmelden
 settings-channel = Kanal
 settings-channel-desc = Dein Google-Konto und jeder darüber verwaltete YouTube-Kanal haben eine eigene Mediathek, eigene Likes, einen eigenen Verlauf und eigene Empfehlungen.

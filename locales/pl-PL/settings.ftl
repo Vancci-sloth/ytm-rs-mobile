@@ -24,6 +24,7 @@ settings-clear = Wyczyść
 
 settings-signed-in-desc = Zalogowano przez Google. Strona główna, biblioteka i polubienia pochodzą z tego konta. Dane logowania są szyfrowane w Menedżerze poświadczeń Windows.
 settings-signed-in-desc-system = Zalogowano przez Google. Strona główna, biblioteka i polubienia pochodzą z tego konta. Dane logowania są w pęku kluczy systemu albo, jeśli nie da się go użyć, w pliku, który możesz czytać tylko ty.
+settings-signed-in-desc-android = Zalogowano przez Google. Strona główna, biblioteka i polubienia pochodzą z tego konta. Dane logowania są w pliku, który może czytać tylko ta aplikacja.
 settings-sign-out = Wyloguj się
 settings-channel = Kanał
 settings-channel-desc = Konto Google i każdy zarządzany przez nie kanał YouTube mają własną bibliotekę, polubienia, historię i rekomendacje.

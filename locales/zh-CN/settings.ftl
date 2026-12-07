@@ -24,6 +24,7 @@ settings-clear = 清除
 
 settings-signed-in-desc = 使用 Google 登录。您的主页、图书馆和点赞都来自此帐户。在 Windows 凭证管理器中加密保存。
 settings-signed-in-desc-system = 使用 Google 登录。您的主页、图书馆和点赞都来自此帐户。保存在系统密钥环中；如果用不了，就保存在只有你能读取的文件里。
+settings-signed-in-desc-android = 使用 Google 登录。您的主页、图书馆和点赞都来自此帐户。保存在只有此应用能读取的文件里。
 settings-sign-out = 退出
 settings-channel = 频道
 settings-channel-desc = 您的 Google 帐户及其管理的每个 YouTube 频道都有自己的库、喜欢、历史记录和推荐。

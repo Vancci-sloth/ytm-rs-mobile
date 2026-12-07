@@ -233,29 +233,37 @@ macro_rules! tr {
 mod tests {
     use super::*;
 
-    /// Every id in `src` that `tr!` asks for, with where.
+    /// Every id that `tr!` asks for in `src` and the Android core, or `tr('…')` in the
+    /// Android app's screens, with where.
     fn used_ids() -> Vec<(String, String)> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
+        fn walk(dir: &std::path::Path, exts: &[&str], call: &str, out: &mut Vec<(String, String)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for e in entries.flatten() {
                 let p = e.path();
                 if p.is_dir() {
-                    walk(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("i18n.rs") {
+                    // Not the app's packages and builds.
+                    if !matches!(p.file_name().and_then(|n| n.to_str()), Some("node_modules" | "android" | ".expo")) {
+                        walk(&p, exts, call, out);
+                    }
+                } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| exts.contains(&x)) && !p.ends_with("i18n.rs") {
                     let src = std::fs::read_to_string(&p).unwrap();
-                    for (i, _) in src.match_indices("tr!(\"") {
+                    for (i, _) in src.match_indices(call) {
                         // Not include_str!( and the like.
                         if src[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
                             continue;
                         }
-                        let rest = &src[i + 5..];
-                        let id = &rest[..rest.find('"').unwrap()];
+                        let rest = &src[i + call.len()..];
+                        let id = &rest[..rest.find(['"', '\'']).unwrap()];
                         out.push((id.to_owned(), p.display().to_string()));
                     }
                 }
             }
         }
         let mut out = Vec::new();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        walk(&root.join("src"), &["rs"], "tr!(\"", &mut out);
+        walk(&root.join("mobile/rust/src"), &["rs"], "tr!(\"", &mut out);
+        walk(&root.join("mobile/app"), &["ts", "tsx"], "tr('", &mut out);
         // The Song info pickers construct their IDs from the offered service codes.
         out.extend(crate::locale::LANGUAGES.iter().map(|l| (format!("content-language-{}", l.0.to_ascii_lowercase()), "src/locale.rs".to_owned())));
         out.extend(crate::locale::COUNTRIES.iter().map(|c| (format!("content-country-{}", c.0.to_ascii_lowercase()), "src/locale.rs".to_owned())));

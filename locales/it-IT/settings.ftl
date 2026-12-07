@@ -24,6 +24,7 @@ settings-clear = Cancella
 
 settings-signed-in-desc = Hai effettuato l’accesso con Google. Il feed della home, la raccolta e i «Mi piace» provengono da questo account. I dati di accesso sono cifrati in Gestione credenziali di Windows.
 settings-signed-in-desc-system = Hai effettuato l’accesso con Google. Il feed della home, la raccolta e i «Mi piace» provengono da questo account. I dati di accesso sono nel portachiavi di sistema o, se non si può usare, in un file che solo tu puoi leggere.
+settings-signed-in-desc-android = Hai effettuato l’accesso con Google. Il feed della home, la raccolta e i «Mi piace» provengono da questo account. I dati di accesso sono in un file che solo questa app può leggere.
 settings-sign-out = Esci
 settings-channel = Canale
 settings-channel-desc = Il tuo account Google e ogni canale YouTube che gestisce hanno raccolta, «Mi piace», cronologia e suggerimenti propri.

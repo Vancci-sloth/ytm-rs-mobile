@@ -39,6 +39,7 @@ settings-restart-to-apply = Mulai ulang untuk menerapkan
 
 settings-signed-in-desc = Masuk dengan Google. Beranda, koleksi, dan lagu yang Anda sukai diambil dari akun ini. Disimpan terenkripsi di Windows Credential Manager.
 settings-signed-in-desc-system = Masuk dengan Google. Beranda, koleksi, dan lagu yang Anda sukai diambil dari akun ini. Disimpan di keyring sistem, atau jika tidak tersedia, disimpan dalam file yang hanya dapat dibaca oleh Anda.
+settings-signed-in-desc-android = Masuk dengan Google. Beranda, koleksi, dan lagu yang Anda sukai diambil dari akun ini. Disimpan dalam file yang hanya dapat dibaca oleh aplikasi ini.
 settings-sign-out = Keluar
 settings-channel = Channel
 settings-channel-desc = Akun Google Anda dan setiap channel YouTube yang dikelolanya memiliki koleksi, lagu yang disukai, riwayat, dan rekomendasi masing-masing.

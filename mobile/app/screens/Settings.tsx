@@ -42,7 +42,7 @@ function Account() {
     <>
       <SettingsSection title={tr('settings-account')}>
         {a.signedIn ? (
-          <SettingRow title={a.name ?? 'YouTube Music'} desc={tr('settings-signed-in-desc-system')}>
+          <SettingRow title={a.name ?? 'YouTube Music'} desc={tr('settings-signed-in-desc-android')}>
             <Pill label={tr('settings-sign-out')} glyph={I.LOG_OUT} onPress={() => act({ type: 'SignOut' })} />
           </SettingRow>
         ) : (

@@ -24,6 +24,7 @@ settings-clear = 지우기
 
 settings-signed-in-desc = Google로 로그인했습니다. 홈 피드, 라이브러리 및 좋아요는 이 계정에서 제공됩니다. Windows Credential Manager에 암호화되어 저장되었습니다.
 settings-signed-in-desc-system = Google로 로그인했습니다. 홈 피드, 라이브러리 및 좋아요는 이 계정에서 제공됩니다. 시스템 키링에 저장됩니다. 키링을 쓸 수 없으면 본인만 읽을 수 있는 파일에 저장됩니다.
+settings-signed-in-desc-android = Google로 로그인했습니다. 홈 피드, 라이브러리 및 좋아요는 이 계정에서 제공됩니다. 이 앱만 읽을 수 있는 파일에 저장됩니다.
 settings-sign-out = 로그아웃
 settings-channel = 채널
 settings-channel-desc = 귀하의 Google 계정과 이 계정이 관리하는 각 YouTube 채널에는 자체 라이브러리, 좋아요, 기록 및 권장 사항이 있습니다.

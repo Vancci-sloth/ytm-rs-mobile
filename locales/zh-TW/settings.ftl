@@ -38,6 +38,7 @@ settings-restart-to-apply = 重新啟動以套用
 
 settings-signed-in-desc = 已用 Google 登入。首頁、媒體庫和喜歡的內容都來自這個帳戶。已加密並儲存在 Windows 認證管理員中。
 settings-signed-in-desc-system = 已用 Google 登入。首頁、媒體庫和喜歡的內容都來自這個帳戶。存在系統鑰匙圈裡；不能用時，就存在只有你能讀的檔案裡。
+settings-signed-in-desc-android = 已用 Google 登入。首頁、媒體庫和喜歡的內容都來自這個帳戶。存在只有這個 App 能讀的檔案裡。
 settings-sign-out = 登出
 settings-channel = 頻道
 settings-channel-desc = 你的 Google 帳戶和它管理的每個 YouTube 頻道，都有各自的媒體庫、喜歡、歷史記錄和推薦。

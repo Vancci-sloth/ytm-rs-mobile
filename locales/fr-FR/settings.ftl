@@ -24,6 +24,7 @@ settings-clear = Effacer
 
 settings-signed-in-desc = Connecté avec Google. L’accueil, la bibliothèque et les « J’aime » proviennent de ce compte. Les identifiants sont chiffrés dans le Gestionnaire d’identification Windows.
 settings-signed-in-desc-system = Connecté avec Google. L’accueil, la bibliothèque et les « J’aime » proviennent de ce compte. Les identifiants sont dans le trousseau du système ou, s’il ne peut pas être utilisé, dans un fichier que vous seul pouvez lire.
+settings-signed-in-desc-android = Connecté avec Google. L’accueil, la bibliothèque et les « J’aime » proviennent de ce compte. Les identifiants sont dans un fichier que seule cette app peut lire.
 settings-sign-out = Se déconnecter
 settings-channel = Chaîne
 settings-channel-desc = Votre compte Google et chaque chaîne YouTube qu’il gère ont leur propre bibliothèque, leurs « J’aime », leur historique et leurs recommandations.

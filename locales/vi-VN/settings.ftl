@@ -24,6 +24,7 @@ settings-clear = Xóa
 
 settings-signed-in-desc = Đã đăng nhập bằng Google. Nguồn cấp dữ liệu trang chủ, thư viện và lượt thích của bạn đến từ tài khoản này. Đã lưu mã hóa trong Trình quản lý thông tin xác thực Windows.
 settings-signed-in-desc-system = Đã đăng nhập bằng Google. Nguồn cấp dữ liệu trang chủ, thư viện và lượt thích của bạn đến từ tài khoản này. Được lưu trong vòng khóa của hệ thống, hoặc nếu không dùng được thì trong một tệp chỉ bạn đọc được.
+settings-signed-in-desc-android = Đã đăng nhập bằng Google. Nguồn cấp dữ liệu trang chủ, thư viện và lượt thích của bạn đến từ tài khoản này. Được lưu trong một tệp chỉ ứng dụng này đọc được.
 settings-sign-out = Đăng xuất
 settings-channel = Kênh
 settings-channel-desc = Tài khoản Google của bạn và mỗi kênh YouTube mà tài khoản này quản lý đều có thư viện, lượt thích, lịch sử và đề xuất riêng.
