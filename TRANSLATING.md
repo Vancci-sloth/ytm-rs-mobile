@@ -10,9 +10,7 @@ Listen together, Spotify transfer, and other app messages.
 1. Copy `locales/en-US/` to a folder named after your language, for example `locales/pt-BR/`, `locales/es-ES/` or `locales/id-ID/`. If the folder is already there, open it.
 2. In `app.ftl`, set `language-name` to your language's name in itself (`Português`, `Español`, `Bahasa Indonesia`).
 3. Translate the text after each `=`. Leave the id before it (`settings-keep-on-top`) as it is.
-4. Open a pull request. One file at a time is fine.
-
-A browser-based way to translate, with no Git needed, is coming.
+4. Build the app and try it (see below).
 
 ## What the files look like
 

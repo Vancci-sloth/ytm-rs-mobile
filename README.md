@@ -1,59 +1,13 @@
 <div align="center">
-  <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
-  <h1>ytm-rs</h1>
-  <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
-
-  <p>
-    <a href="https://github.com/grapedjuice/ytm-rs/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/ytm-rs?style=flat-square&color=ff4e45" alt="Latest release"></a>
-    <a href="https://github.com/grapedjuice/ytm-rs/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/ytm-rs/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/ytm-rs?style=flat-square&color=333" alt="License: GPL-3.0"></a>
-    <a href="https://ko-fi.com/grapedjuice"><img src="https://img.shields.io/badge/Ko--fi-support-ff4e45?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
-    <a href="https://discord.gg/wj9ycNgHV6"><img src="https://img.shields.io/badge/Discord-join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
-  </p>
-
-  <p>
-    <a href="https://grapedjuice.github.io/ytm-rs/">Website</a> ·
-    <a href="https://github.com/grapedjuice/ytm-rs/releases/latest">Download</a> ·
-    <a href="#features">Features</a> ·
-    <a href="#installation">Installation</a> ·
-    <a href="#building-from-source">Build from source</a> ·
-    <a href="https://github.com/grapedjuice/ytm-rs/discussions">Discussions</a> ·
-    <a href="https://discord.gg/wj9ycNgHV6">Discord</a>
-  </p>
+  <img src="assets/icon/icon.png" alt="App icon" width="96">
+  <h1>ytm-rs-mobile</h1>
+  <p><strong>A personal fork of <a href="https://github.com/grapedjuice/ytm-rs">ytm-rs</a>, a YouTube Music client written in Rust.</strong></p>
+  <p>Expect large changes: this fork goes its own way and doesn't follow upstream's plans.</p>
 </div>
 
 <p align="center">
-  <img src="docs/readme/v2/hero.jpg" alt="ytm-rs playing Espresso by Sabrina Carpenter with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
+  <img src="docs/readme/v2/hero.jpg" alt="The app playing Espresso by Sabrina Carpenter with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
 </p>
-
-## Why ytm-rs
-
-Most YouTube Music desktop apps are the website running in a hidden browser. ytm-rs draws everything itself, so it starts quickly, stays light and leaves your memory for everything else.
-
-| | ytm-rs | YouTube Music in Chrome | Pear Desktop |
-| --- | --- | --- | --- |
-| Memory with a song playing | **~130 MB** | 496 MB | 638 MB |
-| Windows download | **11 MB** | – | 107 MB |
-| Installed size | **36 MB** | – | 397 MB |
-| Runs a web browser inside | No | Yes | Yes |
-
-<sub>Memory with a song playing on the same Windows 11 PC: ytm-rs 0.3.0, Chrome 155 with one tab and Pear Desktop 3.12.0. Sizes: ytm-rs 0.3.0 and Pear Desktop 3.12.0.</sub>
-
-## Table of contents
-
-- [Why ytm-rs](#why-ytm-rs)
-- [Features](#features)
-- [Screenshots](#screenshots)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Building from source](#building-from-source)
-- [Notes](#notes)
-- [Contributing](#contributing)
-- [License](#license)
-- [Acknowledgements](#acknowledgements)
-- [Star History](#star-history)
 
 ## Features
 
@@ -104,72 +58,6 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
   <img src="docs/readme/v2/features.jpg" alt="Light mode on the Home page, Listen together, the 10-band equalizer, the mini player, and the Last.fm and Discord connections in Settings" width="100%">
 </p>
 
-## Installation
-
-Downloads for every platform are on the [latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Once installed, ytm-rs keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
-
-Update checks use GitHub's API, which allows 60 requests an hour without a token, shared by everyone on your IP address. Behind a busy VPN, proxy or shared network, that can run out. If Settings says GitHub is limiting update checks, create a [personal access token](https://github.com/settings/personal-access-tokens/new) (it needs no permissions; public repositories only) and set it as the `YTM_GITHUB_TOKEN` environment variable. ytm-rs sends it only to `api.github.com`.
-
-ytm-rs collects nothing about you; see [Privacy](PRIVACY.md) for every service it talks to and why.
-
-<details open>
-<summary><b>Windows</b></summary>
-
-Download `ytm-rs-setup-<version>.exe` and run it. Most PCs (Intel or AMD) need this one. The `-arm64` files are only for Windows on ARM PCs, such as Snapdragon laptops, and won't run on any other PC. It installs for the current user without administrator access, and adds a Start menu shortcut and an uninstall entry in Windows Settings.
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-Download `ytm-rs-setup-<version>-macos-aarch64.dmg` (Apple silicon) or `-macos-x86_64.dmg` (Intel), open it, and drag **ytm-rs** to Applications. Requires macOS 11 or later.
-
-The app isn't notarized, so the first time, right-click it and pick **Open**, or run:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/ytm-rs.app
-```
-
-Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS yet; type the code on the **Listen together** page instead.
-
-</details>
-
-<details>
-<summary><b>Linux</b></summary>
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/grapedjuice/ytm-rs/main/linux/install.sh | sh
-```
-
-This installs ytm-rs for your user (no root) in `~/.local/lib/ytm-rs`, with a `ytm-rs` command and an app menu entry. If WebKitGTK, other required libraries or desktop-file-utils (which lets the browser open jam links in the app) are missing, it installs them too (that step asks for your password). You can also download `ytm-rs-<version>-linux-x86_64.tar.gz`, extract it and run `./install.sh`.
-
-On Debian, Ubuntu and their derivatives you can instead download `ytm-rs_<version>_amd64.deb` and open it, or run `sudo apt install ./ytm-rs_<version>_amd64.deb`. It doesn't update itself: when a new version is out, the app says so and links to the new `.deb`, which installs over the old one. To uninstall it, run `sudo apt remove ytm-rs`.
-
-On Arch Linux and its derivatives you can instead download `ytm-rs-<version>-1-x86_64.pkg.tar.zst` and run `sudo pacman -U ./ytm-rs-<version>-1-x86_64.pkg.tar.zst`, which also installs the libraries it needs. It doesn't update itself either: when a new version is out, the app says so and links to the new package, which installs over the old one the same way. To uninstall it, run `sudo pacman -R ytm-rs`.
-
-On Fedora, openSUSE and their derivatives you can instead download `ytm-rs-<version>-1.x86_64.rpm` and run `sudo dnf install ./ytm-rs-<version>-1.x86_64.rpm` (on openSUSE, `sudo zypper install --allow-unsigned-rpm ./ytm-rs-<version>-1.x86_64.rpm`), which also installs the libraries it needs. It doesn't update itself either: when a new version is out, the app says so and links to the new `.rpm`, which installs over the old one the same way (on openSUSE, add `--oldpackage` to go back to an older version, such as the stable release after a nightly). To uninstall it, run `sudo rpm -e ytm-rs`. On Fedora Atomic (Silverblue, Kinoite, Bazzite...), use the installer above instead.
-
-On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `ytm-rs-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1, GStreamer's good plugins (`gst-plugins-good` on Arch; without them sign-in freezes at Google's captcha) and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
-
-Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
-
-</details>
-
-<details>
-<summary><b>Portable</b></summary>
-
-Every platform has a portable download that keeps its settings in a `data` folder beside the app and updates itself in place.
-
-| Platform | File | How to run |
-| --- | --- | --- |
-| Windows | `ytm-rs-portable-<version>.zip`, or `-arm64.zip` only on a Windows on ARM PC | Unzip anywhere and run `ytm-rs.exe`. It stays portable while `portable.txt` is beside it. |
-| macOS | `ytm-rs-portable-<version>-macos-aarch64.zip` or `-macos-x86_64.zip` | Unzip, run `xattr -dr com.apple.quarantine` on the folder, then open `ytm-rs.app`. Without that step macOS runs it from a read-only copy and it uses the normal data location. |
-| Linux | `ytm-rs-portable-<version>-linux-x86_64.tar.gz` | Extract anywhere and run `./ytm-rs`. Like the AppImage, it needs GTK 3, WebKitGTK 4.1 and GStreamer's good plugins from your system. |
-
-Sign-ins are still kept by the system (Credential Manager, Keychain or your keyring), so on another computer you sign in again. Opening jam links needs the installed app; in the portable one, type the code on the **Listen together** page.
-
-</details>
-
 ## Usage
 
 | To… | Do this |
@@ -190,8 +78,8 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 You need the [Rust toolchain](https://rustup.rs/).
 
 ```sh
-git clone https://github.com/grapedjuice/ytm-rs.git
-cd ytm-rs
+git clone https://github.com/Vancci-sloth/ytm-rs-mobile.git
+cd ytm-rs-mobile
 ```
 
 <details open>
@@ -250,16 +138,13 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 - Themes are native translations of CSS themes, so some details differ from the originals. Fonts that can't be redistributed (SF Pro, Spotify's) are replaced with the closest open fonts.
 - ytm-rs is an unofficial client. Changes to YouTube Music or third-party services can affect playback, sign-in or lyrics.
 
-## Contributing
-
-Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/ytm-rs/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/ytm-rs/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to ytm-rs](CONTRIBUTING.md) for how. So are translations: see [Translating ytm-rs](TRANSLATING.md).
-
 ## License
 
-ytm-rs is licensed under [GPL-3.0](LICENSE).
+Licensed under [GPL-3.0](LICENSE), like the original.
 
 ## Acknowledgements
 
+- [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice and [its contributors](https://github.com/grapedjuice/ytm-rs/graphs/contributors), which this fork is based on.
 - [egui](https://github.com/emilk/egui) for the interface, [rodio](https://github.com/RustAudio/rodio) and Symphonia for audio.
 - Browsing, search and your library come straight from YouTube Music's own web API, the one music.youtube.com uses.
 - Signed-in stream URLs are decoded with yt-dlp's [EJS](https://github.com/yt-dlp/ejs) solver running in QuickJS.
@@ -267,64 +152,3 @@ ytm-rs is licensed under [GPL-3.0](LICENSE).
 - The animated background is based on Kawarp from [Better Lyrics](https://github.com/better-lyrics), and the theme presets are adapted from the Better Lyrics theme store, with credit to each theme's creators.
 - Recognize song fingerprints audio with code from [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
 - Fonts: Inter, DM Sans, Google Sans Flex, Figtree and Instrument Sans (SIL OFL 1.1). Icons: Lucide.
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=grapedjuice%2Fytm-rs&type=date&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&legend=bottom-right" />
- </picture>
-</a>
-
-## Contributors
-
-Thanks to everyone who has sent code, features and fixes to ytm-rs.
-
-<p>
-  <a href="https://github.com/grapedjuice"><img src="https://github.com/grapedjuice.png?size=96" width="48" height="48" alt="grapedjuice" title="grapedjuice" /></a>
-  <a href="https://github.com/Sukooo"><img src="https://github.com/Sukooo.png?size=96" width="48" height="48" alt="Sukooo" title="Sukooo" /></a>
-  <a href="https://github.com/Pelotrio"><img src="https://github.com/Pelotrio.png?size=96" width="48" height="48" alt="Pelotrio" title="Pelotrio" /></a>
-  <a href="https://github.com/Ninso112"><img src="https://github.com/Ninso112.png?size=96" width="48" height="48" alt="Ninso112" title="Ninso112" /></a>
-  <a href="https://github.com/vaultboee"><img src="https://github.com/vaultboee.png?size=96" width="48" height="48" alt="vaultboee" title="vaultboee" /></a>
-  <a href="https://github.com/PTKDrake"><img src="https://github.com/PTKDrake.png?size=96" width="48" height="48" alt="PTKDrake" title="PTKDrake" /></a>
-  <a href="https://github.com/jasdeep-dhillon"><img src="https://github.com/jasdeep-dhillon.png?size=96" width="48" height="48" alt="jasdeep-dhillon" title="jasdeep-dhillon" /></a>
-  <a href="https://github.com/eldezaki"><img src="https://github.com/eldezaki.png?size=96" width="48" height="48" alt="eldezaki" title="eldezaki" /></a>
-  <a href="https://github.com/DaJokni"><img src="https://github.com/DaJokni.png?size=96" width="48" height="48" alt="DaJokni" title="DaJokni" /></a>
-  <a href="https://github.com/munitkala"><img src="https://github.com/munitkala.png?size=96" width="48" height="48" alt="munitkala" title="munitkala" /></a>
-  <a href="https://github.com/akrameh"><img src="https://github.com/akrameh.png?size=96" width="48" height="48" alt="akrameh" title="akrameh" /></a>
-  <a href="https://github.com/badwatt"><img src="https://github.com/badwatt.png?size=96" width="48" height="48" alt="badwatt" title="badwatt" /></a>
-  <a href="https://github.com/faruktinaz"><img src="https://github.com/faruktinaz.png?size=96" width="48" height="48" alt="faruktinaz" title="faruktinaz" /></a>
-  <a href="https://github.com/JoaoMarcosSampaio"><img src="https://github.com/JoaoMarcosSampaio.png?size=96" width="48" height="48" alt="JoaoMarcosSampaio" title="JoaoMarcosSampaio" /></a>
-  <a href="https://github.com/LoserDenji"><img src="https://github.com/LoserDenji.png?size=96" width="48" height="48" alt="LoserDenji" title="LoserDenji" /></a>
-  <a href="https://github.com/mkasjanowicz"><img src="https://github.com/mkasjanowicz.png?size=96" width="48" height="48" alt="mkasjanowicz" title="mkasjanowicz" /></a>
-  <a href="https://github.com/vshlapakov"><img src="https://github.com/vshlapakov.png?size=96" width="48" height="48" alt="vshlapakov" title="vshlapakov" /></a>
-  <a href="https://github.com/vipu18"><img src="https://github.com/vipu18.png?size=96" width="48" height="48" alt="vipu18" title="vipu18" /></a>
-  <a href="https://github.com/kevdevrev"><img src="https://github.com/kevdevrev.png?size=96" width="48" height="48" alt="kevdevrev" title="kevdevrev" /></a>
-  <a href="https://github.com/Azilone"><img src="https://github.com/Azilone.png?size=96" width="48" height="48" alt="Azilone" title="Azilone" /></a>
-  <a href="https://github.com/almarzn"><img src="https://github.com/almarzn.png?size=96" width="48" height="48" alt="almarzn" title="almarzn" /></a>
-  <a href="https://github.com/Genesfi"><img src="https://github.com/Genesfi.png?size=96" width="48" height="48" alt="Genesfi" title="Genesfi" /></a>
-  <a href="https://github.com/niyoko"><img src="https://github.com/niyoko.png?size=96" width="48" height="48" alt="niyoko" title="niyoko" /></a>
-  <a href="https://github.com/PaoloLucas"><img src="https://github.com/PaoloLucas.png?size=96" width="48" height="48" alt="PaoloLucas" title="PaoloLucas" /></a>
-  <a href="https://github.com/nxfu"><img src="https://github.com/nxfu.png?size=96" width="48" height="48" alt="nxfu" title="nxfu" /></a>
-  <a href="https://github.com/pragyancreates"><img src="https://github.com/pragyancreates.png?size=96" width="48" height="48" alt="pragyancreates" title="pragyancreates" /></a>
-  <a href="https://github.com/cwrau"><img src="https://github.com/cwrau.png?size=96" width="48" height="48" alt="cwrau" title="cwrau" /></a>
-  <a href="https://github.com/Caffa"><img src="https://github.com/Caffa.png?size=96" width="48" height="48" alt="Caffa" title="Caffa" /></a>
-  <a href="https://github.com/IQDevloper"><img src="https://github.com/IQDevloper.png?size=96" width="48" height="48" alt="IQDevloper" title="IQDevloper" /></a>
-  <a href="https://github.com/BouwerDev"><img src="https://github.com/BouwerDev.png?size=96" width="48" height="48" alt="BouwerDev" title="BouwerDev" /></a>
-  <a href="https://github.com/keiko233"><img src="https://github.com/keiko233.png?size=96" width="48" height="48" alt="keiko233" title="keiko233" /></a>
-  <a href="https://github.com/alfa-reza"><img src="https://github.com/alfa-reza.png?size=96" width="48" height="48" alt="alfa-reza" title="alfa-reza" /></a>
-  <a href="https://github.com/Juanpalai"><img src="https://github.com/Juanpalai.png?size=96" width="48" height="48" alt="Juanpalai" title="Juanpalai" /></a>
-  <a href="https://github.com/smolpupperino"><img src="https://github.com/smolpupperino.png?size=96" width="48" height="48" alt="smolpupperino" title="smolpupperino" /></a>
-  <a href="https://github.com/Martoxdlol"><img src="https://github.com/Martoxdlol.png?size=96" width="48" height="48" alt="Martoxdlol" title="Martoxdlol" /></a>
-  <a href="https://github.com/lacioris"><img src="https://github.com/lacioris.png?size=96" width="48" height="48" alt="lacioris" title="lacioris" /></a>
-  <a href="https://github.com/weizhuangzhe0817"><img src="https://github.com/weizhuangzhe0817.png?size=96" width="48" height="48" alt="weizhuangzhe0817" title="weizhuangzhe0817" /></a>
-  <a href="https://github.com/JTZ-2002"><img src="https://github.com/JTZ-2002.png?size=96" width="48" height="48" alt="JTZ-2002" title="JTZ-2002" /></a>
-  <a href="https://github.com/anwarulislam"><img src="https://github.com/anwarulislam.png?size=96" width="48" height="48" alt="anwarulislam" title="anwarulislam" /></a>
-  <a href="https://github.com/NamekujiLSDs"><img src="https://github.com/NamekujiLSDs.png?size=96" width="48" height="48" alt="NamekujiLSDs" title="NamekujiLSDs" /></a>
-  <a href="https://github.com/cramangako"><img src="https://github.com/cramangako.png?size=96" width="48" height="48" alt="cramangako" title="cramangako" /></a>
-  <a href="https://github.com/Adiker"><img src="https://github.com/Adiker.png?size=96" width="48" height="48" alt="Adiker" title="Adiker" /></a>
-</p>
-
-See everyone on the [contributors page](https://github.com/grapedjuice/ytm-rs/graphs/contributors).
