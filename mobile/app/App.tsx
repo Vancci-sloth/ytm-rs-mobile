@@ -11,6 +11,7 @@ import { ThemeProvider, ForceDark, useTheme } from './theme';
 import { curve, easeBack, easeOut, useLinear } from './ui/anim';
 import { Backdrop } from './ui/Backdrop';
 import { Bar, BAR_H } from './ui/Bar';
+import { DialogLayer } from './ui/Dialogs';
 import { MenuLayer } from './ui/Menu';
 import { NowPlaying } from './ui/NowPlaying';
 import { Snackbar } from './ui/Snackbar';
@@ -114,6 +115,8 @@ function Frame() {
           <Bar np={np} swipe={barSwipe} />
         </ForceDark>
       </Animated.View>
+      {/* Add to playlist, New playlist: over the page and the bar. */}
+      <DialogLayer />
       {/* A song's or card's menu, over the page and the bar. */}
       <MenuLayer />
       {/* Over everything, 18 points above the bar wherever it is. */}

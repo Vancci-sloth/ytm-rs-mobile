@@ -128,7 +128,20 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
                     recv(resp_rx) -> r => match r {
                         Ok(resp) => {
                             let mut left = core.play.on_resp(resp);
-                            core.content.lock().unwrap().on_resp(&mut left, &core.play);
+                            let go = {
+                                let mut content = core.content.lock().unwrap();
+                                content.on_resp(&mut left, &core.play);
+                                content.take_go()
+                            };
+                            // An answer that opens a page (a playlist just made).
+                            if let Some(page) = go {
+                                let _ = navigate(core, |s| {
+                                    s.go_to(page);
+                                    Ok(())
+                                });
+                                // The app reads the frame again.
+                                emit(Event::Player { json: serde_json::json!({ "type": "Frame" }).to_string() });
+                            }
                             if let Some(resp) = left {
                                 emit(Event::Response { json: crate::wire::resp(&resp) });
                             }
@@ -353,6 +366,14 @@ pub fn content_act(json: String) -> Result<String, CoreError> {
 #[uniffi::export]
 pub fn account() -> Result<String, CoreError> {
     Ok(core()?.content.lock().unwrap().account().to_string())
+}
+
+/// The dialog open over the pages, as JSON (`content::Content::dialog_view`): null, or
+/// `{kind: "PickPlaylist", rows, empty}` (the playlists `query` finds) or `{kind:
+/// "NewPlaylist"}`. Read again on `Event::Content`; its rows' acts go to `content_act`.
+#[uniffi::export]
+pub fn dialog(query: String) -> Result<String, CoreError> {
+    Ok(core()?.content.lock().unwrap().dialog_view(&query).to_string())
 }
 
 /// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from

@@ -1,0 +1,165 @@
+// The dialogs over the pages (`dialogs::show_dialog`), as the core keeps them: Add to
+// playlist, its playlists ticked where the song already is, and New playlist. Each tick
+// applies at once, so Add to playlist has only Done; Back or a tap outside closes either.
+import { useEffect, useState } from 'react';
+import { BackHandler, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { act, tr, useDialog, type PickRow } from '../core';
+import { useTheme } from '../theme';
+import { Pill } from './controls';
+import { Cover } from './Cover';
+import { I, Icon } from './icon';
+
+const close = () => act({ type: 'CloseDialog' });
+
+export function DialogLayer() {
+  const t = useTheme();
+  const [query, setQuery] = useState('');
+  const d = useDialog(query);
+  const { width } = useWindowDimensions();
+  const open = d != null;
+  // Closed: the next one's search starts empty.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) setQuery('');
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      close();
+      return true;
+    });
+    return () => sub.remove();
+  }, [open]);
+
+  if (!d) return null;
+  return (
+    <View style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}>
+      <Pressable style={{ position: 'absolute', inset: 0, backgroundColor: t.shade(0.55) }} onPress={close} />
+      <View style={{ width: Math.min(440, width - 48), borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, paddingLeft: 26, paddingRight: 26, paddingTop: 24, paddingBottom: 22, elevation: 16 }}>
+        <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: 18 }]}>{tr(d.kind === 'PickPlaylist' ? 'ui-add-playlist' : 'ui-new-playlist')}</Text>
+        {d.kind === 'PickPlaylist' ? <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} /> : <NewPlaylist />}
+      </View>
+    </View>
+  );
+}
+
+function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty: boolean; query: string; setQuery(q: string): void }) {
+  const t = useTheme();
+  const { height } = useWindowDimensions();
+  // As tall as the list, up to 340, leaving room for the rest of the dialog.
+  const tall = Math.min(340, Math.max(120, height - 300));
+  return (
+    <>
+      <Row glyph={I.LIST_PLUS} label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist' })} />
+      <View style={{ height: 1, backgroundColor: t.glass(0.08), marginVertical: 6 }} />
+      <View style={{ height: 38, borderRadius: 19, backgroundColor: t.glass(0.09), flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+        <Icon glyph={I.SEARCH} size={15} color={t.color.textDim} style={{ marginLeft: 12, width: 15 }} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder={tr('dialog-search-playlists')}
+          placeholderTextColor={t.color.textFaint}
+          selectionColor={t.color.accent}
+          style={[t.font('regular', 14), { flex: 1, color: t.color.text, marginLeft: 9, paddingVertical: 0 }]}
+        />
+        {query ? (
+          <Pressable accessibilityLabel={tr('settings-clear')} onPress={() => setQuery('')} hitSlop={6} style={({ pressed }) => ({ width: 26, height: 26, borderRadius: 13, marginRight: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}>
+            <Icon glyph={I.X} size={14} color={t.color.textDim} />
+          </Pressable>
+        ) : null}
+      </View>
+      <ScrollView style={{ maxHeight: tall }} keyboardShouldPersistTaps="handled">
+        {rows.map((r) => (
+          <Row key={r.id} thumbs={r} label={r.title} tick={r.tick} onPress={() => act({ type: 'PickPlaylist', id: r.id })} />
+        ))}
+      </ScrollView>
+      {empty ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 10 }]}>{tr('nav-no-results')}</Text> : null}
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 18 }}>
+        <Pill label={tr('ui-done')} primary onPress={close} />
+      </View>
+    </>
+  );
+}
+
+/** A row of the dialog, 52 tall: a cover or a glyph, the label, and a tick box. */
+function Row({ thumbs, glyph, label, tick, onPress }: { thumbs?: Pick<PickRow, 'thumbs'>; glyph?: string; label: string; tick?: PickRow['tick']; onPress(): void }) {
+  const t = useTheme();
+  const on = tick === 'on' || tick === 'stays';
+  return (
+    <Pressable
+      accessibilityRole={tick ? 'checkbox' : 'button'}
+      accessibilityState={tick ? { checked: on } : undefined}
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => ({ height: 52, flexDirection: 'row', alignItems: 'center', borderRadius: 10, backgroundColor: pressed ? t.glass(0.08) : 'transparent' })}
+    >
+      <View style={{ marginLeft: 8, width: 40, height: 40 }}>
+        {thumbs ? (
+          <Cover thumbs={thumbs.thumbs} side={40} radius={6} />
+        ) : (
+          <View style={{ width: 40, height: 40, borderRadius: 6, backgroundColor: t.glassPanel(0.1), alignItems: 'center', justifyContent: 'center' }}>
+            <Icon glyph={glyph ?? I.LIST_PLUS} size={18} color={t.color.text} />
+          </View>
+        )}
+      </View>
+      <Text numberOfLines={1} style={[t.font('semibold', 14), { flex: 1, color: t.color.text, marginLeft: 14, marginRight: 12 }]}>
+        {label}
+      </Text>
+      {tick ? (
+        // Faint while YouTube Music is asked which have the song.
+        <View
+          style={{
+            width: 20,
+            height: 20,
+            marginRight: 12,
+            borderRadius: 6,
+            borderWidth: on ? 0 : 1.5,
+            borderColor: t.color.textDim,
+            opacity: tick === 'unknown' ? 0.4 : 1,
+            backgroundColor: on ? t.color.text : 'transparent',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {on ? <Icon glyph={I.CHECK} size={14} color={t.color.onText} /> : null}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function NewPlaylist() {
+  const t = useTheme();
+  const [title, setTitle] = useState('');
+  const [focus, setFocus] = useState(false);
+  const ok = title.trim().length > 0;
+  const create = () => ok && act({ type: 'CreatePlaylist', title });
+  return (
+    <>
+      <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginBottom: 8 }]}>{tr('dialog-name')}</Text>
+      <TextInput
+        autoFocus
+        value={title}
+        onChangeText={setTitle}
+        onFocus={() => setFocus(true)}
+        onBlur={() => setFocus(false)}
+        onSubmitEditing={create}
+        returnKeyType="done"
+        placeholder={tr('dialog-my-playlist')}
+        placeholderTextColor={t.color.textFaint}
+        selectionColor={t.color.accent}
+        style={[
+          t.font('regular', 14),
+          { height: 42, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 0, color: t.color.text, backgroundColor: t.glass(focus ? 0.11 : 0.08), borderWidth: 1, borderColor: t.glass(focus ? 0.24 : 0.06) },
+        ]}
+      />
+      <Text style={[t.font('regular', 12.5), { color: t.color.textFaint, marginTop: 8 }]}>{tr('dialog-private-desc')}</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, columnGap: 10 }}>
+        <Pill label={tr('ui-cancel')} onPress={close} />
+        <Pill label={tr('ui-create')} primary disabled={!ok} onPress={create} />
+      </View>
+    </>
+  );
+}

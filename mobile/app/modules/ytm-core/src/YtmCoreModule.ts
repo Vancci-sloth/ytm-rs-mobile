@@ -53,6 +53,9 @@ declare class YtmCoreModule extends NativeModule<Events> {
   contentAct(json: string): string;
   /** The account, as JSON: `{ signedIn, signingIn, name, avatar, revision }`. */
   account(): string;
+  /** The dialog open over the pages, as JSON: null, or `{ kind, rows, empty }` with the
+   * playlists `query` finds. */
+  dialog(query: string): string;
   /** A song's (`{ track, album }`) or a card's (`{ card }`) menu, as JSON rows. */
   menu(json: string): string;
   /** Puts text on the clipboard. */

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::api::{Event, emit};
 use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, PlaylistChange, Req, Resp, SearchResults, SearchSection, UnlikeVersions, compact};
 use crate::find::{ListFind, Sort, sort_options};
-use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start, Unliked};
+use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start, Taken, Unliked};
 use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, shelf_title};
 use crate::nav::{LibTab, Page};
 use crate::play::Play;
@@ -46,14 +46,56 @@ fn changed() {
     emit(Event::Content { revision });
 }
 
-/// A like taken away here, and from YouTube Music once its toast's Undo is gone
-/// (`undo::Undo::Unlike`): the songs it unrates, which of them were liked, their rows in
-/// Liked songs, and what tells YouTube Music.
-struct UnlikeUndo {
-    targets: Vec<String>,
-    liked: Vec<String>,
-    was: Unliked,
-    send: Req,
+/// What a toast's Undo can take back (`undo::Undo`): done here at once, and told to
+/// YouTube Music once the toast goes.
+enum Undo {
+    /// A like taken away: the songs it unrates, which of them were liked, their rows in
+    /// Liked songs, and what tells YouTube Music.
+    Unlike { targets: Vec<String>, liked: Vec<String>, was: Unliked, send: Box<Req> },
+    /// Rows taken out of a playlist.
+    Removal { id: String, rows: Vec<Taken> },
+}
+
+/// Which playlists the Add to playlist dialog ticks (`dialogs::Ticks`): the ones the songs
+/// were added to here, and for one song, the ones YouTube Music says have it.
+struct Ticks {
+    on: HashSet<String>,
+    known: Membership,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Membership {
+    /// YouTube Music is being asked which playlists have the song.
+    Asking,
+    /// `on` is every playlist that has the song: an untick takes it out.
+    Known,
+    /// `on` is only the ones ticked here, which stay ticked.
+    AddOnly,
+}
+
+impl Ticks {
+    fn put_back(&mut self, id: &str) {
+        if self.known == Membership::Known {
+            self.on.insert(id.to_owned());
+        }
+    }
+
+    fn tick(&self, id: &str) -> &'static str {
+        match (self.on.contains(id), self.known) {
+            (true, Membership::Known) => "on",
+            (true, _) => "stays",
+            (false, Membership::Asking) => "unknown",
+            (false, _) => "off",
+        }
+    }
+}
+
+/// A dialog over the pages.
+enum Dialog {
+    /// Add to playlist: the songs, and the playlists ticked.
+    PickPlaylist { tracks: Vec<Track>, ticks: Ticks },
+    /// New playlist, with these songs in it.
+    NewPlaylist { tracks: Vec<Track> },
 }
 
 /// The signed-in account as the app shows it: its name and picture, and its playlists
@@ -91,8 +133,11 @@ pub(crate) struct Content {
     uploads: Option<Vec<Track>>,
     /// The songs the account likes, from Liked songs as it loads and likes made here.
     liked: HashSet<String>,
-    /// The unlike its toast can still take back.
-    undo: Option<UnlikeUndo>,
+    /// What the toast showing can still take back.
+    undo: Option<Undo>,
+    dialog: Option<Dialog>,
+    /// A page to go to, said by an answer (a playlist just made): the frame goes there.
+    go: Option<Page>,
     /// A toast that came while the unlike's showed: it shows once that one goes.
     toast_after_unlike: Option<String>,
     /// The subscription being changed (one at a time), and whether it subscribes.
@@ -251,6 +296,8 @@ impl Content {
             uploads: None,
             liked: HashSet::new(),
             undo: None,
+            dialog: None,
+            go: None,
             toast_after_unlike: None,
             subscribing: None,
             subscribed: Default::default(),
@@ -315,8 +362,28 @@ impl Content {
         self.lists.set_liked(tracks, like);
     }
 
+    fn pending_unlikes(&self) -> &[String] {
+        match &self.undo {
+            Some(Undo::Unlike { targets, .. }) => targets,
+            _ => &[],
+        }
+    }
+
     fn unliking_soon(&self, id: &str) -> bool {
-        self.undo.as_ref().is_some_and(|u| u.targets.iter().any(|t| t == id))
+        self.pending_unlikes().iter().any(|t| t == id)
+    }
+
+    /// A toast with an Undo: the one before goes, and what its Undo could take back stands.
+    fn toast_undo(&mut self, msg: &str, undo: Undo) {
+        self.settle();
+        self.toast_after_unlike = None;
+        self.undo = Some(undo);
+        emit(Event::Player { json: json!({ "type": "Toast", "text": msg, "undo": true }).to_string() });
+    }
+
+    /// The page to go to that an answer said, once.
+    pub(crate) fn take_go(&mut self) -> Option<Page> {
+        self.go.take()
     }
 
     /// Likes of `tracks` taken away here at once, and from YouTube Music (by `send`) once
@@ -330,22 +397,72 @@ impl Content {
         let liked = tracks.iter().filter(|t| self.liked.contains(&t.id)).map(|t| t.id.clone()).collect();
         let was = self.lists.unliking(&tracks);
         self.set_liked(&tracks, false);
-        // The toast before goes, and what its Undo could take back stands.
-        self.settle();
-        self.toast_after_unlike = None;
-        self.undo = Some(UnlikeUndo { targets, liked, was, send });
-        emit(Event::Player { json: json!({ "type": "Toast", "text": crate::tr!("status-removed-liked"), "undo": true }).to_string() });
+        self.toast_undo(crate::tr!("status-removed-liked"), Undo::Unlike { targets, liked, was, send: Box::new(send) });
+    }
+
+    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and out
+    /// of YouTube Music's once the Undo is gone (`collections::untick`).
+    fn untick(&mut self, id: String, track: &Track) {
+        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
+        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
+            Some(c) => {
+                let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
+                let taken = crate::lists::taken(c, &rows);
+                c.remove_rows(&rows);
+                taken
+            }
+            None => Vec::new(),
+        };
+        let taken = if taken.is_empty() { vec![Taken::song(track.clone())] } else { taken };
+        self.lists.edits.remove(&id, &items(&taken));
+        self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id, rows: taken });
+    }
+
+    fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track]) {
+        self.lists.added(&playlist_id, tracks);
+        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates: crate::ytm::Duplicates::Ask });
+    }
+
+    /// The playlists songs can go in, the query's (`playlists_to_add_to`).
+    fn playlists_to_add_to(&self, query: &str) -> Vec<&Card> {
+        self.library
+            .as_ref()
+            .map_or(&[][..], |l| &l.playlists[..])
+            .iter()
+            .filter(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL")))
+            .filter(|c| query.trim().is_empty() || crate::find::has_words(&c.title, query))
+            .collect()
+    }
+
+    /// The dialog open, as JSON for the app: `{kind: "PickPlaylist", rows: [{id, title,
+    /// thumbs, tick}], empty}`, `{kind: "NewPlaylist"}`, or null. `query`: the dialog's search.
+    pub(crate) fn dialog_view(&self, query: &str) -> Value {
+        match &self.dialog {
+            None => Value::Null,
+            Some(Dialog::NewPlaylist { .. }) => json!({ "kind": "NewPlaylist" }),
+            Some(Dialog::PickPlaylist { ticks, .. }) => {
+                let rows: Vec<Value> = self
+                    .playlists_to_add_to(query)
+                    .into_iter()
+                    .filter_map(|c| match &c.target {
+                        Target::Playlist(id) => Some(json!({ "id": id, "title": c.title, "thumbs": c.thumbs, "tick": ticks.tick(id) })),
+                        _ => None,
+                    })
+                    .collect();
+                json!({ "kind": "PickPlaylist", "empty": rows.is_empty() && !query.trim().is_empty(), "rows": rows })
+            }
+        }
     }
 
     /// Songs about to be rated anew while an unlike waits for its Undo: it doesn't go for
     /// them, but goes now for the rest (`undo::rating`).
     fn rating(&mut self, rated: impl Fn(&str) -> bool) {
-        if !self.undo.as_ref().is_some_and(|u| u.targets.iter().any(|id| rated(id))) {
+        if !self.pending_unlikes().iter().any(|id| rated(id)) {
             return;
         }
-        let Some(u) = self.undo.take() else { return };
+        let Some(Undo::Unlike { targets, .. }) = self.undo.take() else { return };
         emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
-        let (keep, rest): (Vec<_>, Vec<_>) = u.targets.into_iter().partition(|id| rated(id));
+        let (keep, rest): (Vec<_>, Vec<_>) = targets.into_iter().partition(|id| rated(id));
         if rest.is_empty() {
             return;
         }
@@ -355,25 +472,47 @@ impl Content {
 
     /// The Undo is gone: the unlike stands, and YouTube Music is told (`undo::settle`).
     fn settle(&mut self) {
-        if let Some(u) = self.undo.take() {
-            self.backend.request(u.send);
+        if let Some(req) = self.take_undo_request() {
+            self.backend.request(req);
         }
+    }
+
+    fn take_undo_request(&mut self) -> Option<Req> {
+        Some(match self.undo.take()? {
+            Undo::Unlike { send, .. } => *send,
+            Undo::Removal { id, rows } => Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id },
+        })
     }
 
     /// The same, waited for: signing out can't leave it to go after (`settle_now`).
     fn settle_now(&mut self) {
-        if let Some(u) = self.undo.take() {
+        if self.undo.is_some() {
             emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
-            self.backend.request_now(u.send);
+        }
+        if let Some(req) = self.take_undo_request() {
+            self.backend.request_now(req);
         }
     }
 
-    /// The toast's Undo: the likes come back as they were.
+    /// The toast's Undo: what it took away comes back as it was.
     fn undo(&mut self) {
         let Some(u) = self.undo.take() else { return };
         emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
-        self.liked.extend(u.liked);
-        self.lists.unlike_undone(u.was);
+        match u {
+            Undo::Unlike { liked, was, .. } => {
+                self.liked.extend(liked);
+                self.lists.unlike_undone(was);
+            }
+            Undo::Removal { id, rows } => {
+                // Unticked in the Add to playlist dialog, still open: ticked again.
+                if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
+                    && tracks.first().is_some_and(|x| rows.iter().any(|t| t.track.id == x.id))
+                {
+                    ticks.put_back(&id);
+                }
+                self.lists.put_back(&id, rows);
+            }
+        }
     }
 
     /// Unliked elsewhere too (the other of a song and its music video): out of the hearts
@@ -386,6 +525,30 @@ impl Content {
                 self.set_liked(&[t], false);
                 self.lists.edits.confirm_likes(std::slice::from_ref(&id), &[]);
             }
+        }
+    }
+
+    /// A playlist changed (`responses::on_playlist_changed`): the library lists it anew,
+    /// and a copy kept here loads again.
+    fn playlist_changed(&mut self, id: String, change: PlaylistChange) {
+        self.backend.request(Req::Library);
+        if change == PlaylistChange::Removed {
+            self.lists.edits.confirm_removal(&id);
+        }
+        // Kept for going back (or playing): reload it. What YouTube Music still lists after
+        // a removal is dropped as it arrives.
+        if self.lists.known(&id) {
+            self.load_list(&id, false, true);
+        }
+        match change {
+            PlaylistChange::SavedToLibrary => self.toast(crate::tr!("status-library-saved")),
+            PlaylistChange::RemovedFromLibrary => self.toast(crate::tr!("status-library-removed")),
+            PlaylistChange::Added => self.toast(crate::tr!("status-playlist-added")),
+            PlaylistChange::Updated => self.toast(crate::tr!("status-playlist-updated")),
+            PlaylistChange::Sorted => self.toast(crate::tr!("status-playlist-sorted")),
+            PlaylistChange::SortFailed => self.toast(crate::tr!("status-playlist-sort-failed")),
+            // Their earlier toasts offer Undo.
+            PlaylistChange::Removed | PlaylistChange::Deleted => {}
         }
     }
 
@@ -458,6 +621,8 @@ impl Content {
         self.uploads = None;
         self.liked.clear();
         self.toast_after_unlike = None;
+        // A question about adding to the last account's playlist goes with it.
+        self.dialog = None;
         self.subscribing = None;
         self.subscribed.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
@@ -876,20 +1041,77 @@ impl Content {
                     (false, false) => crate::tr!("status-unsubscribe-failed"),
                 });
             }
-            Resp::PlaylistChanged { id, change } => {
-                self.backend.request(Req::Library);
-                // Kept for going back (or playing): reload it.
+            Resp::PlaylistsWith { video_id, ids } => {
+                if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
+                    && matches!(&tracks[..], [t] if t.id == video_id)
+                    && ticks.known == Membership::Asking
+                {
+                    match ids {
+                        Some(ids) => {
+                            ticks.on.extend(ids);
+                            ticks.known = Membership::Known;
+                        }
+                        None => ticks.known = Membership::AddOnly,
+                    }
+                }
+            }
+            Resp::AddedToPlaylist { id, video_ids, error: None } => {
+                self.lists.edits.confirm_add(&id, &video_ids);
+                self.playlist_changed(id, PlaylistChange::Added);
+            }
+            Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+                // Ticked in the Add to playlist dialog: not after all.
+                if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
+                    && tracks.iter().any(|t| video_ids.contains(&t.id))
+                {
+                    ticks.on.remove(&id);
+                }
+                // Shown as added: out again, and a reload makes sure of the rest.
+                self.lists.add_failed(&id, &video_ids);
+                if self.lists.get(&id).is_some() {
+                    self.load_list(&id, false, true);
+                }
+                self.on_error(e, None, false);
+            }
+            // YouTube Music added none, as it has them: out here again. One song is ticked
+            // in the dialog, and that says it's there; several can't be picked on a phone yet.
+            Resp::AlreadyInPlaylist { id, tracks } => {
+                let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                self.lists.add_failed(&id, &video_ids);
+                let title = self.library.as_ref().and_then(|l| l.playlists.iter().find(|c| matches!(&c.target, Target::Playlist(p) if *p == id))).map(|c| c.title.clone()).unwrap_or_default();
+                if !matches!(&self.dialog, Some(Dialog::PickPlaylist { .. })) {
+                    self.toast(crate::tr!("status-not-added-duplicates", title = title.as_str(), count = tracks.len()));
+                }
+            }
+            Resp::RemoveFailed { id, video_ids, error } => {
+                // Its songs are still there: they come back with a reload, and the song's
+                // tick in the Add to playlist dialog with them.
+                if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
+                    && tracks.first().is_some_and(|t| video_ids.contains(&t.id))
+                {
+                    ticks.put_back(&id);
+                }
+                self.lists.edits.removal_failed(&id);
+                if let Some(Undo::Removal { id: p, rows }) = &self.undo
+                    && *p == id
+                {
+                    let items = items(rows);
+                    self.lists.edits.remove(&id, &items);
+                }
                 if self.lists.known(&id) {
                     self.load_list(&id, false, true);
                 }
-                match change {
-                    PlaylistChange::SavedToLibrary => self.toast(crate::tr!("status-library-saved")),
-                    PlaylistChange::RemovedFromLibrary => self.toast(crate::tr!("status-library-removed")),
-                    PlaylistChange::Added => self.toast(crate::tr!("status-playlist-added")),
-                    PlaylistChange::Updated => self.toast(crate::tr!("status-playlist-updated")),
-                    _ => {}
-                }
+                self.toast(error);
             }
+            Resp::PlaylistCreated { id, songs } => {
+                self.backend.request(Req::Library);
+                self.toast(match songs {
+                    0 => crate::tr!("status-playlist-created").to_owned(),
+                    n => crate::tr!("status-new-playlist-tracks", count = n),
+                });
+                self.go = Some(Page::Playlist(id));
+            }
+            Resp::PlaylistChanged { id, change } => self.playlist_changed(id, change),
             Resp::History(h) => {
                 self.history = Some(h);
                 self.loading = false;
@@ -1260,6 +1482,65 @@ impl Content {
             "Like" if !self.logged_in => self.toast(crate::tr!("status-sign-in-like")),
             "Dislike" if !self.logged_in => self.toast(crate::tr!("status-sign-in-rate")),
             "AddToPlaylist" if !self.logged_in => self.toast(crate::tr!("status-sign-in-edit")),
+            "NewPlaylist" if !self.logged_in => self.toast(crate::tr!("status-sign-in-create")),
+            "AddToPlaylist" => {
+                let tracks: Vec<Track> = of(&v, "tracks")?;
+                // One song: YouTube Music says which playlists have it, to tick them.
+                let known = match &tracks[..] {
+                    [t] => {
+                        self.backend.request(Req::PlaylistsWith(t.id.clone()));
+                        Membership::Asking
+                    }
+                    _ => Membership::AddOnly,
+                };
+                self.dialog = Some(Dialog::PickPlaylist { tracks, ticks: Ticks { on: HashSet::new(), known } });
+            }
+            // A playlist's row in Add to playlist: ticked, the songs go in; unticked (where
+            // it says which have the song), it comes out.
+            "PickPlaylist" => {
+                let id = str_of(&v, "id")?.to_owned();
+                let Some(Dialog::PickPlaylist { tracks, ticks }) = &self.dialog else { return Ok(out) };
+                let tracks = tracks.clone();
+                match ticks.tick(&id) {
+                    "off" | "unknown" => {
+                        // Ticked again while its untick can be undone: that's the Undo.
+                        let pending = tracks.len() == 1 && matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if *p == id && rows.iter().any(|r| r.track.id == tracks[0].id));
+                        if pending {
+                            self.undo();
+                        } else {
+                            self.add_to_playlist(id.clone(), &tracks);
+                        }
+                        if let Some(Dialog::PickPlaylist { ticks, .. }) = &mut self.dialog {
+                            ticks.on.insert(id);
+                        }
+                    }
+                    "on" => {
+                        if let Some(Dialog::PickPlaylist { ticks, .. }) = &mut self.dialog {
+                            ticks.on.remove(&id);
+                        }
+                        self.untick(id, &tracks[0]);
+                    }
+                    _ => {}
+                }
+            }
+            "NewPlaylist" => {
+                let tracks: Vec<Track> = v.get("tracks").map(|_| of(&v, "tracks")).transpose()?.unwrap_or_else(|| match &self.dialog {
+                    Some(Dialog::PickPlaylist { tracks, .. }) => tracks.clone(),
+                    _ => Vec::new(),
+                });
+                self.dialog = Some(Dialog::NewPlaylist { tracks });
+            }
+            "CreatePlaylist" => {
+                let title = str_of(&v, "title")?.trim().to_owned();
+                if let Some(Dialog::NewPlaylist { tracks }) = &self.dialog
+                    && !title.is_empty()
+                {
+                    let video_ids = tracks.iter().map(|t| t.id.clone()).collect();
+                    self.backend.request(Req::CreatePlaylist { title, video_ids });
+                    self.dialog = None;
+                }
+            }
+            "CloseDialog" => self.dialog = None,
             "SaveToLibrary" if !self.logged_in => self.toast(crate::tr!("status-sign-in-save")),
             "Subscribe" if !self.logged_in => self.toast(crate::tr!("status-sign-in-subscribe")),
             "Like" => {
@@ -1706,6 +1987,11 @@ impl Content {
             }),
         })
     }
+}
+
+/// Rows taken out, as YouTube Music is told of them (`undo::items`).
+fn items(rows: &[Taken]) -> Vec<(String, String)> {
+    rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
 }
 
 fn account_cache(backend: &Backend) -> PathBuf {

@@ -109,6 +109,9 @@ export function startCore() {
         // An Undo toast pushed aside by another: what it could take back stands.
         if (toasts.get()?.undo) act({ type: 'ToastGone' });
         toasts.set({ text: p.text, at: Date.now(), undo: !!p.undo });
+      } else if (p.type === 'Frame') {
+        // The core went to a page itself (a playlist just made).
+        shells.set(readShell());
       } else if (p.type === 'ToastGone') {
         if (toasts.get()?.undo) toasts.set(null);
       }
@@ -198,6 +201,21 @@ function readAccount(): Account {
   return accountView.view;
 }
 export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAccount);
+
+/** A playlist's row in Add to playlist: `tick` "on" (it has the song: a tap takes it out),
+ * "stays" (added here), "off", or "unknown" while YouTube Music is asked. */
+export type PickRow = { id: string; title: string; thumbs: Thumb[]; tick: 'on' | 'stays' | 'off' | 'unknown' };
+/** The dialog open over the pages (mobile/rust/src/content.rs, `dialog_view`). */
+export type Dialog = null | { kind: 'NewPlaylist' } | { kind: 'PickPlaylist'; rows: PickRow[]; empty: boolean };
+
+let dialogView: { revision: number; query: string; view: Dialog } | null = null;
+function readDialog(query: string): Dialog {
+  const revision = revisions.get();
+  if (!dialogView || dialogView.revision !== revision || dialogView.query !== query) dialogView = { revision, query, view: JSON.parse(YtmCore.dialog(query)) };
+  return dialogView.view;
+}
+/** The dialog open, its playlists the ones `query` finds. */
+export const useDialog = (query: string) => useSyncExternalStore(revisions.subscribe, () => readDialog(query));
 
 export const usePlayer = () => useSyncExternalStore(players.subscribe, players.get);
 export const useShell = () => useSyncExternalStore(shells.subscribe, shells.get);

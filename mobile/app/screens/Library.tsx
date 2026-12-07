@@ -27,7 +27,7 @@ const TABS: [LibTab, string][] = [
 ];
 
 /** The account's cards (Playlists, Albums, Artists, Podcasts), in the order sorted. */
-type CardsData = { cards: CardData[]; sort: ListData['sort'] };
+type CardsData = { cards: CardData[]; sort: ListData['sort']; newPlaylist: boolean };
 
 function Head({ tab }: { tab: LibTab }) {
   const page: Page = { kind: 'Library', id: tab };
@@ -138,9 +138,11 @@ export function Library({ tab }: { tab: LibTab }) {
         <Note text={tr('nav-no-downloads')} top={20} />
       ) : cards ? (
         <>
-          {cards.cards.length ? (
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-              <SortPill sort={cards.sort} />
+          {cards.cards.length || cards.newPlaylist ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {cards.newPlaylist ? <Pill label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist', tracks: [] })} /> : null}
+              <View style={{ flex: 1 }} />
+              {cards.cards.length ? <SortPill sort={cards.sort} /> : null}
             </View>
           ) : null}
           <View style={{ height: 14 }} />

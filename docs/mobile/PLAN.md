@@ -115,6 +115,19 @@ mobile/
    behind it on a surface of its own), Settings › Lyrics (9), and the Lyrics chip off
    for a song without any)*
 8. **Sign-in** — Google and Spotify through an Android WebView, cookies to the core.
+   *(done: the sign-in page is the service's own in a WebView of the app's
+   (`SignInActivity`), behind the desktop's `login` interface
+   (`mobile/rust/src/android/login.rs`); each page that loads is handed to the core with
+   its cookies, and `src/signin.rs`, moved out of `login.rs`, says when that's a signed-in
+   session for both apps. The account button and Settings › Account sign in and out; the
+   account's name, picture and playlists are kept for the next start. With it came the
+   account's own from 6: likes and dislikes, an unlike taken back with Undo and only told
+   once its toast goes, as the desktop's; Save to library and Subscribe; Library's tabs,
+   History and Uploads; Add to playlist, ticking where the song already is and taking it
+   out again with Undo; and New playlist, which opens the playlist made. Still to come:
+   Spotify's way in, with its transfer (10); asking before adding songs a playlist
+   already has; uploading; switching channels; and a playlist's own Remove, Edit,
+   Delete and pinning)*
 9. **Settings** — every section.
 10. **The rest** — Listen together, Spotify transfer, downloads, comments, Last.fm and
     ListenBrainz, Recognize song, music videos, AirPlay and Cast.

@@ -132,6 +132,10 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.account()
     }
 
+    Function("dialog") { query: String ->
+      uniffi.ytm_mobile.dialog(query)
+    }
+
     Function("menu") { json: String ->
       uniffi.ytm_mobile.menu(json)
     }
