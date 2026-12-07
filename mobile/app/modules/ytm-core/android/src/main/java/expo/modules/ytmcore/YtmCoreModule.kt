@@ -1,5 +1,6 @@
 package expo.modules.ytmcore
 
+import android.util.Base64
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -59,6 +60,27 @@ class YtmCoreModule : Module() {
 
     Function("turnstileToken") { token: String?, error: String? ->
       uniffi.ytm_mobile.turnstileToken(token, error)
+    }
+
+    Function("look") {
+      uniffi.ytm_mobile.look()
+    }
+
+    Function("setLook") { json: String ->
+      uniffi.ytm_mobile.setLook(json)
+    }
+
+    Function("themeList") {
+      uniffi.ytm_mobile.themeList()
+    }
+
+    Function("themeCover") { id: String ->
+      uniffi.ytm_mobile.themeCover(id)?.let { "data:image/jpeg;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
+    }
+
+    // The phone's accent, read again: it changes with the wallpaper.
+    Function("readSystemAccent") {
+      appContext.reactContext?.let { CoreHost.readSystemAccent(it) }
     }
   }
 }

@@ -8,14 +8,14 @@
 use std::sync::OnceLock;
 
 use egui::Color32;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Id of the app's own look, used when a saved theme no longer exists.
 pub const DEFAULT_ID: &str = "ytm-rs";
 
 // ------------------------------------------------------------------ background
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BgMode {
     /// Animated warped, blurred cover (`shaderType: kawarp`).
@@ -32,7 +32,7 @@ pub enum BgMode {
 }
 
 /// A second, unwarped blurred cover under everything, as themes draw with `::before`.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CoverLayer {
     pub opacity: f32,
@@ -47,7 +47,7 @@ pub struct CoverLayer {
 }
 
 /// A soft ellipse of colour, placed in fractions of the view.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Overlay {
     pub color: String,
@@ -64,7 +64,7 @@ impl Default for Overlay {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Background {
     pub mode: BgMode,
@@ -128,7 +128,7 @@ impl Background {
 }
 
 /// What `video_backdrop` draws with, each falling back to the same setting for the art.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VideoBackdrop {
     /// `videoSaturation`.
@@ -179,7 +179,7 @@ impl Default for Background {
 
 // ------------------------------------------------------------------ lyrics
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Align {
     #[default]
@@ -189,7 +189,7 @@ pub enum Align {
 }
 
 /// Where other singers' lines go.
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentAlign {
     /// v2 and v3 on the right, v1000 (everyone) in the middle.
@@ -201,7 +201,7 @@ pub enum AgentAlign {
     OnlyV1Left,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Weight {
     Regular,
@@ -238,7 +238,7 @@ impl Weight {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fill {
     /// Soft per-character karaoke wipe on word-timed lyrics. Line-timed ones fade in whole.
@@ -250,7 +250,7 @@ pub enum Fill {
     Line,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Instrumental {
     /// Better Lyrics' music note filling with a wave.
@@ -267,7 +267,7 @@ pub enum Instrumental {
 }
 
 /// A transition: `frac` of the line's length plus `secs`, after `delay`.
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Timing {
     pub frac: f32,
@@ -282,7 +282,7 @@ impl Default for Timing {
 }
 
 /// A word's transient bump while it's sung (`@keyframes` on `.blyrics--word`).
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WordBounce {
     /// Peak lift in em.
@@ -303,7 +303,7 @@ pub struct WordBounce {
 }
 
 /// `--blyrics-letter-wave-*`.
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LetterWave {
     pub on: bool,
@@ -330,7 +330,7 @@ impl Default for LetterWave {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LyricStyle {
     pub agent_align: AgentAlign,
@@ -733,7 +733,7 @@ impl LyricStyle {
 
 // ------------------------------------------------------------------ cover and now playing
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layout {
     #[default]
@@ -744,7 +744,7 @@ pub enum Layout {
     Corner,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     #[default]
@@ -752,7 +752,7 @@ pub enum Side {
     Right,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shape {
     #[default]
@@ -762,7 +762,7 @@ pub enum Shape {
     Record,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CoverStyle {
     pub layout: Layout,
@@ -823,7 +823,7 @@ pub struct CoverStyle {
 }
 
 /// `@media (fullscreen)` rules on the cover.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CoverFullscreen {
     pub radius: Option<f32>,
@@ -909,7 +909,7 @@ impl Default for CoverStyle {
 }
 
 /// The song's title block and what surrounds the cover in now playing.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NowPlayingStyle {
     pub title_align: Align,
@@ -1012,7 +1012,7 @@ impl NowPlayingStyle {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NoLyrics {
     /// The message's size, rem.
@@ -1031,7 +1031,7 @@ impl Default for NoLyrics {
     }
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SwitchLook {
     /// White alpha behind it and behind the selected side.
@@ -1054,7 +1054,7 @@ pub struct SwitchLook {
     pub y_offset_full: Option<f32>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TitleCard {
     pub fill: f32,
@@ -1077,7 +1077,7 @@ impl Default for NowPlayingStyle {
 
 // ------------------------------------------------------------------ player bar
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerBar {
     #[default]
@@ -1085,7 +1085,7 @@ pub enum PlayerBar {
     Floating,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProgressAt {
     /// Along the bar's top edge.
@@ -1097,7 +1097,7 @@ pub enum ProgressAt {
     AboveTransport,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayButton {
     /// White disc, dark glyph.
@@ -1111,7 +1111,7 @@ pub enum PlayButton {
     Accent,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Chrome {
     pub glass: f32,
@@ -1225,7 +1225,7 @@ pub struct Chrome {
     pub transport_shift_frac: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeAt {
     /// By the volume.
@@ -1237,7 +1237,7 @@ pub enum TimeAt {
     AboveProgress,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BarLayout {
     /// The song on the left, the transport in the middle.
@@ -1325,7 +1325,7 @@ impl Default for Chrome {
 
 // ------------------------------------------------------------------ the rest of the app
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PageBg {
     /// Whatever the background mode shows in now playing.
@@ -1339,7 +1339,7 @@ pub enum PageBg {
     Solid,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarStyle {
     Glass,
@@ -1350,7 +1350,7 @@ pub enum SidebarStyle {
     Floating,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NavStyle {
     /// Light translucent pill.
@@ -1366,7 +1366,7 @@ pub enum NavStyle {
     Inverse,
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChipStyle {
     /// Translucent; selected is the text colour.
@@ -1381,7 +1381,7 @@ pub enum ChipStyle {
     Ghost,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppStyle {
     pub font: String,
@@ -1494,7 +1494,7 @@ pub struct AppStyle {
     pub icons: std::collections::HashMap<String, VectorIcon>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct InputLook {
     pub fill: f32,
@@ -1512,7 +1512,7 @@ impl Default for InputLook {
 }
 
 /// The ring on whatever has keyboard focus.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FocusRing {
     pub color: String,
@@ -1528,7 +1528,7 @@ impl Default for FocusRing {
 }
 
 /// `backdrop-filter`s: `[blur px, saturation, contrast]`.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GlassLook {
     /// The top row. The page scrolls under it.
@@ -1552,7 +1552,7 @@ pub struct GlassLook {
 }
 
 /// Buttons in general.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Controls {
     /// Opacity of sidebar items, icons, the search box and tabs at rest. Kept readable: at least 0.5.
@@ -1592,7 +1592,7 @@ impl Default for Controls {
 }
 
 /// Sidebar entries.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NavItem {
     pub radius: Option<f32>,
@@ -1637,7 +1637,7 @@ impl Default for NavItem {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChipLook {
     pub height: f32,
@@ -1665,7 +1665,7 @@ impl Default for ChipLook {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CardLook {
     /// The whole art's scale on hover.
@@ -1707,7 +1707,7 @@ impl Default for CardLook {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RowLook {
     pub height: f32,
@@ -1741,7 +1741,7 @@ pub struct RowLook {
 }
 
 /// An icon as SVG path data, filled.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct VectorIcon {
     /// `[width, height]` of the path's box, and `[x, y]` of its corner when that isn't zero.
@@ -1758,7 +1758,7 @@ pub struct VectorIcon {
 }
 
 /// The queue's rows, where they differ from every other list's.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QueueLook {
     pub thumb_radius: Option<f32>,
@@ -1779,7 +1779,7 @@ impl Default for RowLook {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MenuLook {
     pub row_px: f32,
@@ -1813,7 +1813,7 @@ impl Default for MenuLook {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SearchLook {
     pub height: f32,
@@ -1846,7 +1846,7 @@ impl Default for SearchLook {
     }
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TopBarLook {
     /// A pill around the row, this wide at most.
@@ -1866,7 +1866,7 @@ pub struct TopBarLook {
     pub logo_color: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToastLook {
     pub color: String,
@@ -1885,7 +1885,7 @@ impl Default for ToastLook {
 }
 
 /// Settings' toggles.
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToggleLook {
     /// `[width, height]`.
@@ -1982,7 +1982,7 @@ impl Default for AppStyle {
 
 // ------------------------------------------------------------------ a theme
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preset {
     pub id: String,
@@ -2140,6 +2140,17 @@ mod tests {
         assert_eq!(get("nope").id, DEFAULT_ID);
         assert_eq!(all()[0].id, DEFAULT_ID);
         assert_eq!(all()[1].id, "classic");
+    }
+
+    /// A theme written out (for the Android app, which draws from it) reads back the same,
+    /// so every field's name is the one the files use.
+    #[test]
+    fn themes_write_out_as_they_read() {
+        for p in all() {
+            let out = serde_json::to_value(p).unwrap();
+            let back: Preset = serde_json::from_value(out.clone()).unwrap_or_else(|e| panic!("{}: {e}", p.id));
+            assert_eq!(serde_json::to_value(&back).unwrap(), out, "{}", p.id);
+        }
     }
 
     /// Every theme has a cover for its card in Settings.

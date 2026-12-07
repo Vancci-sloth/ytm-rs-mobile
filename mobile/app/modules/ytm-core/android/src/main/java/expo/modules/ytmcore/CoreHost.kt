@@ -2,6 +2,7 @@ package expo.modules.ytmcore
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -67,12 +68,27 @@ object CoreHost {
     }
     // Safe to repeat: the core starts once and takes the listener again.
     uniffi.ytm_mobile.start(app.filesDir.absolutePath, language, listener)
+    readSystemAccent(app)
     // A controller keeps the playback service (and its session) up while the app runs;
     // the service keeps itself in the foreground while music plays.
     if (controller == null) {
       val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
       main.post { controller = MediaController.Builder(app, token).buildAsync() }
     }
+  }
+
+  /**
+   * The phone's accent, for Accent colour › System and themes whose accent is the
+   * system's: Material You's, in the shades the desktop takes from Windows' palette (a
+   * light one for dark pages, a deep one for light). None before Android 12.
+   */
+  fun readSystemAccent(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+      uniffi.ytm_mobile.setSystemAccent(null, null)
+      return
+    }
+    val hex = { id: Int -> String.format("#%06x", context.getColor(id) and 0xffffff) }
+    uniffi.ytm_mobile.setSystemAccent(hex(android.R.color.system_accent1_200), hex(android.R.color.system_accent1_600))
   }
 
   fun onMedia(l: (MediaState) -> Unit) {

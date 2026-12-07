@@ -30,11 +30,17 @@ pub fn light() -> bool {
 /// Draw what follows light or dark: the colours here and egui's style (menus, fields,
 /// text) change together. Returns the mode before, to go back to.
 pub fn set_mode(ctx: &egui::Context, light: bool) -> bool {
-    let was = LIGHT.swap(light, std::sync::atomic::Ordering::Relaxed);
+    let was = set_light(light);
     if was != light {
         ctx.global_style_mut(|s| s.visuals = visuals());
     }
     was
+}
+
+/// The colours below for light or dark, without egui's style (the Android app has no egui:
+/// it reads them for each mode). Returns the mode before.
+pub fn set_light(light: bool) -> bool {
+    LIGHT.swap(light, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Main text.
@@ -609,16 +615,17 @@ fn system_light() -> Option<bool> {
     None
 }
 
+/// `system_accent`'s last reading, and when: the accent's shades for dark and light.
+static SYSTEM_ACCENT: std::sync::Mutex<Option<(std::time::Instant, Option<[Color32; 2]>)>> = std::sync::Mutex::new(None);
+
 /// The Windows accent colour, in the shade Windows itself uses on the surface being drawn:
 /// `AccentPalette`'s second entry on dark, its fifth on light, or the base accent if
 /// there's no palette. Read again every couple of seconds, so a new colour picked in
 /// Windows' settings shows without a restart. `None` off Windows or when the setting
-/// can't be read.
+/// can't be read. On Android, the phone's (`set_phone_accent`).
 pub fn system_accent() -> Option<Color32> {
     use std::time::{Duration, Instant};
-    type Shades = Option<[Color32; 2]>;
-    static ACCENT: std::sync::Mutex<Option<(Instant, Shades)>> = std::sync::Mutex::new(None);
-    let mut cached = ACCENT.lock().unwrap();
+    let mut cached = SYSTEM_ACCENT.lock().unwrap();
     let shades = match *cached {
         Some((at, c)) if at.elapsed() < Duration::from_secs(2) => c,
         _ => {
@@ -694,9 +701,27 @@ fn read_system_accent() -> Option<[Color32; 2]> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(ytm_mobile)))]
 fn read_system_accent() -> Option<[Color32; 2]> {
     None
+}
+
+/// The phone's accent (Android's Material You colours), as the app tells it: there's no
+/// registry to read.
+#[cfg(ytm_mobile)]
+static PHONE_ACCENT: std::sync::Mutex<Option<[Color32; 2]>> = std::sync::Mutex::new(None);
+
+/// The phone's accent shades for dark and light pages, or `None` where it has none.
+#[cfg(ytm_mobile)]
+pub fn set_phone_accent(shades: Option<[Color32; 2]>) {
+    *PHONE_ACCENT.lock().unwrap() = shades;
+    // Read again at once, not when the last reading runs out.
+    *SYSTEM_ACCENT.lock().unwrap() = None;
+}
+
+#[cfg(all(not(windows), ytm_mobile))]
+fn read_system_accent() -> Option<[Color32; 2]> {
+    *PHONE_ACCENT.lock().unwrap()
 }
 
 /// Corner radius of album/playlist art in cards.
@@ -856,10 +881,16 @@ pub fn speed() -> f32 {
 
 /// Set the listener's animation speed, and egui's own transitions with it.
 pub fn set_anim_speed(ctx: &egui::Context, factor: f32) {
-    let factor = if factor >= ANIM_OFF { ANIM_OFF } else { factor.clamp(ANIM_SPEED_RANGE.0, ANIM_SPEED_RANGE.1) };
-    if ANIM_SPEED.swap(factor.to_bits(), std::sync::atomic::Ordering::Relaxed) != factor.to_bits() {
+    if set_anim_factor(factor) {
         ctx.global_style_mut(egui_timings);
     }
+}
+
+/// The listener's animation speed, without egui's own transitions (the Android app's).
+/// Whether it changed.
+pub fn set_anim_factor(factor: f32) -> bool {
+    let factor = if factor >= ANIM_OFF { ANIM_OFF } else { factor.clamp(ANIM_SPEED_RANGE.0, ANIM_SPEED_RANGE.1) };
+    ANIM_SPEED.swap(factor.to_bits(), std::sync::atomic::Ordering::Relaxed) != factor.to_bits()
 }
 
 /// A transition timed by hand from when it started rather than through [`anim`] (a toast,
@@ -1089,6 +1120,56 @@ fn lyric_key(name: &str) -> Option<&'static str> {
         "switzer" | "instrumentsans" => "instrumentsans",
         _ => return None,
     })
+}
+
+/// The bundled faces' files, `assets/fonts/<name>.ttf`, by family key and weight slot as
+/// `INTER` and `LYRIC_FONTS` hold them (slot 5, extra bold, draws with slot 2): for the
+/// Android app, which loads the files itself.
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub const FACE_FILES: &[(&str, [&str; 5])] = &[
+    ("inter", ["Inter-Regular", "Inter-SemiBold", "Inter-ExtraBold", "Inter-Medium", "Inter-Light"]),
+    ("dmsans", ["DMSans-Regular", "DMSans-SemiBold", "DMSans-Bold", "DMSans-Medium", "DMSans-Regular"]),
+    ("googlesansflex", ["GoogleSansFlex-Regular", "GoogleSansFlex-SemiBold", "GoogleSansFlex-Bold", "GoogleSansFlex-Medium", "GoogleSansFlex-Regular"]),
+    ("figtree", ["Figtree-Regular", "Figtree-SemiBold", "Figtree-ExtraBold", "Figtree-Medium", "Figtree-Regular"]),
+    ("instrumentsans", ["InstrumentSans-Regular", "InstrumentSans-SemiBold", "InstrumentSans-SemiBold", "InstrumentSans-Medium", "InstrumentSans-Regular"]),
+];
+
+/// The bundled family a font name draws with where only the bundled faces exist (the
+/// Android app): the listener's font, else `name`, as [`font_key`] has it, and Inter for
+/// what isn't bundled. Its files by weight slot (0-5, as `family`), and its line height
+/// in ems as egui lays it out (ascent to descent, plus line gap).
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub fn bundled_face(name: &str) -> (&'static str, [&'static str; 6], f32) {
+    let key = lyric_key(&effective_font(name)).unwrap_or("inter");
+    let files = FACE_FILES.iter().find(|(k, _)| *k == key).map_or(FACE_FILES[0].1, |(_, f)| *f);
+    let regular = if key == "inter" { INTER[0] } else { LYRIC_FONTS.iter().find(|(k, _)| *k == key).map_or(INTER[0], |(_, w)| w[0]) };
+    let line = em_metrics(regular, 0).map_or(1.21, |(_, h)| h);
+    (key, [files[0], files[1], files[2], files[3], files[4], files[2]], line)
+}
+
+/// Whether `text` has letters the bundled face `key` lacks and Inter has: such lyrics are
+/// set all in Inter (see [`lyric_font_for`]).
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub fn bundled_lacks_letters(key: &str, text: &str) -> bool {
+    key != "inter" && lacks_letters(key, text)
+}
+
+#[test]
+fn face_files_are_the_bundled_faces() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = [dir.join("assets/fonts"), dir.join("../../assets/fonts")].into_iter().find(|d| d.is_dir()).expect("assets/fonts");
+    let bundled = std::iter::once(("inter", INTER)).chain(LYRIC_FONTS.iter().copied());
+    for ((key, faces), (file_key, files)) in bundled.zip(FACE_FILES) {
+        assert_eq!(key, *file_key);
+        for (face, file) in faces.iter().zip(files) {
+            assert!(std::fs::read(dir.join(format!("{file}.ttf"))).unwrap() == *face, "{key}: {file}");
+        }
+    }
+    assert_eq!(FACE_FILES.len(), LYRIC_FONTS.len() + 1);
+    let (key, files, line) = bundled_face("Spotify Mix");
+    assert_eq!((key, files[5]), ("figtree", "Figtree-ExtraBold"));
+    assert!((line - 1.2).abs() < 0.005, "{line}");
+    assert_eq!(bundled_face("Segoe UI Variable").0, "inter");
 }
 
 // ------------------------------------------------------------------ font setting
@@ -1681,13 +1762,31 @@ fn map(path: impl AsRef<std::path::Path>) -> Option<&'static [u8]> {
 /// buttons, pills and fields are.
 /// `lyrics`: the lyrics look in use, another theme's when the listener picked one.
 pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle) {
+    set_chrome(p);
+    install_style(ctx);
+    install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
+}
+
+/// A theme preset's chrome as the colours and timings here read it, without egui's style
+/// and fonts (the Android app's).
+pub fn set_chrome(p: &crate::preset::Preset) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
     TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    install_style(ctx);
-    install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
+}
+
+/// How strong glass surfaces are, by the theme's chrome (what [`glass`] multiplies by).
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub fn glass_strength() -> f32 {
+    glass_scale()
+}
+
+/// How long the theme's fades run against the usual (what [`motion`] multiplies by).
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub fn fade_factor() -> f32 {
+    fade()
 }
 
 /// Linux: tell the window the pages' light or dark, once a frame (only a change is sent). An

@@ -200,3 +200,41 @@ pub fn tr(id: String) -> String {
     };
     crate::i18n::text(id).to_owned()
 }
+
+/// The look to draw with, as JSON (`look::tokens`): the theme and the listener's choices
+/// resolved by the desktop's `theme.rs`, with the playing song's cover colour.
+#[uniffi::export]
+pub fn look() -> Result<String, CoreError> {
+    let cover = core()?.play.cover_accent();
+    Ok(crate::look::tokens(&crate::look::choices(), cover).to_string())
+}
+
+/// Change Settings › Appearance (`{"theme": "classic"}`, `{"mode": "light"}`, `{"accent":
+/// "#ff00aa"}`, `{"font": "Figtree"}`, `{"animSpeed": 2}`), kept across launches.
+#[uniffi::export]
+pub fn set_look(json: String) -> Result<(), CoreError> {
+    core()?;
+    crate::look::choose(&json)?;
+    Ok(())
+}
+
+/// The themes, as JSON: id, name, creators, blurb, source, and whether it has a cover.
+#[uniffi::export]
+pub fn theme_list() -> String {
+    crate::look::list().to_string()
+}
+
+/// A theme's cover (JPEG), for its card.
+#[uniffi::export]
+pub fn theme_cover(id: String) -> Option<Vec<u8>> {
+    crate::preset::cover(&id).map(<[u8]>::to_vec)
+}
+
+/// The phone's accent colours (Material You's) for dark and light pages, `#rrggbb`, or
+/// none where the phone has none: what Accent colour › System and a theme's "system"
+/// accent use.
+#[uniffi::export]
+pub fn set_system_accent(dark: Option<String>, light: Option<String>) {
+    let shades = dark.zip(light).and_then(|(d, l)| Some([crate::preset::hex(&d)?, crate::preset::hex(&l)?]));
+    crate::theme::set_phone_accent(shades);
+}

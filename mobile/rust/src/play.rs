@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::api::{Event, emit};
 use crate::audio::{AudioCmd, AudioEvent, AudioHandle};
-use crate::backend::{Backend, Resp};
+use crate::backend::{Backend, Req, Resp};
 use crate::model::Track;
 use crate::player::media::{MediaSync, Shown};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
@@ -28,6 +28,28 @@ pub(crate) struct Play {
     /// The last state the app was told, so it's told again only when it changed.
     told: Mutex<String>,
     saved_at: Mutex<Instant>,
+    cover: Mutex<Cover>,
+}
+
+/// The playing song's cover colours, as the desktop keeps them (`track_art`, `art_key`,
+/// `accent`): asked for as a song starts (`Effect::RequestArt`), sampled by `art.rs`.
+struct Cover {
+    /// The song they're for.
+    key: Option<String>,
+    /// `key`'s song got no cover: asked again next time, in case it was the network.
+    uncovered: bool,
+    /// The cover colours showing: the last song's until the next one's come.
+    art: crate::art::Art,
+}
+
+impl Cover {
+    fn json(&self) -> Value {
+        json!({
+            "id": self.key,
+            "accent": crate::look::hex(self.art.accent),
+            "brightness": self.art.brightness,
+        })
+    }
 }
 
 /// What's kept across launches: the desktop keeps the same in app.ron.
@@ -146,6 +168,8 @@ impl Play {
             started: Instant::now(),
             told: Mutex::new(String::new()),
             saved_at: Mutex::new(Instant::now()),
+            // The desktop's colours before any cover: red, over the idle backdrop.
+            cover: Mutex::new(Cover { key: None, uncovered: false, art: crate::art::idle() }),
         }
     }
 
@@ -155,8 +179,12 @@ impl Play {
             let mut p = self.player.lock().unwrap();
             let r = f(&mut p);
             let effects = p.take_effects();
+            if effects.iter().any(|e| matches!(e, Effect::RequestArt)) {
+                self.request_art(&p);
+            }
             let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects);
-            (r, effects, state_json(&p), media)
+            let cover = self.cover.lock().unwrap().json();
+            (r, effects, state_json(&p, cover), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -263,6 +291,12 @@ impl Play {
             }
             // Settings › Resume playback when the app opens.
             "ResumeOnOpen" => self.with(Player::resume_on_open),
+            // The app's JavaScript started again (a reload, the activity back while the
+            // music played on): it's told how the player stands, changed or not.
+            "State" => {
+                self.told.lock().unwrap().clear();
+                self.with(|_| ());
+            }
             other => anyhow::bail!("unknown player command {other}"),
         }
         Ok(())
@@ -322,9 +356,42 @@ impl Play {
                 self.with(|p| p.on_play_error(generation, msg, offer_backup_at, logged_in));
             }
             Resp::ServerQueue(q) => self.with(|p| p.adopt_server_queue(q)),
+            Resp::Art { key, art } => {
+                let current = self.player.lock().unwrap().current_id().map(str::to_owned);
+                {
+                    let mut c = self.cover.lock().unwrap();
+                    // An older request's failure doesn't take away a cover already showing.
+                    let covered = c.key.as_deref() == Some(key.as_str()) && !c.uncovered;
+                    if current.as_deref() == Some(key.as_str()) && (art.is_some() || !covered) {
+                        c.uncovered = art.is_none();
+                        // No cover: the idle backdrop's colours, not the song before's (#356).
+                        let mut art = art.unwrap_or_else(crate::art::idle);
+                        crate::art::soften(&mut art, crate::preset::active().background.blur_passes.saturating_sub(6));
+                        c.art = art;
+                        c.key = Some(key);
+                    }
+                }
+                self.with(|_| ());
+            }
             other => return Some(other),
         }
         None
+    }
+
+    /// The playing song's cover colours, as the desktop's `request_art`: once a song, again
+    /// for one that got none.
+    fn request_art(&self, p: &Player) {
+        let Some(track) = p.current() else { return };
+        let c = self.cover.lock().unwrap();
+        if c.key.as_deref() == Some(track.id.as_str()) && !c.uncovered {
+            return;
+        }
+        self.backend.request(Req::Art { key: track.id.clone(), url: crate::backend::art_url(track) });
+    }
+
+    /// The accent sampled from the cover showing (the theme's accent when it's "cover").
+    pub(crate) fn cover_accent(&self) -> egui::Color32 {
+        self.cover.lock().unwrap().art.accent
     }
 
     pub(crate) fn on_audio(&self, ev: AudioEvent) {
@@ -371,7 +438,7 @@ impl Play {
 }
 
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player) -> String {
+fn state_json(p: &Player, cover: Value) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -394,6 +461,8 @@ fn state_json(p: &Player) -> String {
         "ended": p.ended,
         "backupOffered": p.backup_prompt == crate::player::BackupPrompt::Open,
         "settings": settings_json(&p.settings),
+        // The cover's colours, which the look takes its accent from (`look::tokens`).
+        "cover": cover,
     })
     .to_string()
 }
@@ -405,11 +474,12 @@ fn effect_json(e: Effect) -> Option<String> {
         Effect::Toast(text) => json!({ "type": "Toast", "text": text }),
         Effect::ShowInMedia(track) => json!({ "type": "ShowInMedia", "track": track }),
         Effect::MediaStart(at) => json!({ "type": "MediaStart", "atMs": at.as_millis() as u64 }),
-        Effect::RequestArt => json!({ "type": "RequestArt" }),
         Effect::RefreshLyrics(track) => json!({ "type": "RefreshLyrics", "track": track }),
         Effect::Seeked(at) => json!({ "type": "Seeked", "atMs": at.as_millis() as u64 }),
         Effect::PlayContinues { from, to } => json!({ "type": "PlayContinues", "from": from, "to": to }),
-        Effect::QueueReplaced
+        // Asked for here (`request_art`): the answer comes in the state's `cover`.
+        Effect::RequestArt
+        | Effect::QueueReplaced
         | Effect::QueueCameBack
         | Effect::OrderAsAdded
         | Effect::JamRequest(_)

@@ -22,6 +22,36 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "scheme": "ytm-rs"
+    "scheme": "ytm-rs",
+    "plugins": [
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "../../assets/fonts/Inter-Regular.ttf",
+            "../../assets/fonts/Inter-SemiBold.ttf",
+            "../../assets/fonts/Inter-ExtraBold.ttf",
+            "../../assets/fonts/Inter-Medium.ttf",
+            "../../assets/fonts/Inter-Light.ttf",
+            "../../assets/fonts/DMSans-Regular.ttf",
+            "../../assets/fonts/DMSans-SemiBold.ttf",
+            "../../assets/fonts/DMSans-Bold.ttf",
+            "../../assets/fonts/DMSans-Medium.ttf",
+            "../../assets/fonts/GoogleSansFlex-Regular.ttf",
+            "../../assets/fonts/GoogleSansFlex-SemiBold.ttf",
+            "../../assets/fonts/GoogleSansFlex-Bold.ttf",
+            "../../assets/fonts/GoogleSansFlex-Medium.ttf",
+            "../../assets/fonts/Figtree-Regular.ttf",
+            "../../assets/fonts/Figtree-SemiBold.ttf",
+            "../../assets/fonts/Figtree-ExtraBold.ttf",
+            "../../assets/fonts/Figtree-Medium.ttf",
+            "../../assets/fonts/InstrumentSans-Regular.ttf",
+            "../../assets/fonts/InstrumentSans-SemiBold.ttf",
+            "../../assets/fonts/InstrumentSans-Medium.ttf",
+            "../../assets/fonts/lucide.ttf"
+          ]
+        }
+      ]
+    ]
   }
 }

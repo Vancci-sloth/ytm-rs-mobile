@@ -29,6 +29,17 @@ declare class YtmCoreModule extends NativeModule<Events> {
   /** An interface string by its id in locales/ (the desktop's `tr!`). */
   tr(id: string): string;
   turnstileToken(token: string | null, error: string | null): void;
+  /** The look to draw with, as JSON: the theme and Settings › Appearance resolved by the
+   * desktop's theme.rs (mobile/rust/src/look.rs). */
+  look(): string;
+  /** Change Settings › Appearance: `{ theme }`, `{ mode }`, `{ accent }`, `{ font }`, `{ animSpeed }`. */
+  setLook(json: string): void;
+  /** The themes, as JSON: `[{ id, name, creators, blurb, source, hasCover }]`. */
+  themeList(): string;
+  /** A theme's cover, as a `data:` URI, or null. */
+  themeCover(id: string): string | null;
+  /** Reads the phone's accent again (it follows the wallpaper). */
+  readSystemAccent(): void;
 }
 
 export default requireNativeModule<YtmCoreModule>('YtmCore');

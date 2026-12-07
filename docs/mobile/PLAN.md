@@ -20,11 +20,15 @@ mobile/
 │   ├── src/wire.rs       backend::Req/Resp and audio commands/events as JSON
 │   ├── src/play.rs       the shared player (src/player) as the app drives it, and its
 │   │                     session kept across launches
+│   ├── src/look.rs       a theme and Settings › Appearance resolved by the desktop's
+│   │                     theme.rs into colours, corners, faces and timings
 │   ├── src/cast_tls.rs   rustls for Cast (the desktop uses the platform's TLS)
 │   ├── vendor/           rquickjs-sys with Android bindings
 │   ├── bindgen/          writes the Kotlin bindings from the built library
 │   └── build.sh          builds the core into the Expo module
 └── app/                  the Expo app (React Native)
+    ├── theme/            the look for screens (ThemeProvider, ForceDark) and the
+    │                     desktop's colour arithmetic (egui's Color32, theme.rs)
     └── modules/ytm-core/ the native module: Kotlin around the UniFFI bindings, and
                           the playback service with its media session (CoreHost,
                           PlaybackService, CorePlayer)
@@ -61,6 +65,11 @@ mobile/
    the controls are told, and when, is the desktop's `player::media`; what they ask for
    goes through the core as the desktop's media keys do)*
 4. **Theme engine and fonts** — presets resolved to tokens over FFI; fonts loaded.
+   *(done: `mobile/rust/src/look.rs` runs the desktop's `theme.rs` for dark and light
+   pages, with the cover's accent from `art.rs` and the phone's Material You accent in
+   place of Windows'; the app's `theme/` hands it to screens and does the desktop's
+   colour arithmetic; the bundled faces are embedded with expo-font, one family per
+   file. Accent colour › From file reads as the theme's: no theme.conf on a phone)*
 5. **Shell and navigation** — the app's frame on a phone, player bar, Now playing.
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,
    queue, with every menu action.
