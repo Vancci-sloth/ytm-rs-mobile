@@ -50,12 +50,12 @@ impl App {
     /// The loop of the song playing now, if it has one. By what's heard: the Song/Video
     /// switch puts another upload, with its own timing, in its place.
     pub(super) fn ab_loop(&self) -> Option<&AbLoop> {
-        self.ab_loop.as_ref().filter(|l| self.playing_id() == Some(l.id.as_str()))
+        self.ab_loop.as_ref().filter(|l| self.player.playing_id() == Some(l.id.as_str()))
     }
 
     /// The loop for the song playing now, a new one if it has none.
     fn loop_here(&mut self) -> Option<&mut AbLoop> {
-        let id = self.playing_id()?.to_owned();
+        let id = self.player.playing_id()?.to_owned();
         if self.ab_loop.as_ref().is_none_or(|l| l.id != id) {
             self.ab_loop = Some(AbLoop { id, start: 0.0, end: None });
         }
@@ -96,7 +96,7 @@ impl App {
     fn loop_latest(&self) -> Option<f64> {
         let speed = self.audio.status.speed() as f64;
         let d = self.audio.status.duration()?.as_secs_f64();
-        let fade = if self.crossfade { self.crossfade_secs as f64 * speed } else { 0.0 };
+        let fade = if self.player.settings.crossfade { self.player.settings.crossfade_secs as f64 * speed } else { 0.0 };
         let fade = if d > fade * 2.0 { fade } else { 0.0 };
         Some(d - fade - 0.5 * speed)
     }
@@ -116,7 +116,7 @@ impl App {
         if self.ab_loop.is_some() && (self.ab_loop().is_none() || self.jam.guest()) {
             self.ab_loop = None;
         }
-        if self.resume_at.is_some() || self.buffering || !self.playing() {
+        if self.player.resume_at.is_some() || self.player.buffering || !self.player.playing() {
             return;
         }
         // A seek takes a moment to show in the position: don't send it twice. By the clock,
@@ -150,7 +150,7 @@ pub(super) fn loop_menu(app: &mut App, ui: &Ui, resp: &Response, line: Rect, tot
         return;
     }
     // The point clicked, kept for the song it was clicked on.
-    let at_id = resp.id.with(("loop-at", app.playing_id()));
+    let at_id = resp.id.with(("loop-at", app.player.playing_id()));
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {

@@ -28,6 +28,7 @@ class YtmCoreModule : Module() {
         is Event.TurnstileNeeded -> mapOf("kind" to "turnstileNeeded")
         is Event.Response -> mapOf("kind" to "response", "json" to event.json)
         is Event.Audio -> mapOf("kind" to "audio", "json" to event.json)
+        is Event.Player -> mapOf("kind" to "player", "json" to event.json)
       }
       sendEvent("onCoreEvent", body)
     }
@@ -46,6 +47,14 @@ class YtmCoreModule : Module() {
 
     Function("request") { json: String ->
       uniffi.ytm_mobile.request(json)
+    }
+
+    Function("player") { json: String ->
+      uniffi.ytm_mobile.player(json)
+    }
+
+    Function("savePlayer") {
+      uniffi.ytm_mobile.savePlayer()
     }
 
     Function("audio") { json: String ->

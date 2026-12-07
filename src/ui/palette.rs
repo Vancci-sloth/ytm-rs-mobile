@@ -174,7 +174,7 @@ fn entries(app: &App) -> Vec<Entry> {
     add(Group::Pages, Command::Go(Page::Jam), crate::tr!("nav-listen-together"), "", icon::USERS);
     add(Group::Pages, Command::Go(Page::Transfer), crate::tr!("transfer-title"), "", icon::UPLOAD);
     add(Group::Pages, Command::Go(Page::Settings), crate::tr!("settings-title"), "", icon::SETTINGS);
-    let song = app.current().is_some();
+    let song = app.player.current().is_some();
     if song {
         add(Group::Pages, Command::NowPlaying, crate::tr!("ui-now-playing"), "", icon::MUSIC);
     }
@@ -189,18 +189,18 @@ fn entries(app: &App) -> Vec<Entry> {
     }
     let act = |a| Command::Act(a);
     if song {
-        let playing = app.playing();
+        let playing = app.player.playing();
         add(Group::Actions, act(Act::TogglePlay), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, crate::tr!("settings-space"), if playing { icon::PAUSE } else { icon::PLAY });
         add(Group::Actions, act(Act::Next), crate::tr!("player-next-song"), "Ctrl + →", icon::SKIP_FORWARD);
         add(Group::Actions, act(Act::Prev), crate::tr!("player-previous-song"), "Ctrl + ←", icon::SKIP_BACK);
-        add(Group::Actions, act(Act::Shuffle), if app.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "", icon::SHUFFLE);
+        add(Group::Actions, act(Act::Shuffle), if app.player.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "", icon::SHUFFLE);
         add(Group::Actions, act(Act::Like), if app.heard_liked() { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, "+", icon::HEART);
         add(Group::Actions, act(Act::Lyrics), crate::tr!("settings-lyrics-and-now-playing"), "L", icon::MIC_VOCAL);
         let (label, glyph) = if app.fullscreen { (crate::tr!("player-exit-full-screen"), icon::SHRINK) } else { (crate::tr!("player-full-screen"), icon::EXPAND) };
         add(Group::Actions, act(Act::FullScreen), label, "F", glyph);
     }
     // What it turns repeat to.
-    let (label, glyph) = match app.queue.repeat.next() {
+    let (label, glyph) = match app.player.queue.repeat.next() {
         Repeat::Off => (crate::tr!("player-repeat-off"), icon::REPEAT),
         Repeat::All => (crate::tr!("player-repeat-all"), icon::REPEAT),
         Repeat::One => (crate::tr!("player-repeat-one"), icon::REPEAT_1),
@@ -295,7 +295,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     }
     let all = entries(app);
     let protect_unlike = app.heard_liked() && app.rating_settings.confirm_unlike;
-    let unlike_target = egui::Id::unique((app.playing_id(), app.generation));
+    let unlike_target = egui::Id::unique((app.player.playing_id(), app.player.generation));
     let p = &mut app.palette;
     let (up, down, enter, esc, enter_started) = std::mem::take(&mut p.keys);
     let screen = ctx.content_rect();
@@ -480,7 +480,7 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
             Act::Next => app.next(),
             Act::Prev => app.prev(),
             Act::Shuffle => app.toggle_shuffle(),
-            Act::Repeat => app.queue.repeat = app.queue.repeat.next(),
+            Act::Repeat => app.player.queue.repeat = app.player.queue.repeat.next(),
             Act::Like => {
                 if let Some(action) = app.heard_like_action(!app.heard_liked()) {
                     app.actions.push(action);

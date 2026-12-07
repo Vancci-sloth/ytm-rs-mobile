@@ -48,6 +48,7 @@ mod node;
 mod notify;
 mod open;
 mod opus;
+mod player;
 mod preset;
 mod recognize;
 mod remote;

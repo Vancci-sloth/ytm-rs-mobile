@@ -160,7 +160,7 @@ pub fn join(app: &mut App, code: &str) {
     leave(app);
     // A guest plays at the host's position: where the track playing here was left is noted now.
     app.note_where_left();
-    app.left_from = None;
+    app.player.left_from = None;
     fresh(app, false);
     app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app)));
     app.play_listed_upload();
@@ -171,14 +171,15 @@ pub fn leave(app: &mut App) {
     let active = app.jam.active();
     app.jam.leave();
     fresh(app, false);
+    app.sync_jam_role();
     if active {
-        for entry in &mut app.queue.entries {
+        for entry in &mut app.player.queue.entries {
             entry.jam = None;
         }
         forget_queue_actions(app);
     }
     // A guest's queue was the host's: hidden explicit songs leave it.
-    app.queue.drop_explicit();
+    app.player.queue.drop_explicit();
 }
 
 /// Dev hooks: YTM_JAM_HOST=<code> starts a room with that code, YTM_JAM_JOIN=<code> joins one.
@@ -299,7 +300,7 @@ fn on_event(app: &mut App, e: Event) {
             if promoted {
                 s.sent_sig = 0;
                 // The queue is ours now: hidden explicit songs leave it.
-                app.queue.drop_explicit();
+                app.player.queue.drop_explicit();
                 app.toast(crate::tr!("jam-became-host"));
             }
         }
@@ -347,23 +348,23 @@ fn on_event(app: &mut App, e: Event) {
 /// of what would be sent: it runs every frame, so the state itself is only built
 /// (`host_state`) when the signature changed.
 fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
-    let index = app.queue.index.unwrap_or(0);
+    let index = app.player.queue.index.unwrap_or(0);
     let from = index.saturating_sub(BEFORE);
-    let to = (index + AFTER).min(app.queue.entries.len()).max(from);
-    let vid = app.current().map(|t| t.id.clone()).unwrap_or_default();
-    let (pos, playing) = match app.resume_at {
+    let to = (index + AFTER).min(app.player.queue.entries.len()).max(from);
+    let vid = app.player.current().map(|t| t.id.clone()).unwrap_or_default();
+    let (pos, playing) = match app.player.resume_at {
         Some(at) => (at, false),
-        None => (app.audio.status.position(), app.playing()),
+        None => (app.audio.status.position(), app.player.playing()),
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for entry in app.queue.entries.get(from..to).unwrap_or_default() {
+    for entry in app.player.queue.entries.get(from..to).unwrap_or_default() {
         entry.track.id.hash(&mut h);
         entry.jam.hash(&mut h);
     }
     (index - from).hash(&mut h);
     vid.hash(&mut h);
     playing.hash(&mut h);
-    app.generation.hash(&mut h);
+    app.player.generation.hash(&mut h);
     (from..to, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
 }
 
@@ -381,7 +382,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
 
 fn host_send(app: &mut App) {
     // A song still loading has no real position yet: send once it plays.
-    if app.buffering {
+    if app.player.buffering {
         return;
     }
     let (range, tick, sig) = host_tick(app);
@@ -390,8 +391,8 @@ fn host_send(app: &mut App) {
         return;
     }
     let state = (sig != app.jam.sent_sig).then(|| {
-        let index = app.queue.index.unwrap_or(0) - range.start;
-        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick)
+        let index = app.player.queue.index.unwrap_or(0) - range.start;
+        host_state(app.player.queue.entries.get(range).unwrap_or_default(), index, &tick)
     });
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
@@ -406,7 +407,7 @@ fn host_send(app: &mut App) {
         );
         conn.send_state(&state);
         s.sent_sig = sig;
-        s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
+        s.sent_from = app.player.queue.index.unwrap_or(0).saturating_sub(BEFORE);
         s.sent = Some((tick, now));
         return;
     }
@@ -423,8 +424,8 @@ fn host_send(app: &mut App) {
 
 /// Songs `member` added that haven't played yet.
 fn waiting(app: &App, member: &str) -> usize {
-    let start = app.queue.index.map_or(0, |i| i + 1);
-    waiting_entries(app.queue.entries.get(start..).unwrap_or_default(), member)
+    let start = app.player.queue.index.map_or(0, |i| i + 1);
+    waiting_entries(app.player.queue.entries.get(start..).unwrap_or_default(), member)
 }
 
 fn waiting_entries(entries: &[Entry], member: &str) -> usize {
@@ -437,7 +438,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     }
     if let Cmd::Add { track } | Cmd::Next { track } = &cmd {
         // The host's setting decides what the jam plays.
-        if app.hide_explicit && track.explicit {
+        if app.player.settings.hide_explicit && track.explicit {
             app.toast(crate::tr!("jam-explicit-skipped", name = name.as_str()));
             return;
         }
@@ -452,18 +453,18 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Add { track } => {
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
-            let Some(i) = app.queue.index else {
-                app.queue.enqueue(entry);
+            let Some(i) = app.player.queue.index else {
+                app.player.queue.enqueue(entry);
                 app.play_current();
                 return;
             };
             // After the current song and the other songs people added, ahead of autoplay. In
             // By listener at the end, after their other songs, for the turns to place it.
-            let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
-            while app.queue.entries.get(at).is_some_and(|e| e.jam.as_ref().is_some_and(|j| j.by.is_some())) {
+            let mut at = if app.jam.order == Order::ByListener { app.player.queue.entries.len() } else { i + 1 };
+            while app.player.queue.entries.get(at).is_some_and(|e| e.jam.as_ref().is_some_and(|j| j.by.is_some())) {
                 at += 1;
             }
-            app.queue.insert_at(at, entry);
+            app.player.queue.insert_at(at, entry);
             app.prefetch_next();
             reorder(app);
         }
@@ -471,7 +472,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
             let jam = QueueEntry::new(from, Some(name));
             app.jam.next = Some(jam.id.clone());
-            if app.queue.play_next(Entry::new(track, Some(jam))) {
+            if app.player.queue.play_next(Entry::new(track, Some(jam))) {
                 app.play_current();
             } else {
                 app.prefetch_next();
@@ -484,9 +485,9 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Prev => app.prev(),
         Cmd::Seek { pos } => app.apply(Action::Seek(pos as f32 / 1000.0)),
         Cmd::Jump { index } => {
-            if let Some(i) = jump_target(app.jam.sent_from, index, app.queue.entries.len()) {
-                app.queue.index = Some(i);
-                app.queue.drop_explicit();
+            if let Some(i) = jump_target(app.jam.sent_from, index, app.player.queue.entries.len()) {
+                app.player.queue.index = Some(i);
+                app.player.queue.drop_explicit();
                 app.play_current();
             }
         }
@@ -511,7 +512,7 @@ pub fn host_entry(app: &mut App, track: Track, next: bool) -> Entry {
 pub fn set_order(app: &mut App, order: Order) {
     app.jam.order = order;
     if order == Order::ByListener {
-        app.queue.clear_shuffle();
+        app.player.queue.clear_shuffle();
     }
     reorder(app);
 }
@@ -519,10 +520,10 @@ pub fn set_order(app: &mut App, order: Order) {
 /// Host: the songs after the current one shuffled, once, the player's Shuffle off as for
 /// By listener. New songs then go in as added (By listener would only put its turns back).
 pub fn shuffle_once(app: &mut App) {
-    let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.entries.len());
-    let (done, rest) = app.queue.entries.split_at_mut(from);
+    let from = app.player.queue.index.map_or(0, |i| i + 1).min(app.player.queue.entries.len());
+    let (done, rest) = app.player.queue.entries.split_at_mut(from);
     super::shuffle(rest, done, |e| &e.track);
-    app.queue.clear_shuffle();
+    app.player.queue.clear_shuffle();
     app.jam.order = Order::Added;
     app.jam.next = None;
     app.prefetch_next();
@@ -531,7 +532,7 @@ pub fn shuffle_once(app: &mut App) {
 /// By listener: the songs after the current one, and after the latest Play next, put in
 /// turns (`by_listener`) from the one after whoever added the song playing.
 pub fn reorder(app: &mut App) {
-    let (s, q) = (&mut app.jam, &mut app.queue);
+    let (s, q) = (&mut app.jam, &mut app.player.queue);
     if s.order != Order::ByListener || !s.is_host() {
         return;
     }
@@ -573,7 +574,7 @@ fn forget_queue_actions(app: &mut App) {
 /// Shuffle is an order of the host's own, which By listener would undo, so then the order
 /// goes back to As added; otherwise By listener puts it in turns again.
 pub fn queue_came_back(app: &mut App) {
-    if app.queue.shuffled() {
+    if app.player.queue.shuffled() {
         app.jam.order = Order::Added;
     }
     reorder(app);
@@ -651,21 +652,21 @@ fn set_control(app: &mut App, on: bool, queue: bool) {
 fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     let tick = Tick { vid: state.vid.clone(), pos: state.pos, playing: state.playing };
     app.queue_source = None;
-    app.queue.fill = None;
+    app.player.queue.fill = None;
     // The host's queue, in the host's order.
-    app.queue.clear_shuffle();
+    app.player.queue.clear_shuffle();
     app.play_pending = None;
     app.queue_pending.clear();
     if state.queue.is_empty() {
-        app.queue.entries.clear();
-        app.queue.index = None;
+        app.player.queue.entries.clear();
+        app.player.queue.index = None;
         app.jam.loaded = None;
         app.audio.send(AudioCmd::Stop);
         app.jam.last = None;
         return;
     }
-    app.queue.index = Some(state.index.min(state.queue.len() - 1));
-    app.queue.entries = room_entries(state);
+    app.player.queue.index = Some(state.index.min(state.queue.len() - 1));
+    app.player.queue.entries = room_entries(state);
     app.jam.last = Some((tick, at));
     sync(app);
 }
@@ -691,14 +692,14 @@ fn sync(app: &mut App) {
         return;
     }
     // A tick can name a song before its state arrives: wait for the state then.
-    if app.current_id() != Some(tick.vid.as_str()) {
-        match app.queue.entries.iter().position(|e| e.track.id == tick.vid) {
-            Some(i) => app.queue.index = Some(i),
+    if app.player.current_id() != Some(tick.vid.as_str()) {
+        match app.player.queue.entries.iter().position(|e| e.track.id == tick.vid) {
+            Some(i) => app.player.queue.index = Some(i),
             None => return,
         }
     }
     let target = tick.position_at(at);
-    if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
+    if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.player.resume_at.is_some() {
         if tick.playing {
             // Opened a little ahead: by the time it starts, the host is there.
             let ahead = Duration::from_millis(app.jam.load_ms);
@@ -708,24 +709,24 @@ fn sync(app: &mut App) {
             app.jam.loaded = Some(tick.vid.clone());
             app.jam.load_started = Some(Instant::now());
             app.play_current_at(target + ahead, report);
-        } else if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at != Some(target) {
+        } else if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.player.resume_at != Some(target) {
             // Paused: show the song at the host's position without loading it.
             app.audio.send(AudioCmd::Stop);
             app.jam.loaded = None;
-            app.resume_at = Some(target);
+            app.player.resume_at = Some(target);
             app.audio.status.position_ms.store(target.as_millis() as u64, Ordering::Relaxed);
-            app.audio.status.duration_ms.store(app.current().and_then(|t| t.duration).map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
+            app.audio.status.duration_ms.store(app.player.current().and_then(|t| t.duration).map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
             app.request_art();
-            if let Some(t) = app.current().cloned() {
+            if let Some(t) = app.player.current().cloned() {
                 app.show_in_media(&t);
             }
         }
         return;
     }
-    if app.buffering {
+    if app.player.buffering {
         return;
     }
-    if tick.playing != app.playing() {
+    if tick.playing != app.player.playing() {
         app.audio.send(if tick.playing { AudioCmd::Resume } else { AudioCmd::Pause });
     }
     let pos = app.audio.status.position_smooth();
@@ -741,8 +742,8 @@ fn guest_follow(app: &mut App) {
     // A song we started for the room just began: learn how long that took, and
     // line up with the host.
     if let Some(t) = app.jam.load_started
-        && !app.buffering
-        && app.playing()
+        && !app.player.buffering
+        && app.player.playing()
     {
         app.jam.load_started = None;
         let took = t.elapsed().as_millis() as u64;
@@ -791,7 +792,7 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
     match a {
         Action::Play(tracks, i) | Action::PlayFound(tracks, i) | Action::PlayOffline(tracks, i) => {
             if let Some(t) = tracks.into_iter().nth(i) {
-                if app.current_id() == Some(t.id.as_str()) {
+                if app.player.current_id() == Some(t.id.as_str()) {
                     request(app, Cmd::Toggle);
                 } else {
                     request(app, Cmd::Add { track: t });

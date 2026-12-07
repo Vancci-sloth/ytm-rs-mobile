@@ -1,4 +1,4 @@
-//! The application UI: state, playback logic and the per-frame layout.
+//! The application UI: state and the per-frame layout. What plays is `crate::player`'s.
 //!
 //! Layout: animated album-art background (shader.rs) → sidebar, top bar and page
 //! content → player bar → now-playing overlay (slides up) → toasts.
@@ -31,15 +31,12 @@ mod pace;
 mod pages;
 mod palette;
 mod playback;
-mod queue;
 mod ratings;
 mod responses;
-mod resume;
 mod row_drag;
 mod saved;
 mod seek_wheel;
 mod shell;
-mod shuffle;
 mod titlebar;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
@@ -71,11 +68,10 @@ use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
 use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
-use queue::Queue;
-use shuffle::{shuffle, shuffle_to_play};
+use crate::player::{BackupPrompt, Player, Sleep, queue, shuffle};
 use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
-pub use queue::Repeat;
+pub use crate::player::{Repeat, fmt_time};
 
 #[derive(Clone, PartialEq, Hash, Debug)]
 pub enum Page {
@@ -381,14 +377,6 @@ enum SongCredits {
     Failed,
 }
 
-#[derive(Default, PartialEq, Eq)]
-enum BackupPrompt {
-    #[default]
-    Hidden,
-    Open,
-    Dismissed,
-}
-
 /// Songs picked in a list for a batch action: Ctrl-click toggles one, Shift-click a range,
 /// or the Select button makes every click pick.
 #[derive(Default)]
@@ -489,18 +477,6 @@ pub struct App {
     /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
     /// scrobbled.
     scrobble: Option<(u64, bool)>,
-    /// Last session's song, restored paused: Play starts it from here.
-    resume_at: Option<Duration>,
-    /// That song came from another device's queue, so playing it here is a new play.
-    resume_counts: bool,
-    /// Song picked on a music video's switch while it was paused: Play starts its song
-    /// version, as the switch does while it plays.
-    resume_as_song: bool,
-    /// When something last played here (unix seconds), to tell whether another
-    /// device has played since. When the cross-device queue was last asked for (`now`).
-    listened_at: u64,
-    queue_checked: Option<f64>,
-    pick_up_queue: bool,
     /// Settings › Playback: last session's song plays on from where it stopped when the
     /// app opens. Pending until the first frame has taken the links it was opened with.
     resume_on_open: bool,
@@ -518,9 +494,6 @@ pub struct App {
     queue_pending: Vec<(Target, bool)>,
     /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
     link_pending: Option<Link>,
-    /// The song a link is playing and where in it the link starts it, while it's started
-    /// (`play_from_link`).
-    link_start: Option<(String, Duration)>,
     /// The last song link in the search box that was looked up: its song, or why there's none.
     link_preview: Option<(Link, Result<Track, String>)>,
     bg: Option<Background>,
@@ -651,27 +624,8 @@ pub struct App {
     pinned: Vec<String>,
 
     // playback
-    /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
-    resume: resume::Points,
-    /// The track playing, once it has started, for where it's left to be noted when another starts.
-    left_from: Option<String>,
-    /// The track about to start was picked (clicked, a list played, one jumped to in the
-    /// queue), rather than come to by Next, the queue running on or radio: only then
-    /// does a long one pick up where it was left.
-    picked: bool,
-    queue: Queue,
-    generation: u64,
-    /// Monotonic counter for assigning play and staged-gapless generation numbers without collisions.
-    gen_counter: u64,
-    /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
-    staged: Option<StagedNext>,
-    buffering: bool,
-    /// Unplayable songs skipped in a row; a run of them stops playback instead of
-    /// racing through the queue.
-    skip_streak: u32,
-    /// Times the current song was reopened after its download failed.
-    recoveries: u32,
-    autoplay: bool,
+    /// What plays, and what plays next.
+    player: Player,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -682,16 +636,10 @@ pub struct App {
     /// Music keeps the screen on and unlocked too, not only a video.
     keep_screen_on: bool,
     high_quality: bool,
-    backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
-    backup_prompt: BackupPrompt,
     reveal_backup_setting: bool,
     backup_setting_highlight_until: f64,
-    /// Play an official music video as its song version when one is found.
-    play_songs: bool,
-    /// Show music videos moving, playing their own audio to stay in time.
-    show_video: bool,
     /// The tallest a music video plays at, one of [`VIDEO_QUALITIES`].
     video_quality: u32,
     /// The video on show or on its way, by id.
@@ -714,8 +662,6 @@ pub struct App {
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
-    /// Leave explicit songs out of lists and the queue.
-    hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
     show_podcasts: bool,
     /// Now playing's Comments panel. Off by default.
@@ -724,15 +670,6 @@ pub struct App {
     restricted_mode: bool,
     /// Settings › Song info: the language and country titles and names come in.
     locale: crate::locale::Locale,
-    /// The song version playing in place of the current music video, or the music video
-    /// playing in place of the current song.
-    playing_as: Option<PlayingAs>,
-    /// The Song/Video switch's choice for the current play, apart from the "Show music
-    /// videos" setting. A new play starts from the setting again.
-    video_choice: Option<VideoChoice>,
-    /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
-    /// none, or the answer hasn't come yet).
-    music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
     /// Where the music plays ("Play on"), and its name, for when it's not there; and the
     /// sound cards last listed there.
     destination: crate::destination::Destination,
@@ -741,20 +678,6 @@ pub struct App {
     /// The language picked in Settings (`None`: the system's), saved; this run shows
     /// [`crate::i18n::current`] until the next start.
     language: Option<String>,
-    /// The radio asked for and not answered yet, by its ask (`Req::Radio`). An answer for
-    /// any other is for a queue since replaced.
-    radio_pending: Option<u64>,
-    /// How many radios have been asked for: the last one's ask.
-    radio_asks: u64,
-    /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
-    /// Start radio: unchecking Autoplay before it comes drops it (#648).
-    radio_top_up: Option<u64>,
-    /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
-    /// the song whose radio is on its way for it.
-    smart_shuffle: bool,
-    smart_seed: Option<String>,
-    /// The last song ended with nothing after it: radio carries on from there.
-    ended: bool,
     seek_drag: Option<f32>,
     /// The mouse wheel over a seek bar: where it's seeking to until it rests.
     seek_wheel: seek_wheel::SeekWheel,
@@ -807,13 +730,6 @@ pub struct App {
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
-    /// Play consecutive songs without a pause between them (Settings › Playback).
-    gapless: bool,
-    /// Crossfade between songs, and over how many seconds.
-    crossfade: bool,
-    crossfade_secs: u32,
-    /// Also crossfade when skipping or picking a song.
-    crossfade_skips: bool,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
     eq_on: bool,
     eq_gains: crate::audio::eq::Gains,
@@ -833,10 +749,6 @@ pub struct App {
     /// for every song. Its room is saved, as a taste.
     reverb: u8,
     reverb_room: crate::audio::reverb::RoomSize,
-    /// The next song starts because this one is ending: crossfade into it.
-    handoff: bool,
-    /// The sleep timer, when it's set (not saved).
-    sleep: Option<Sleep>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: f64,
@@ -1019,8 +931,7 @@ pub struct App {
     zoom: f32,
 }
 
-/// Longest crossfade offered, in seconds.
-pub(super) const CROSSFADE_MAX: u32 = 12;
+pub(super) use crate::player::CROSSFADE_MAX;
 
 /// The equalizer's bands as saved: ten comma-separated dB values.
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
@@ -1098,7 +1009,28 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let settings = crate::player::Settings {
+            autoplay: get("autoplay").is_none_or(|v| v == "1"),
+            smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
+            play_songs: get("play_songs").is_none_or(|v| v == "1"),
+            show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
+            hide_explicit,
+            gapless: get("gapless").is_none_or(|v| v == "1"),
+            crossfade: get("crossfade").is_some_and(|v| v == "1"),
+            crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
+            crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
+            backup_stream,
+            pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
+        };
+        let repeat = match get("repeat").as_deref() {
+            Some("all") => Repeat::All,
+            Some("one") => Repeat::One,
+            _ => Repeat::Off,
+        };
+        let resume = get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        let player = Player::new(backend.clone(), audio.clone(), settings, repeat, resume);
         let mut app = Self {
+            player,
             backend,
             audio,
             ch,
@@ -1115,17 +1047,11 @@ impl App {
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
             scrobble: None,
-            resume_at: None,
-            resume_counts: false,
-            resume_as_song: false,
-            listened_at: 0,
             listenbrainz_user: crate::listenbrainz::user(),
             listenbrainz_token: String::new(),
             listenbrainz_server: crate::listenbrainz::server().unwrap_or_default(),
             listenbrainz_busy: Default::default(),
             listenbrainz_result: Default::default(),
-            queue_checked: None,
-            pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
             resume_on_open: get("resume_on_open").is_some_and(|v| v == "1"),
             resume_on_open_pending: false,
             was_focused: false,
@@ -1134,7 +1060,6 @@ impl App {
             play_pending: None,
             queue_pending: Vec::new(),
             link_pending: None,
-            link_start: None,
             link_preview: None,
             bg,
             page: Page::Home,
@@ -1204,34 +1129,15 @@ impl App {
             switching_to: None,
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            left_from: None,
-            picked: false,
-            queue: Queue::new(match get("repeat").as_deref() {
-                Some("all") => Repeat::All,
-                Some("one") => Repeat::One,
-                _ => Repeat::Off,
-            }),
-            generation: 0,
-            gen_counter: 0,
-            staged: None,
-            buffering: false,
-            skip_streak: 0,
-            recoveries: 0,
-            autoplay: get("autoplay").is_none_or(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
-            backup_stream,
             local_network: get("local_network").is_some_and(|v| v == "1"),
-            backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
             backup_setting_highlight_until: 0.0,
-            play_songs: get("play_songs").is_none_or(|v| v == "1"),
-            show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
@@ -1244,14 +1150,10 @@ impl App {
             cover_clip: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
-            hide_explicit,
             show_podcasts,
             show_comments,
             restricted_mode,
             locale,
-            playing_as: None,
-            video_choice: None,
-            music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
             output_devices: Vec::new(),
@@ -1310,12 +1212,6 @@ impl App {
             proxy_test: Default::default(),
             restart_app: false,
             media_cover: Default::default(),
-            radio_pending: None,
-            radio_asks: 0,
-            radio_top_up: None,
-            smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
-            smart_seed: None,
-            ended: false,
             seek_drag: None,
             seek_wheel: seek_wheel::SeekWheel::default(),
             volume_wheel: volume_wheel::VolumeWheel::default(),
@@ -1348,12 +1244,6 @@ impl App {
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
-            gapless: get("gapless").is_none_or(|v| v == "1"),
-            crossfade: get("crossfade").is_some_and(|v| v == "1"),
-            handoff: false,
-            sleep: None,
-            crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
-            crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             eq_on: get("eq").is_some_and(|v| v == "1"),
             eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
             eq_no_clip: get("eq_no_clip").is_none_or(|v| v == "1"),
@@ -1435,7 +1325,6 @@ impl App {
             zoom: 1.0,
             home_mood: false,
         };
-        app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
@@ -1452,7 +1341,7 @@ impl App {
         // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
         if let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
             app.restore_session(&s);
-            app.resume_on_open_pending = app.resume_on_open && app.resume_at.is_some();
+            app.resume_on_open_pending = app.resume_on_open && app.player.resume_at.is_some();
         }
         let smoke = std::env::var("YTM_SMOKE").ok().filter(|q| !q.is_empty());
         if let Some(ids) = smoke.as_deref().and_then(|q| q.strip_prefix("id:")) {
@@ -1549,7 +1438,7 @@ impl App {
         // The saved repeat goes out now, not on the first frame: a widget can ask as soon
         // as the name appears.
         if let Some(m) = &mut app.media {
-            m.sync_modes(app.queue.shuffled(), app.queue.repeat);
+            m.sync_modes(app.player.queue.shuffled(), app.player.queue.repeat);
         }
         app
     }
@@ -1870,7 +1759,7 @@ impl App {
     /// The colours of the cover on screen: the animated cover's while it's up, else the
     /// still cover's (when it's the song playing's).
     fn cover_colours(&self) -> Option<&crate::art::Art> {
-        let id = self.current_id()?;
+        let id = self.player.current_id()?;
         self.cover_clip
             .as_ref()
             .filter(|c| c.id == id && c.showing())
@@ -1963,6 +1852,7 @@ impl eframe::App for App {
             self.request_liked(false);
         }
         self.sync_look();
+        self.sync_jam_role();
         self.pump(ctx, now);
         self.sync_sleep();
         self.sync_staged();
@@ -1974,25 +1864,25 @@ impl eframe::App for App {
         self.keep_looping(ctx);
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
-        let playing = self.playing() || self.buffering;
+        let playing = self.player.playing() || self.player.buffering;
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
-            m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
+            m.set_direct(self.player.queue.index.is_some() && self.player.resume_at.is_none() && !self.jam.guest());
             // Not for a song shown without loading, while the last one may still be stopping.
-            if self.resume_at.is_none() {
-                m.sync_length(self.audio.status.stream_duration(self.generation));
+            if self.player.resume_at.is_none() {
+                m.sync_length(self.audio.status.stream_duration(self.player.generation));
             }
             // A song not loaded yet is at its start point; the player may still be stopping.
-            m.sync(playing, self.buffering, self.resume_at.unwrap_or_else(|| self.audio.status.position()));
+            m.sync(playing, self.player.buffering, self.player.resume_at.unwrap_or_else(|| self.audio.status.position()));
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }
-            m.sync_modes(self.queue.shuffled(), self.queue.repeat);
+            m.sync_modes(self.player.queue.shuffled(), self.player.queue.repeat);
         }
         // No sleep while playing, and the screen stays on for a video on show: this song's
         // (picture in picture keeps the last one's player for a song after it), or for
         // any song with Settings › Playback › Keep the screen on while music plays.
-        let video = self.shown_video().is_some_and(|t| {
+        let video = self.player.shown_video().is_some_and(|t| {
             self.video.as_ref().is_some_and(|(id, p)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
         if let Some(a) = &mut self.awake {
@@ -2027,6 +1917,8 @@ impl eframe::App for App {
             self.resume_on_open();
         }
         jam::tick(self);
+        // Joined, left, or made host: what the player reads between its calls.
+        self.sync_jam_role();
         self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
@@ -2095,8 +1987,8 @@ impl eframe::App for App {
         let np = widgets::NowPlaying {
             song: self.playing_song(),
             // Autoplay moved on from it, say: its play button starts it again.
-            source: self.queue_source.clone().filter(|_| !self.queue.plays_elsewhere()),
-            playing: self.playing() || self.buffering,
+            source: self.queue_source.clone().filter(|_| !self.player.queue.plays_elsewhere()),
+            playing: self.player.playing() || self.player.buffering,
         };
         ctx.data_mut(|d| d.insert_temp(widgets::NowPlaying::id(), np));
         let hold = f64::from(self.toast_hold()) + theme::secs(0.4);
@@ -2128,10 +2020,10 @@ impl eframe::App for App {
         // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
-        let playing = self.playing();
+        let playing = self.player.playing();
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
-            if playing || self.buffering {
+            if playing || self.player.buffering {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }
         } else if self.np_open && playing && !self.mini.busy() {
@@ -2144,7 +2036,7 @@ impl eframe::App for App {
             // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.
             // A line a few pixels a second needs no more than the now-playing view's 30.
             pace::repaint_after(ctx, Duration::from_millis(33));
-        } else if self.buffering {
+        } else if self.player.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
@@ -2157,7 +2049,7 @@ impl eframe::App for App {
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
         // with nothing in it (#239).
-        if self.fullscreen && !(self.np_open && self.current().is_some()) && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
+        if self.fullscreen && !(self.np_open && self.player.current().is_some()) && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
             self.set_fullscreen(&ctx, false);
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
@@ -2177,7 +2069,7 @@ impl eframe::App for App {
         self.sync_look();
         let look = self.look();
         // A spring's overshoot isn't for this: it would say "covered" before it is.
-        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
+        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.player.current().is_some(), look.app.np_open_secs).min(1.0);
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
@@ -2557,15 +2449,15 @@ impl eframe::App for App {
         if std::env::var_os("YTM_MUTE").is_none() {
             storage.set_string("volume", self.audio.own_volume().to_string());
         }
-        let repeat = match self.queue.repeat {
+        let repeat = match self.player.queue.repeat {
             Repeat::Off => "off",
             Repeat::All => "all",
             Repeat::One => "one",
         };
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
-        storage.set_string("autoplay", b(self.autoplay));
-        storage.set_string("smart_shuffle", b(self.smart_shuffle));
+        storage.set_string("autoplay", b(self.player.settings.autoplay));
+        storage.set_string("smart_shuffle", b(self.player.settings.smart_shuffle));
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
@@ -2577,20 +2469,20 @@ impl eframe::App for App {
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
-        storage.set_string("pick_up_queue", b(self.pick_up_queue));
+        storage.set_string("pick_up_queue", b(self.player.settings.pick_up_queue));
         storage.set_string("resume_on_open", b(self.resume_on_open));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
-        storage.set_string("backup_stream", b(self.backup_stream));
+        storage.set_string("backup_stream", b(self.player.settings.backup_stream));
         storage.set_string("local_network", b(self.local_network));
-        storage.set_string("play_songs", b(self.play_songs));
-        storage.set_string("show_video", b(self.show_video));
+        storage.set_string("play_songs", b(self.player.settings.play_songs));
+        storage.set_string("show_video", b(self.player.settings.show_video));
         storage.set_string("video_quality", self.video_quality.to_string());
         storage.set_string("video_fill", b(self.video_fill));
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
-        storage.set_string("hide_explicit", b(self.hide_explicit));
+        storage.set_string("hide_explicit", b(self.player.settings.hide_explicit));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
@@ -2679,10 +2571,10 @@ impl eframe::App for App {
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
         storage.set_string("kept_downloaded", serde_json::to_string(&self.kept_downloaded).unwrap_or_default());
-        storage.set_string("gapless", b(self.gapless));
-        storage.set_string("crossfade", b(self.crossfade));
-        storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
-        storage.set_string("crossfade_skips", b(self.crossfade_skips));
+        storage.set_string("gapless", b(self.player.settings.gapless));
+        storage.set_string("crossfade", b(self.player.settings.crossfade));
+        storage.set_string("crossfade_secs", self.player.settings.crossfade_secs.to_string());
+        storage.set_string("crossfade_skips", b(self.player.settings.crossfade_skips));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));
@@ -2704,12 +2596,12 @@ impl eframe::App for App {
         // Background test runs leave the user's real "last song" alone unless asked, and
         // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
-        if let Some(s) = self.session_json().filter(|_| !test_run) {
+        if let Some(s) = self.player.session_json().filter(|_| !test_run) {
             storage.set_string(SESSION_KEY, s);
         }
         if !test_run {
             self.note_where_left();
-            storage.set_string("resume_points", serde_json::to_string(&self.resume).unwrap_or_default());
+            storage.set_string("resume_points", serde_json::to_string(&self.player.resume).unwrap_or_default());
         }
     }
 
@@ -2828,61 +2720,6 @@ struct AccountCache {
     playlists: Vec<Card>,
 }
 
-/// What's saved between launches so the player picks up where it left off.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Session {
-    queue: Vec<Track>,
-    index: usize,
-    position_ms: u64,
-    duration_ms: u64,
-    #[serde(default)]
-    listened_at: u64,
-    /// The song version that was playing for the current music video (or the music video
-    /// for the current song): the position is its.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    playing_as: Option<Track>,
-    /// Shuffled: the order to go back to, so shuffle is still on after a restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    unshuffled: Option<Vec<String>>,
-    /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    mixed: Vec<String>,
-}
-
-/// When the sleep timer pauses: at a moment (the audio thread pauses then, see
-/// `AudioCmd::SleepAt`), or once the song playing ends, holding the next one at its start.
-#[derive(Clone, Copy, PartialEq)]
-enum Sleep {
-    At(std::time::Instant),
-    SongEnd,
-}
-
-/// The song version playing in place of the music video `listed`, in play `generation`;
-/// or the music video playing in place of the song `listed`, picked on its switch.
-struct PlayingAs {
-    generation: u64,
-    listed: String,
-    song: Track,
-}
-
-/// The Song/Video switch's choice for the play of `listed`: the music video, or its song
-/// version. Kept apart from the "Show music videos" setting, which is the default for a
-/// new play.
-struct VideoChoice {
-    listed: String,
-    video: bool,
-}
-
-/// The next track staged into the audio engine for gapless handoff behind `after`.
-struct StagedNext {
-    after: u64,
-    generation: u64,
-    repeat_one: bool,
-    want_song: bool,
-    track: Track,
-    song: Option<Track>,
-}
-
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),
 /// leaving the player bar partly off-screen. Once at startup, maximize instead.
 fn fit_window_to_monitor(ctx: &egui::Context) {
@@ -2997,9 +2834,6 @@ fn updatable() -> bool {
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
 }
 
-pub fn fmt_time(secs: u32) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
 
 /// The time still to go ("-0:51"), with `left` and a length to count down from. Whole
 /// seconds of both, so the time so far and the time left add up to the length; never
@@ -3110,30 +2944,6 @@ mod time_tests {
         assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
         // No length: the time so far, as before.
         assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
-    }
-}
-
-#[cfg(test)]
-mod session_tests {
-    use super::*;
-
-    #[test]
-    fn sessions_saved_before_song_versions_still_load() {
-        let old = r#"{"queue":[{"id":"a","title":"A","artists":[],"album":null,"duration":null,"thumbs":[],"track_nr":null,"plays":null}],"index":0,"position_ms":5000,"duration_ms":0}"#;
-        let s: Session = serde_json::from_str(old).unwrap();
-        assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none());
-        // A song (or a session without a song version) saves as before, so an older
-        // version, or a jam guest on one, reads it too.
-        let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as"), "{saved}");
-        let video = Track { music_video: true, explicit: true, ..s.queue[0].clone() };
-        let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
-        assert!(back.music_video && back.explicit);
-        // A song standing in for a liked video keeps that video across launches.
-        assert!(!saved.contains("stands_for"), "{saved}");
-        let stand_in = Track { stands_for: Some("u6Pr452s_2s".into()), ..s.queue[0].clone() };
-        let back: Track = serde_json::from_str(&serde_json::to_string(&stand_in).unwrap()).unwrap();
-        assert_eq!(back.stands_for.as_deref(), Some("u6Pr452s_2s"));
     }
 }
 

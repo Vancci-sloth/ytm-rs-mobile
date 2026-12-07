@@ -98,7 +98,7 @@ impl Rows {
             playing: app.audio.status.playing.load(Ordering::Relaxed),
             accent: app.accent_color(),
             now,
-            hide_explicit: app.hide_explicit,
+            hide_explicit: app.player.settings.hide_explicit,
         }
     }
 
@@ -2561,11 +2561,11 @@ fn channel_picker(app: &mut App, ui: &mut Ui) {
 fn settings_playback(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-playback"), None, None, |ui| {
         setting_row(ui, tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), |ui| {
-            toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
+            toggle(ui, &mut app.player.settings.autoplay, tr!("settings-autoplay"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
-            toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue"));
+            toggle(ui, &mut app.player.settings.pick_up_queue, tr!("settings-pick-up-queue"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-resume-on-open"), Some(tr!("settings-resume-on-open-desc")), |ui| {
@@ -2573,41 +2573,41 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), |ui| {
-            if toggle(ui, &mut app.smart_shuffle, tr!("settings-smart-shuffle")).changed() {
-                if app.smart_shuffle {
+            if toggle(ui, &mut app.player.settings.smart_shuffle, tr!("settings-smart-shuffle")).changed() {
+                if app.player.settings.smart_shuffle {
                     app.smart_mix();
                 } else {
-                    app.queue.drop_mixed();
+                    app.player.queue.drop_mixed();
                 }
             }
         });
         divider(ui);
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
-        ui.add_enabled_ui(!app.crossfade, |ui| {
+        ui.add_enabled_ui(!app.player.settings.crossfade, |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {
-                let mut on = !app.crossfade && app.gapless;
+                let mut on = !app.player.settings.crossfade && app.player.settings.gapless;
                 if toggle(ui, &mut on, tr!("settings-gapless-playback")).changed() {
-                    app.gapless = on;
+                    app.player.settings.gapless = on;
                     app.set_gapless();
                 }
             });
         });
         divider(ui);
         setting_row(ui, tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), |ui| {
-            if toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed() {
+            if toggle(ui, &mut app.player.settings.crossfade, tr!("settings-crossfade-songs")).changed() {
                 app.set_crossfade();
             }
         });
-        if app.crossfade {
+        if app.player.settings.crossfade {
             divider(ui);
             setting_row_wide(ui, tr!("settings-crossfade-length"), None, SLIDER_W, |ui| {
-                if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
+                if seconds_slider(ui, &mut app.player.settings.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
                     app.set_crossfade();
                 }
             });
             divider(ui);
             setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
-                toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
+                toggle(ui, &mut app.player.settings.crossfade_skips, tr!("settings-crossfade-when-skipping"));
             });
         }
         divider(ui);
@@ -2627,7 +2627,7 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
 fn settings_content(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-content"), None, None, |ui| {
         setting_row(ui, tr!("settings-hide-explicit-songs"), Some(tr!("settings-hide-explicit-songs-desc")), |ui| {
-            if toggle(ui, &mut app.hide_explicit, tr!("settings-hide-explicit-songs")).changed() {
+            if toggle(ui, &mut app.player.settings.hide_explicit, tr!("settings-hide-explicit-songs")).changed() {
                 app.set_hide_explicit();
             }
         });
@@ -2645,9 +2645,9 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         // Only with hiding on: it's off (and shown off) until then.
-        ui.add_enabled_ui(app.hide_explicit, |ui| {
+        ui.add_enabled_ui(app.player.settings.hide_explicit, |ui| {
             setting_row(ui, tr!("settings-use-youtubes-restricted-mode"), Some(tr!("settings-use-youtubes-restricted-mode-desc")), |ui| {
-                let mut on = app.hide_explicit && app.restricted_mode;
+                let mut on = app.player.settings.hide_explicit && app.restricted_mode;
                 if toggle(ui, &mut on, tr!("settings-use-youtubes-restricted-mode")).changed() {
                     app.restricted_mode = on;
                     app.set_hide_explicit();
@@ -2743,11 +2743,11 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
 fn settings_videos(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-music-videos"), None, None, |ui| {
         setting_row(ui, tr!("settings-songs-not-videos"), Some(tr!("settings-songs-not-videos-desc")), |ui| {
-            toggle(ui, &mut app.play_songs, tr!("settings-songs-not-videos"));
+            toggle(ui, &mut app.player.settings.play_songs, tr!("settings-songs-not-videos"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-show-music-videos"), Some(tr!("settings-show-music-videos-desc")), |ui| {
-            let mut on = app.show_video;
+            let mut on = app.player.settings.show_video;
             if toggle(ui, &mut on, tr!("settings-show-music-videos")).changed() {
                 app.actions.push(Action::ToggleVideo);
             }
@@ -3067,7 +3067,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         if changed {
             app.lyric_prefs.share();
         }
-        if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
+        if netease_enabled && let Some(track) = app.player.playing_as().or_else(|| app.player.current()).cloned() {
             app.backend.request(crate::backend::Req::Lyrics(track));
         }
         ui.add_space(6.0);
@@ -3980,7 +3980,7 @@ fn network(app: &mut App, ui: &mut Ui) {
     const HIGHLIGHT_SECS: f64 = 3.0;
     let label = tr!("settings-backup-stream");
     setting_row(ui, label, Some(tr!("settings-backup-stream-desc")), |ui| {
-        let response = toggle(ui, &mut app.backup_stream, label);
+        let response = toggle(ui, &mut app.player.settings.backup_stream, label);
         let now = ui.input(|input| input.time);
         if std::mem::take(&mut app.reveal_backup_setting) {
             response.scroll_to_me(Some(egui::Align::Center));
@@ -3998,7 +3998,7 @@ fn network(app: &mut App, ui: &mut Ui) {
             ui.ctx().request_repaint();
         }
         if response.changed() {
-            app.backend.set_backup_stream(app.backup_stream);
+            app.backend.set_backup_stream(app.player.settings.backup_stream);
         }
     });
     divider(ui);
@@ -4657,7 +4657,7 @@ fn normalization_desc(app: &App) -> String {
         Normalize::Normal => tr!("settings-normalization-normal-desc"),
         Normalize::Quiet => tr!("settings-normalization-quiet-desc"),
     };
-    match (app.current().is_some(), super::shell::normalization_note(app)) {
+    match (app.player.current().is_some(), super::shell::normalization_note(app)) {
         (true, Some(note)) => format!("{what} {note}"),
         _ => what.to_owned(),
     }

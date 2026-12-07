@@ -15,6 +15,9 @@ pub enum Event {
     Response { json: String },
     /// An audio engine event, as JSON, shaped like `audio::AudioEvent`.
     Audio { json: String },
+    /// The player: how it stands (`{"type": "State", …}`, when that changes) or what it
+    /// asks of the app (`Toast`, `ShowInMedia`…). See `play.rs`.
+    Player { json: String },
 }
 
 /// The app's side of the event stream.
@@ -27,7 +30,7 @@ static LISTENER: Mutex<Option<Arc<dyn Listener>>> = Mutex::new(None);
 
 pub(crate) fn emit(event: Event) {
     log::info!("event: {}", match &event {
-        Event::Response { json } | Event::Audio { json } => &json[..json.len().min(120)],
+        Event::Response { json } | Event::Audio { json } | Event::Player { json } => &json[..json.floor_char_boundary(120)],
         Event::OpenUrl { .. } => "open url",
         Event::TurnstileNeeded => "turnstile",
     });
@@ -53,6 +56,7 @@ impl From<anyhow::Error> for CoreError {
 struct Core {
     backend: crate::backend::Backend,
     audio: crate::audio::AudioHandle,
+    play: crate::play::Play,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -81,28 +85,44 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
 
     let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
     let audio = crate::audio::spawn(0.8, true, crate::destination::Destination::default(), audio_tx, || {});
+    // The engine starts with normalization off; the desktop sets its default (Normal) as it
+    // opens. The other sound settings start at the desktop's defaults already. Settings ›
+    // Sound sets them all (docs/mobile/PLAN.md, milestone 9).
+    audio.set_normalize(crate::audio::Normalize::default());
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
-    let backend = crate::backend::Backend::new(data_dir, resp_tx, audio.clone(), Arc::new(|| {}))?;
+    let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(|| {}))?;
+    let play = crate::play::Play::new(backend.clone(), audio.clone(), &data_dir);
+    let _ = CORE.set(Core { backend, audio, play });
 
+    // The desktop window's loop, without the window: answers and audio events reach the
+    // player first, and it's looked after between them.
     std::thread::Builder::new()
         .name("events".into())
         .spawn(move || {
+            let Ok(core) = core() else { return };
             loop {
                 crossbeam_channel::select! {
                     recv(resp_rx) -> r => match r {
-                        Ok(resp) => emit(Event::Response { json: crate::wire::resp(&resp) }),
+                        Ok(resp) => {
+                            if let Some(resp) = core.play.on_resp(resp) {
+                                emit(Event::Response { json: crate::wire::resp(&resp) });
+                            }
+                        }
                         Err(_) => break,
                     },
                     recv(audio_rx) -> e => match e {
-                        Ok(ev) => emit(Event::Audio { json: crate::wire::audio(&ev) }),
+                        Ok(ev) => {
+                            emit(Event::Audio { json: crate::wire::audio(&ev) });
+                            core.play.on_audio(ev);
+                        }
                         Err(_) => break,
                     },
+                    default(crate::play::TICK) => {}
                 }
+                core.play.tick();
             }
         })
         .map_err(|e| CoreError::Failed(e.to_string()))?;
-
-    let _ = CORE.set(Core { backend, audio });
     Ok(())
 }
 
@@ -110,25 +130,32 @@ fn core() -> Result<&'static Core, CoreError> {
     CORE.get().ok_or_else(|| CoreError::Failed("the core isn't started".into()))
 }
 
-/// Send a backend request, as JSON shaped like `backend::Req`.
+/// Send a backend request, as JSON shaped like `backend::Req`. Songs play through
+/// `player`, which decides what plays, as the desktop's does.
 #[uniffi::export]
 pub fn request(json: String) -> Result<(), CoreError> {
     let req = crate::wire::req(&json)?;
     log::info!("request: {}", json.split(',').next().unwrap_or_default());
-    let core = core()?;
-    // What the desktop interface does as it asks for a song (ui/playback.rs, start_current):
-    // the engine is told which play is wanted, so older ones are dropped, and gets ready.
-    // Until the player logic moves out of the interface (docs/mobile/PLAN.md, milestone 2).
-    if let crate::backend::Req::Play { generation, song, .. } = &req {
-        use std::sync::atomic::Ordering;
-        core.audio.status.wanted_gen.store(*generation, Ordering::Relaxed);
-        let ms = song.as_ref().and_then(|s| s.duration).map_or(0, |d| d as u64 * 1000);
-        core.audio.status.duration_ms.store(ms, Ordering::Relaxed);
-        core.audio.send(crate::audio::AudioCmd::Stop);
-        core.audio.send(crate::audio::AudioCmd::Warm);
-    }
-    core.backend.request(req);
+    core()?.backend.request(req);
     Ok(())
+}
+
+/// Tell the player something, as JSON (`{"type": "PlayList", "tracks": […], "start": 0}`,
+/// `{"type": "Next"}`…; see `play.rs`).
+#[uniffi::export]
+pub fn player(json: String) -> Result<(), CoreError> {
+    log::info!("player: {}", &json[..json.floor_char_boundary(80)]);
+    core()?.play.command(&json)?;
+    Ok(())
+}
+
+/// Keep the player's session now: the app is going to the background, where Android
+/// may end it without warning.
+#[uniffi::export]
+pub fn save_player() {
+    if let Ok(core) = core() {
+        core.play.save();
+    }
 }
 
 /// Send an audio engine command, as JSON shaped like `audio::AudioCmd`.

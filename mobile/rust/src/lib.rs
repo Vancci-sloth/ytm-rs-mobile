@@ -40,6 +40,9 @@ mod shared {
     pub mod m4a;
     pub mod model;
     pub mod opus;
+    // The player without a window: queue, shuffle, what plays next, session restore (see
+    // docs/mobile/PLAN.md, milestone 2).
+    pub mod player;
     pub mod preset;
     pub mod proxy;
     pub mod scrobble_store;
@@ -60,14 +63,6 @@ mod shared {
     pub mod ytdlp;
     pub mod node;
 
-    // The parts of the desktop interface that are app logic, not drawing (no egui): the
-    // queue and shuffle, shared as they are (see docs/mobile/PLAN.md, milestone 2).
-    pub mod ui {
-        pub mod queue;
-        pub mod shuffle;
-        pub use shuffle::{shuffle, shuffle_to_play};
-    }
-
     // Android's own versions of the desktop-only modules.
     #[path = "../mobile/rust/src/android/appicon.rs"]
     pub mod appicon;
@@ -87,6 +82,7 @@ pub mod api;
 #[cfg(target_os = "android")]
 mod android_context;
 mod cast_tls;
+mod play;
 mod wire;
 
 use std::path::PathBuf;

@@ -18,6 +18,8 @@ mobile/
 │   │                     Discord, opening links, Turnstile)
 │   ├── src/api.rs        what the app calls (UniFFI): start, request, audio, tr…
 │   ├── src/wire.rs       backend::Req/Resp and audio commands/events as JSON
+│   ├── src/play.rs       the shared player (src/player) as the app drives it, and its
+│   │                     session kept across launches
 │   ├── src/cast_tls.rs   rustls for Cast (the desktop uses the platform's TLS)
 │   ├── vendor/           rquickjs-sys with Android bindings
 │   ├── bindgen/          writes the Kotlin bindings from the built library
@@ -33,10 +35,14 @@ mobile/
   AAudio), so gapless, crossfade, normalization, the equalizer, speed, pitch, reverb
   and the visualizer are the same. Android only adds what a phone needs around it: a
   foreground service and a MediaSession (notification, lock screen, headphones).
-- **App logic moves into Rust, not into TypeScript.** The queue, shuffle and Smart
-  shuffle, playback decisions, undo, resume and Listen together sync live in `src/ui/`
-  today (spec §9). Rewriting them in TypeScript would drift; they move into headless
-  Rust modules that both the desktop UI and the phone use, with their tests.
+- **App logic moves into Rust, not into TypeScript.** Rewriting it in TypeScript would
+  drift; it moves out of `src/ui/` into headless Rust modules that both the desktop UI
+  and the phone use, with their tests. `src/player/` is the first: the queue, shuffle
+  and Smart shuffle, repeat, what plays next, gapless staging, song versions and music
+  videos, where long tracks were left, the session and the sleep timer. What it needs
+  of an interface (a toast, the media controls, lyrics for the song now playing) it
+  asks for as `player::Effect`s, which the desktop window does and the phone gets as
+  events. Undo, Listen together sync and scrobbling (spec §9) are still in `src/ui/`.
 - **Looks come from the same data.** Themes are resolved from the same presets
   (`assets/themes/presets`), translations from the same `locales/`, fonts from the same
   files in `assets/`.
@@ -44,9 +50,10 @@ mobile/
 ## Milestones
 
 1. **Pipeline** — the core builds for Android, the app calls it, a search returns
-   songs and one plays through the Rust engine on the emulator. *(in progress)*
+   songs and one plays through the Rust engine on the emulator. *(done)*
 2. **Player core in Rust** — move queue, shuffle, playback decisions, session restore
    and settings out of `src/ui/` into shared modules; desktop keeps passing its tests.
+   *(done: `src/player/`; the phone plays through it)*
 3. **Playback on a phone** — foreground service, MediaSession, notification and lock
    screen controls, audio focus, headphones unplugged, Bluetooth buttons.
 4. **Theme engine and fonts** — presets resolved to tokens over FFI; fonts loaded.

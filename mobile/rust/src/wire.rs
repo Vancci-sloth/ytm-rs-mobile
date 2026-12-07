@@ -20,14 +20,6 @@ pub fn req(json: &str) -> anyhow::Result<Req> {
     Ok(match kind.as_str() {
         "Home" => Req::Home(v.get("params").and_then(Value::as_str).map(str::to_owned)),
         "Search" => Req::Search(str_of(&v, "query")?),
-        "Play" => Req::Play {
-            video_id: str_of(&v, "videoId")?,
-            generation: u64_of(&v, "generation"),
-            at: std::time::Duration::from_millis(u64_of(&v, "atMs")),
-            report: v.get("report").and_then(Value::as_bool).unwrap_or(true),
-            song_of: None,
-            song: v.get("song").cloned().map(serde_json::from_value).transpose()?.map(Box::new),
-        },
         other => anyhow::bail!("unknown request {other}"),
     })
 }

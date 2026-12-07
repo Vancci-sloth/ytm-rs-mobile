@@ -455,10 +455,10 @@ impl App {
         let visible = ctx.data_mut(|d| std::mem::take(&mut d.get_temp_mut_or_default::<Rows>(rows_id()).visible));
         let enabled = self.logged_in && (settings.list_icons || settings.dim_disliked);
         let mut wanted = Vec::new();
-        let playing = self.playing_id().filter(|id| self.logged_in && settings.player_button && !id.is_empty());
-        let changed = playing.map(|id| (id, self.generation)) != self.ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
+        let playing = self.player.playing_id().filter(|id| self.logged_in && settings.player_button && !id.is_empty());
+        let changed = playing.map(|id| (id, self.player.generation)) != self.ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
         if changed {
-            self.ratings.playing = playing.map(|id| (id.to_owned(), self.generation));
+            self.ratings.playing = playing.map(|id| (id.to_owned(), self.player.generation));
             if let Some((id, _)) = &self.ratings.playing
                 && !matches!(self.ratings.entries.get(id), Some(Entry::Confirmed(_)))
             {

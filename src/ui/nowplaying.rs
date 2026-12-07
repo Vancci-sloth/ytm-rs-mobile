@@ -26,7 +26,7 @@ pub fn layer() -> egui::LayerId {
 
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
-    let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
+    let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.player.current().is_some(), app.look().app.np_open_secs).min(1.0);
     if t <= 0.001 {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
         app.drop_cover_clip(now);
@@ -47,7 +47,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
-    let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
+    let video_only = video_only.then(|| app.player.shown_video().cloned()).flatten();
     egui::Area::new(layer().id)
         .order(layer().order)
         .fixed_pos(sheet.min)
@@ -113,9 +113,9 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
     if app.look().cover.layout_in(app.fullscreen) != crate::preset::Layout::LyricsOnly {
         return None;
     }
-    let track = app.current()?;
+    let track = app.player.current()?;
     // A video takes the middle instead of the cover.
-    let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now).art_vis };
+    let vis = if app.player.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now).art_vis };
     let (_, content) = np_rects(area, app.fullscreen);
     Some(BehindPanel { beside: content_wide(ctx, content), vis })
 }
@@ -152,7 +152,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         // Turning, it needs room for its corners.
         let room = if layer.rotate_secs > 0.0 { 1.45 } else { 1.0 };
         bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
-        if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.playing() {
+        if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.player.playing() {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
@@ -160,7 +160,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         painter.rect_filled(rect, 0.0, look.solid());
     } else if themed && let Some(bg) = app.bg.as_ref().filter(|_| art) {
         let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
-        let level = if app.reactive_bg && app.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
+        let level = if app.reactive_bg && app.player.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
         // Over a layer the dim is the canvas's opacity (the theme's `opacity`): the
         // layer shows through instead of black, so only `auto_dim` darkens it.
         let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim) } else { ((b.np_dim * auto_dim).min(1.0) * readable, 1.0) };
@@ -190,7 +190,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         // The cover itself fills the screen behind a scrim. With the lyrics-only
         // layout on a wide window it fills the height on the left instead and
         // fades out toward the lyrics (reCover).
-        if let Some(track) = app.current() {
+        if let Some(track) = app.player.current() {
             let side_by_side = behind.is_some_and(|p| p.beside);
             let area = if side_by_side { Rect::from_min_size(rect.min, Vec2::splat(rect.height())) } else { rect };
             // Made even while it's hidden, so the buttons after it keep their ids (and focus).
@@ -233,10 +233,10 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             super::shell::overlay_light(&painter, rect, o, app.accent_color());
         }
     }
-    if themed && app.ambient_light && app.shown_video().is_some() {
+    if themed && app.ambient_light && app.player.shown_video().is_some() {
         paint_glow(app, ui, rect, clip);
     }
-    if app.visualizer && app.playing() && app.shown_video().is_none() {
+    if app.visualizer && app.player.playing() && app.player.shown_video().is_none() {
         visualizer(app, &painter, rect);
         // The bars change every ~21 ms: 30 fps, like the animated layer, without drawing
         // Now playing at the screen's full rate.
@@ -311,10 +311,10 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
 }
 
 fn body(app: &mut App, ui: &mut Ui, now: f64) {
-    let Some(track) = app.current().cloned() else { return };
+    let Some(track) = app.player.current().cloned() else { return };
     let look = app.look();
     let area = ui.max_rect();
-    let video = app.shown_video().cloned();
+    let video = app.player.shown_video().cloned();
     let video_mode = video.is_some();
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
@@ -346,23 +346,23 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // way from its song back to the video, and the switch's choice for this play keeps it
     // there after Song.
     // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
+    let songs_only = app.player.settings.play_songs && !app.player.settings.show_video && track.stands_for.is_none();
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
         && !track.has_video()
         && !songs_only
-        && app.video_choice().is_none()
-        && app.playing_as().is_none()
-        && app.song_video().is_some();
+        && app.player.video_choice().is_none()
+        && app.player.playing_as().is_none()
+        && app.player.song_video().is_some();
     let switch = look.now_playing.show_video_switch
-        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+        && crate::player::shows_video_switch(songs_only, app.player.video_choice(), track.has_video(), app.player.playing_as().is_some(), song_video_found, app.jam.active());
     if switch {
         song_video_switch(app, ui, header);
     }
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
-    let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
+    let heard = app.player.playing_track().cloned().unwrap_or_else(|| track.clone());
     let lyrics_menu = app.np_tab == NpTab::Lyrics && !no_lyrics;
     // With the app's own title bar these go in the notches. While now playing closes the
     // notch is the page's again (the account button): they don't come back to the header
@@ -961,7 +961,7 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
     widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
-    let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
     }
@@ -1075,7 +1075,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
             now
         }
     };
-    let busy = on_controls || dragging || egui::Popup::is_any_open(&ctx) || !app.playing();
+    let busy = on_controls || dragging || egui::Popup::is_any_open(&ctx) || !app.player.playing();
     let quiet = !busy && now - since > 2.5;
     // Eased in and out, the dimming and the controls together.
     let shown = theme::anim_bool_soft(&ctx, "np-cover-player", (over || dragging) && !quiet, 0.4);
@@ -1120,8 +1120,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     cui.multiply_opacity(shown);
     let ui = &mut cui;
 
-    let playing = app.playing() || app.buffering;
-    let (rep_glyph, rep_on) = match app.queue.repeat {
+    let playing = app.player.playing() || app.player.buffering;
+    let (rep_glyph, rep_on) = match app.player.queue.repeat {
         super::Repeat::Off => (icon::REPEAT, false),
         super::Repeat::All => (icon::REPEAT, true),
         super::Repeat::One => (icon::REPEAT_1, true),
@@ -1139,7 +1139,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 
     let at = |k: f32| pos2(c.x + gap * k, row_y);
-    if cover_glyph(ui, at(-2.0), icon::SHUFFLE, 20.0 * s, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
+    if cover_glyph(ui, at(-2.0), icon::SHUFFLE, 20.0 * s, "shuffle", crate::tr!("ui-shuffle"), app.player.queue.shuffled()).clicked() {
         app.toggle_shuffle();
     }
     if cover_glyph(ui, at(-1.0), icon::SKIP_BACK, 26.0 * s, "prev", crate::tr!("ui-previous"), true).clicked() {
@@ -1152,7 +1152,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         app.next();
     }
     if cover_glyph(ui, at(2.0), rep_glyph, 20.0 * s, "repeat", crate::tr!("ui-repeat"), rep_on).clicked() {
-        app.queue.repeat = app.queue.repeat.next();
+        app.player.queue.repeat = app.player.queue.repeat.next();
     }
     if rep_on {
         ui.painter().circle_filled(at(2.0) + vec2(0.0, 19.0 * s), 2.0, Color32::WHITE);
@@ -1281,7 +1281,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let brightness = fs.brightness.unwrap_or(cs.brightness);
     let tint = Color32::from_gray((brightness.clamp(0.1, 1.0) * 255.0) as u8);
     if round {
-        if cs.shape == Shape::Record && (app.playing() || cs.spin_when_paused) {
+        if cs.shape == Shape::Record && (app.player.playing() || cs.spin_when_paused) {
             // Real time since the last frame: egui's smoothed estimate makes uneven frames step.
             let last_id = egui::Id::unique("record-last-frame");
             let dt = (now - ui.ctx().data(|d| d.get_temp::<f64>(last_id)).unwrap_or(now)).clamp(0.0, 0.1);
@@ -1335,7 +1335,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // Below the header, whose buttons a tall cover would otherwise sit on top of; a disc only
     // answers on the disc, not in the corners of its square.
     let hit = art.with_min_y(art.top().max(col.top()));
-    let cover = named(ui.interact(hit, ui.scope_id().with(("cover-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let cover = named(ui.interact(hit, ui.scope_id().with(("cover-playback", &track.id)), Sense::click()), if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     let on_art = !round || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.distance(art.center()) <= art.width() / 2.0);
     let cover = if on_art { cover.on_hover_cursor(egui::CursorIcon::PointingHand) } else { cover };
     // Full screen has no player bar: the cover is the player there, its own buttons and dimming.
@@ -1351,7 +1351,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             ui.painter().circle_filled(art.center(), np.cover_play_px / 2.0, theme::shade(0.58 * hover));
         }
         let grown = if np.cover_play_hover != 1.0 && ui.rect_contains_pointer(Rect::from_center_size(art.center(), Vec2::splat(np.cover_play_px))) { np.cover_play_hover } else { 1.0 };
-        widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
+        widgets::icon_at(ui, art.center(), if app.player.playing() || app.player.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
     }
     if cover.clicked() && on_art { app.actions.push(Action::TogglePlay); }
     // The wheel over the cover sets the volume. Full screen's controls on it keep the pointer.
@@ -1521,7 +1521,7 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
             ui.painter().rect_stroke(back, radius, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, look.stroke)), egui::StrokeKind::Inside);
         }
     }
-    let picked = app.video_picked();
+    let picked = app.player.video_picked();
     if let Some(a) = look.selected {
         let cell = Rect::from_center_size(header.center() + vec2(if picked { 34.0 } else { -36.0 }, 0.0), vec2(68.0, 34.0));
         ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
@@ -1577,11 +1577,11 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         }
         None => video_placeholder(ui, picture, track, radius.nw as f32),
     }
-    let cover = named(ui.interact(picture, ui.scope_id().with(("video-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let cover = named(ui.interact(picture, ui.scope_id().with(("video-playback", &track.id)), Sense::click()), if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     let hover = theme::anim_bool(ui.ctx(), ("video-playback-hover", &track.id), cover.hovered(), 0.16);
     if hover > 0.0 {
         ui.painter().circle_filled(picture.center(), 38.0, theme::shade(0.58 * hover));
-        widgets::icon_at(ui, picture.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, 37.0, theme::with_alpha(Color32::WHITE, hover));
+        widgets::icon_at(ui, picture.center(), if app.player.playing() || app.player.buffering { icon::PAUSE } else { icon::PLAY }, 37.0, theme::with_alpha(Color32::WHITE, hover));
     }
     if cover.double_clicked() {
         // The first of the two clicks paused it, or played it: back as it was.
@@ -1730,7 +1730,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
         }
         None => video_placeholder(ui, picture, track, 0.0),
     }
-    let stage = named(ui.interact(rect, ui.scope_id().with("video-full-stage"), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let stage = named(ui.interact(rect, ui.scope_id().with("video-full-stage"), Sense::click()), if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     if stage.double_clicked() {
         // The first of the two clicks paused it, or played it: back as it was.
         app.actions.push(Action::TogglePlay);
@@ -1751,7 +1751,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
             now
         }
     };
-    let busy = on_controls || app.seek_drag.is_some() || egui::Popup::is_any_open(&ctx) || !app.playing();
+    let busy = on_controls || app.seek_drag.is_some() || egui::Popup::is_any_open(&ctx) || !app.player.playing();
     let quiet = !busy && now - since > 2.5;
     let shown = theme::anim_bool(&ctx, "video-full-controls", !quiet, 0.25);
     if !quiet {
@@ -1789,7 +1789,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     if icon_button(&mut left, icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false).clicked() {
         app.prev();
     }
-    let playing = app.playing() || app.buffering;
+    let playing = app.player.playing() || app.player.buffering;
     if icon_button(&mut left, if playing { icon::PAUSE } else { icon::PLAY }, 24.0, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, false).clicked() {
         app.actions.push(Action::TogglePlay);
     }
@@ -2003,7 +2003,7 @@ fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, p
         app.cover_clip = Some(CoverClip { id: track.id.clone(), px: px.max(1), url: None, player: None, frame: None, resized: None });
         app.backend.request(crate::backend::Req::Canvas(track.clone()));
     }
-    let playing = app.playing();
+    let playing = app.player.playing();
     let http = app.backend.http();
     let c = app.cover_clip.as_mut()?;
     // The window resized or went full screen: the clip again at the new size once it has
@@ -2132,7 +2132,7 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
             None => app.video_frame = Some(ctx.load_texture("music-video", frame.image, egui::TextureOptions::LINEAR)),
         }
     }
-    if app.playing() {
+    if app.player.playing() {
         super::pace::repaint_after(ctx, std::time::Duration::from_millis(16));
     } else if app.video_frame.is_none() {
         // Paused or still loading: the first frame shows when it's here, or after a seek.
@@ -2216,7 +2216,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let style = app.lyric_prefs.style(app.look());
     let accent = app.accent_color();
     let centered = narrow;
-    let playing = app.playing();
+    let playing = app.player.playing();
     // Audible position: the device plays what the player hands it a buffer later.
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
@@ -2421,7 +2421,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             lyric_options(app, ui);
             menu_divider(ui);
         }
-        if app.shown_video().is_some() {
+        if app.player.shown_video().is_some() {
             quality_rows(app, ui);
             menu_divider(ui);
         }
@@ -2451,7 +2451,7 @@ pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::mode
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.
 fn sleep_row(app: &mut App, ui: &mut Ui) {
     let minutes = |m: u64| crate::tr!("player-sleep-minutes", minutes = m);
-    let left = match app.sleep {
+    let left = match app.player.sleep {
         None => crate::tr!("player-sleep-off").to_owned(),
         Some(Sleep::SongEnd) => crate::tr!("player-sleep-song-end").to_owned(),
         Some(Sleep::At(at)) => minutes(at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)),
@@ -2459,7 +2459,7 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
     let mut pick = None;
     submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, None, true, |ui| {
         widgets::menu_body(ui, 200.0);
-        if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), app.sleep.is_none()) {
+        if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), app.player.sleep.is_none()) {
             pick = Some(None);
         }
         for m in [15, 30, 45, 60] {
@@ -2467,7 +2467,7 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
                 pick = Some(Some(Sleep::At(Instant::now() + Duration::from_secs(m * 60))));
             }
         }
-        if widgets::menu_choice(ui, crate::tr!("player-sleep-song-end"), app.sleep == Some(Sleep::SongEnd)) {
+        if widgets::menu_choice(ui, crate::tr!("player-sleep-song-end"), app.player.sleep == Some(Sleep::SongEnd)) {
             pick = Some(Some(Sleep::SongEnd));
         }
     });

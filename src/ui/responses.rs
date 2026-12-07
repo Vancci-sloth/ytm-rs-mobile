@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use souvlaki::MediaControlEvent;
 
-use crate::audio::{AudioCmd, AudioEvent};
+use crate::audio::AudioCmd;
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
 use crate::link::Link;
 use crate::model::{ShelfKind, Target, Track};
@@ -14,14 +14,16 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use crate::player::Player;
+
+use super::{Action, App, Dialog, HomeState, LibTab, Page, Repeat, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
         let cover = self.media_cover.lock().unwrap().take();
         // The listed track's art.
         if let Some((id, file)) = cover
-            && self.current().is_some_and(|t| t.id == id)
+            && self.player.current().is_some_and(|t| t.id == id)
             && let Some(m) = &mut self.media
         {
             m.set_cover(&file);
@@ -30,62 +32,14 @@ impl App {
             self.on_resp(r, now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
-            match ev {
-                AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
-                AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
-                    self.left_at_end();
-                    self.sleep_at_song_end();
-                }
-                // A-B repeat comes before the next song: a song that ran out (or began
-                // fading out) inside its loop goes back to the loop's start.
-                AudioEvent::Finished { generation } if generation == self.generation && self.ab_stretch().is_some() => {
-                    if let Some((start, _)) = self.ab_stretch() {
-                        self.loop_sought = Some(std::time::Instant::now());
-                        self.play_current_at(Duration::from_secs_f64(start), false);
-                    }
-                }
-                AudioEvent::Finished { generation } if generation == self.generation => {
-                    self.left_at_end();
-                    if self.repeats_one() {
-                        self.play_current();
-                    } else {
-                        self.next();
-                        // The last song ran out: radio's next songs carry on when they come.
-                        self.ended = self.queue.at_end() && !self.buffering;
-                        if self.ended {
-                            self.top_up();
-                        }
-                    }
-                }
-                AudioEvent::Finished { .. } => {}
-                // Crossfade into the next song, or into the song again on Repeat one; the
-                // end of the queue waits for the end.
-                // With the sleep timer set to the song's end, it plays out instead (`Finished`).
-                // Looping a stretch, `keep_looping` goes back at its end: a song whose music
-                // ends before its length asks for the next one before that end (and asks
-                // again after the seek back). Missed, `Finished` goes back.
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
-                    self.handoff = true;
-                    if self.repeats_one() {
-                        self.play_current();
-                    } else {
-                        self.next();
-                    }
-                    self.handoff = false;
-                }
-                AudioEvent::Ending { .. } => {}
-                AudioEvent::PrepareNext { generation } => self.stage_next(generation),
-                AudioEvent::GaplessAdvanced { generation } => self.on_gapless_advanced(generation),
-                AudioEvent::Interrupted { generation, at, failure } if generation == self.generation => self.recover(at, failure),
-                AudioEvent::Interrupted { .. } => {}
-                AudioEvent::Error(e) => self.toast(e),
-            }
+            // A-B repeat is the window's: where its loop starts, for a song ending inside it.
+            let looping = self.ab_stretch().map(|(start, _)| start);
+            self.with_player(|p| p.on_audio(ev, looping));
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
-                MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
+                MediaControlEvent::Play if self.player.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
                 MediaControlEvent::Toggle => self.toggle(),
@@ -97,7 +51,7 @@ impl App {
                 // As the Shuffle and Repeat buttons do (a jam guest can't shuffle); either
                 // way the widget hears back what the app has now.
                 MediaControlEvent::SetShuffle(on) => {
-                    if on != self.queue.shuffled() {
+                    if on != self.player.queue.shuffled() {
                         self.toggle_shuffle();
                     }
                     if let Some(m) = &mut self.media {
@@ -105,7 +59,7 @@ impl App {
                     }
                 }
                 MediaControlEvent::SetLoopStatus(status) => {
-                    self.queue.repeat = crate::media::repeat_from_os(status);
+                    self.player.queue.repeat = crate::media::repeat_from_os(status);
                     if let Some(m) = &mut self.media {
                         m.resend_repeat();
                     }
@@ -118,7 +72,7 @@ impl App {
                 // Seeks go the way the seek bar's do: to the host in a jam, to the start
                 // point of a song not loaded yet, and none without a length to keep them in.
                 ev => {
-                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
+                    let len = self.audio.status.duration().or(self.player.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
                     if let Some(len) = len
                         && let Some(at) = crate::media::seek_target(&ev, self.audio.status.position(), len)
                     {
@@ -130,16 +84,9 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
-        // Playing here (not at a jam host's position): where it's left is noted.
-        if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
-            self.left_from = self.current().map(|t| t.id.clone());
-        }
-        if self.buffering && self.audio.status.started(self.generation) {
-            self.buffering = false;
-            self.skip_streak = 0;
-            self.prefetch_next();
+        if self.with_player(Player::sync_started) {
             // Dev hook: YTM_SEEK=<secs> jumps into the first track once it starts.
-            if self.generation == 1 {
+            if self.player.generation == 1 {
                 if let Some(s) = std::env::var("YTM_SEEK").ok().and_then(|v| v.parse::<f32>().ok()) {
                     self.audio.send(AudioCmd::Seek(Duration::from_secs_f32(s)));
                 }
@@ -200,11 +147,11 @@ impl App {
             }
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => {
-                self.queue.repeat = match mode {
+                self.player.queue.repeat = match mode {
                     Some(RepeatMode::Off) => Repeat::Off,
                     Some(RepeatMode::All) => Repeat::All,
                     Some(RepeatMode::One) => Repeat::One,
-                    None => self.queue.repeat.next(),
+                    None => self.player.queue.repeat.next(),
                 };
             }
         }
@@ -285,7 +232,7 @@ impl App {
                 if round == self.suggest_round && self.search_text.trim() == query {
                     // Explicit songs stay out while those are hidden. (Episodes come only
                     // with podcasts shown: see `ytm::suggestions`.)
-                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.hide_explicit && t.explicit));
+                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.player.settings.hide_explicit && t.explicit));
                     self.suggestions = (query, terms, hits);
                     self.suggest_sel = None;
                 }
@@ -418,7 +365,7 @@ impl App {
                 });
             }
             Resp::Lyrics { video_id, lyrics } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+                if self.player.playing_id() == Some(video_id.as_str()) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -452,20 +399,20 @@ impl App {
                 self.artist_pics.insert(id, pic);
             }
             Resp::Segments { video_id, segments } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+                if self.player.playing_id() == Some(video_id.as_str()) {
                     log::info!("sponsorblock: {} segment(s) for {video_id}", segments.len());
                     self.segments = Some((video_id, segments));
                 }
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+                if self.player.playing_id() == Some(video_id.as_str()) {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }
             Resp::Art { key, art } => {
                 // An older request's failure doesn't take away a cover already showing.
                 let covered = self.art_key.as_deref() == Some(key.as_str()) && !self.art_uncovered;
-                if self.current_id() == Some(key.as_str()) && (art.is_some() || !covered) {
+                if self.player.current_id() == Some(key.as_str()) && (art.is_some() || !covered) {
                     self.art_uncovered = art.is_none();
                     // No cover: the idle backdrop's colours, not the song before's (#356).
                     let mut art = art.unwrap_or_else(crate::art::idle);
@@ -477,45 +424,9 @@ impl App {
                     self.show_cover_colours(now);
                 }
             }
-            // Smart shuffle's: only the latest one asked for, while the queue is still
-            // shuffled with that song playing. Never autoplay's, which adds to the end.
-            Resp::Radio { seed, tracks, smart: true, .. } => {
-                if self.smart_seed.as_ref() == Some(&seed) {
-                    self.smart_seed = None;
-                    if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
-                        self.queue.mix_in(tracks);
-                    }
-                }
-            }
-            Resp::Radio { seed, tracks, smart: false, ask } => {
-                // A radio asked for since (`start_radio`) replaced this one.
-                if self.radio_pending != Some(ask) {
-                    return;
-                }
-                self.radio_pending = None;
-                // Autoplay's, and it was turned off meanwhile (#648).
-                if !self.autoplay && self.radio_top_up == Some(ask) {
-                    return;
-                }
-                // For a queue since replaced: the one playing now gets its own.
-                if !self.queue.entries.iter().any(|e| e.track.id == seed) {
-                    self.top_up();
-                    return;
-                }
-                let had = self.queue.entries.len();
-                self.queue.add_radio(&seed, tracks);
-                let grew = self.queue.entries.len() > had;
-                if std::mem::take(&mut self.ended) && grew {
-                    // The track ended while radio was loading: continue now.
-                    self.next();
-                } else if !self.buffering {
-                    self.prefetch_next();
-                }
-            }
+            Resp::Radio { seed, tracks, smart, ask } => self.with_player(|p| p.on_radio(seed, tracks, smart, ask)),
             // Its error is shown already.
-            Resp::RadioFailed { ask } => {
-                self.radio_pending.take_if(|p| *p == ask);
-            }
+            Resp::RadioFailed { ask } => self.player.radio_failed(ask),
             Resp::Link { link, to: LinkUse::Preview, found } => {
                 if crate::link::parse(&self.search_text).as_ref() == Some(&link) {
                     self.link_preview = match found {
@@ -584,8 +495,8 @@ impl App {
                     }
                     let rated = Some(video_id.as_str());
                     if self.rating_settings.skip_disliked
-                        && skip_generation == Some(self.generation)
-                        && (self.current_id() == rated || self.playing_id() == rated)
+                        && skip_generation == Some(self.player.generation)
+                        && (self.player.current_id() == rated || self.player.playing_id() == rated)
                     {
                         self.skip_disliked();
                     }
@@ -754,45 +665,16 @@ impl App {
                     *busy = false;
                 }
             }
-            Resp::PlayingAs { generation, listed, song } => {
-                // For the track it was looked up for: joining a jam swaps the queue without a new play.
-                if generation == self.generation
-                    && self.current_id() == Some(listed.as_str())
-                    && let Some(track) = self.current().cloned()
-                {
-                    let shown = match song {
-                        // The song keeps the listed track's album and art when it has none.
-                        Some(song) => {
-                            let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
-                            self.playing_as = Some(PlayingAs { generation, listed: track.id.clone(), song: song.clone() });
-                            song
-                        }
-                        None => {
-                            self.playing_as = None;
-                            track
-                        }
-                    };
-                    self.show_in_media(&shown);
-                    self.refresh_lyrics(shown);
-                    // A jam began while it was being looked up: everyone plays the host's upload.
-                    if self.jam.active() {
-                        self.play_listed_upload();
-                    }
-                }
-            }
-            Resp::StagedSong { generation, listed, song } => {
-                if let Some(staged) = &mut self.staged
-                    && staged.generation == generation
-                    && staged.track.id == listed
-                {
-                    staged.song = Some(song);
-                }
-            }
+            Resp::PlayingAs { generation, listed, song } => self.with_player(|p| p.on_playing_as(generation, listed, song)),
+            Resp::StagedSong { generation, listed, song } => self.player.on_staged_song(generation, listed, song),
             Resp::MusicVideo { song, video } => {
-                self.music_videos.insert(song, video);
+                self.player.music_videos.insert(song, video);
             }
-            Resp::PlayError { generation, msg, offer_backup_at } => self.on_play_error(generation, msg, offer_backup_at),
-            Resp::ServerQueue(q) => self.adopt_server_queue(q),
+            Resp::PlayError { generation, msg, offer_backup_at } => {
+                let logged_in = self.logged_in;
+                self.with_player(|p| p.on_play_error(generation, msg, offer_backup_at, logged_in));
+            }
+            Resp::ServerQueue(q) => self.with_player(|p| p.adopt_server_queue(q)),
             Resp::Account { name, photo } => {
                 self.account_name = name.or(self.account_name.take());
                 self.account_avatar = photo.or(self.account_avatar.take());
@@ -1026,8 +908,8 @@ impl App {
             self.cancel_kept_request(&id);
             self.kept_downloaded.retain(|k| *k != id);
             self.kept_asking.remove(&id);
-            if self.queue.fill.as_ref().is_some_and(|f| f.id == id) {
-                self.queue.fill = None;
+            if self.player.queue.fill.as_ref().is_some_and(|f| f.id == id) {
+                self.player.queue.fill = None;
             }
             self.leave_playlist(&id);
             self.forget_offline_playlist(&id);
@@ -1052,41 +934,6 @@ impl App {
             PlaylistChange::RemovedFromLibrary => crate::tr!("status-library-removed"),
         };
         self.toast(message);
-    }
-
-    /// A song couldn't play: skip it, or stop when skipping can't help.
-    fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>) {
-        if generation == self.generation {
-            if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
-                return;
-            }
-            self.buffering = false;
-            let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
-            let has_next = !self.queue.at_end() && self.queue.index.is_some();
-            let age_restricted = msg.contains("age-restricted") || msg.contains("confirm your age");
-            // Skipping can't help when the account is the problem: the rest of
-            // an album like this needs it too. Stop on the song instead.
-            if let Some(block) = account_block(&msg, self.logged_in) {
-                self.skip_streak = 0;
-                self.toast(match block {
-                    AccountBlock::Premium => crate::tr!("status-play-premium", title = title.as_str()),
-                    AccountBlock::SignIn => crate::tr!("status-play-sign-in", title = title.as_str()),
-                });
-                return;
-            }
-            let reason = if age_restricted { crate::tr!("status-age-restricted") } else { msg.as_str() };
-            if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
-                // Don't stall the queue on one unplayable song.
-                self.skip_streak += 1;
-                self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
-                self.next();
-            } else {
-                self.skip_streak = 0;
-                // The last song: radio's next songs, when they come, go on from it.
-                self.ended = !has_next;
-                self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
-            }
-        }
     }
 
     /// Signed in or out: what belonged to the last account goes, and the new one's home,
@@ -1137,7 +984,7 @@ impl App {
         self.kept_asking.clear();
         self.kept_followup.clear();
         self.download_confirmations.clear_kept();
-        self.queue.fill = None;
+        self.player.queue.fill = None;
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.
         self.queue_source = None;
@@ -1230,9 +1077,6 @@ mod ends_waits_tests {
     }
 }
 
-/// Unplayable songs skipped in a row before playback stops.
-const MAX_SKIPS: u32 = 3;
-
 /// What a finished download of many songs did. A selection has an empty title.
 fn download_summary(r: &crate::backend::DownloadRun, title: &str) -> String {
     let name = if title.is_empty() {
@@ -1284,34 +1128,3 @@ mod download_summary_tests {
     }
 }
 
-/// When a song failed because of the account (Premium-only, or needs signing in),
-/// the message to show instead of skipping: the rest of an album like that fails the
-/// same way.
-enum AccountBlock {
-    Premium,
-    SignIn,
-}
-
-fn account_block(msg: &str, logged_in: bool) -> Option<AccountBlock> {
-    let m = msg.to_ascii_lowercase();
-    if m.contains("premium") {
-        Some(AccountBlock::Premium)
-    } else if !logged_in && (m.contains("sign in") || m.contains("age-restricted") || m.contains("confirm your age")) {
-        Some(AccountBlock::SignIn)
-    } else {
-        None
-    }
-}
-
-#[cfg(test)]
-mod account_block_tests {
-    use super::account_block;
-
-    #[test]
-    fn account_errors_stop_instead_of_skipping() {
-        assert!(account_block("sign in to play this song", false).is_some());
-        assert!(account_block("sign in to play this song", true).is_none());
-        assert!(account_block("This video is only available to Music Premium members", true).is_some());
-        assert!(account_block("decode: end of stream", false).is_none());
-    }
-}

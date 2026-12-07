@@ -202,13 +202,13 @@ impl App {
             Undo::Queue(_) if self.jam.guest() => self.toast(crate::tr!("jam-host-only-queue")),
             Undo::Queue(saved) => {
                 let source = &self.queue_source;
-                let Some(go_on) = self.queue.restore(saved, |id| matches!(source, Some(Target::Playlist(p)) if p == id)) else {
+                let Some(go_on) = self.player.queue.restore(saved, |id| matches!(source, Some(Target::Playlist(p)) if p == id)) else {
                     return self.toast(crate::tr!("status-queue-changed"));
                 };
                 // Its load ended or gave way to another meanwhile: nothing more comes.
-                let live = self.queue.fill.as_ref().is_some_and(|f| self.receiving(&f.id) && self.opened(&f.id).is_some_and(|o| o.load == f.load));
+                let live = self.player.queue.fill.as_ref().is_some_and(|f| self.receiving(&f.id) && self.opened(&f.id).is_some_and(|o| o.load == f.load));
                 if !live {
-                    self.queue.fill = None;
+                    self.player.queue.fill = None;
                 }
                 super::jam::queue_came_back(self);
                 self.toast = None;

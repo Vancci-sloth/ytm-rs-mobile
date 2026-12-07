@@ -1,9 +1,13 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
-/** What the Rust core says: a backend answer, an audio event, or a request of the app. */
+/**
+ * What the Rust core says: a backend answer, an audio event, the player (how it stands,
+ * or what it asks of the app; see mobile/rust/src/play.rs), or a request of the app.
+ */
 export type CoreEvent =
   | { kind: 'response'; json: string }
   | { kind: 'audio'; json: string }
+  | { kind: 'player'; json: string }
   | { kind: 'openUrl'; url: string }
   | { kind: 'turnstileNeeded' };
 
@@ -16,6 +20,10 @@ declare class YtmCoreModule extends NativeModule<Events> {
   start(language: string): void;
   /** A backend request, shaped like `backend::Req` (see mobile/rust/src/wire.rs). */
   request(json: string): void;
+  /** A player command: `{ type: 'PlayList', tracks, start }`, `{ type: 'Next' }`… (mobile/rust/src/play.rs). */
+  player(json: string): void;
+  /** Saves the player's session now, before Android may end the app in the background. */
+  savePlayer(): void;
   /** An audio engine command, shaped like `audio::AudioCmd`. */
   audio(json: string): void;
   /** An interface string by its id in locales/ (the desktop's `tr!`). */

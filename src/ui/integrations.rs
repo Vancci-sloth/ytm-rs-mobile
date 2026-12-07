@@ -24,7 +24,7 @@ impl App {
 
     /// What's playing, as Discord would get it, paused or not.
     pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
-        let t = self.playing_track()?;
+        let t = self.player.playing_track()?;
         let now = crate::unix_ms() as i64;
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
@@ -43,7 +43,7 @@ impl App {
             app_icon: self.app_icon,
             start_ms,
             end_ms: (dur > 0).then_some(start_ms + dur),
-            paused: !self.playing() || self.buffering,
+            paused: !self.player.playing() || self.player.buffering,
             jam: self.jam.code().map(crate::jam::share_link),
         })
     }
@@ -85,7 +85,7 @@ impl App {
         if p.badge != crate::discord::BadgeShows::Artist || !p.art || p.hide_details {
             return;
         }
-        let Some(a) = self.playing_track().and_then(|t| t.artists.iter().find(|a| a.id.is_some())) else { return };
+        let Some(a) = self.player.playing_track().and_then(|t| t.artists.iter().find(|a| a.id.is_some())) else { return };
         let id = a.id.clone().unwrap_or_default();
         if !self.artist_pics.contains_key(&id) {
             let name = a.name.clone();
@@ -102,7 +102,7 @@ impl App {
         let want = if self.mini.active() && super::mini::video_active() {
             crate::tr!("player-pip").to_owned()
         } else {
-            window_title(self.current().map(|t| (t.title.as_str(), t.artist_line())))
+            window_title(self.player.current().map(|t| (t.title.as_str(), t.artist_line())))
         };
         if want != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(want.clone()));
@@ -114,15 +114,15 @@ impl App {
     /// behind other windows (the mini player on show counts as seen). Not for the song
     /// picked in the app, nor the same song again (Repeat one).
     pub(super) fn sync_song_notification(&mut self, ctx: &egui::Context) {
-        if !self.song_notifications || !self.playing() || self.buffering || !crate::notify::available() {
+        if !self.song_notifications || !self.player.playing() || self.player.buffering || !crate::notify::available() {
             return;
         }
-        if self.notified.as_ref().is_some_and(|(g, _)| *g == self.generation) {
+        if self.notified.as_ref().is_some_and(|(g, _)| *g == self.player.generation) {
             return;
         }
-        let Some(t) = self.current().cloned() else { return };
+        let Some(t) = self.player.current().cloned() else { return };
         let again = self.notified.as_ref().is_some_and(|(_, id)| *id == t.id);
-        self.notified = Some((self.generation, t.id.clone()));
+        self.notified = Some((self.player.generation, t.id.clone()));
         let focused = ctx.input(|i| i.viewport().focused) != Some(false);
         let seen = !self.window_hidden && (focused || self.mini.showing());
         if again || seen {
@@ -137,7 +137,7 @@ impl App {
             artist: t.artist_line(),
             cover: None,
         };
-        let (art, id, generation) = (backend::art_url(&t), t.id, self.generation);
+        let (art, id, generation) = (backend::art_url(&t), t.id, self.player.generation);
         n.expect(generation);
         let dir = self.backend.data_dir().join("notification-cover");
         let http = self.backend.http();
@@ -174,26 +174,26 @@ impl App {
             let wake = ctx.clone();
             self.remote.start(move || wake.request_repaint());
         }
-        let track = self.playing_track();
+        let track = self.player.playing_track();
         self.remote.publish(crate::remote::Snapshot {
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
             album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
             cover_url: track.and_then(backend::art_url),
-            playing: self.playing(),
+            playing: self.player.playing(),
             liked: self.heard_liked(),
-            repeat: match self.queue.repeat {
+            repeat: match self.player.queue.repeat {
                 super::Repeat::Off => crate::remote::RepeatMode::Off,
                 super::Repeat::All => crate::remote::RepeatMode::All,
                 super::Repeat::One => crate::remote::RepeatMode::One,
             },
-            shuffle: self.queue.shuffled(),
+            shuffle: self.player.queue.shuffled(),
             volume: (self.audio.volume() * 100.0).round() / 100.0,
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
         });
         // The window may be hidden, and nothing else would move the position along.
-        if self.playing() {
+        if self.player.playing() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -239,7 +239,7 @@ impl App {
             return;
         }
         // A song's music video picked on its switch is still that song.
-        let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
+        let Some(t) = self.player.heard_song().filter(|_| self.player.playing() && !self.player.buffering) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
         let now = crate::unix_secs() as i64;
@@ -264,10 +264,10 @@ impl App {
         };
         let http = self.backend.http();
         let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
-        if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
+        if self.scrobble.is_none_or(|(g, _)| g != self.player.generation) {
             // A play that starts past the mark (last session's song picked up, a long track
             // where it was left) was counted when it got there before.
-            self.scrobble = Some((self.generation, due));
+            self.scrobble = Some((self.player.generation, due));
             if lastfm {
                 self.backend.spawn(crate::lastfm::now_playing(&http, &play));
             }
@@ -277,7 +277,7 @@ impl App {
             return;
         }
         if due && self.scrobble.is_some_and(|(_, done)| !done) {
-            self.scrobble = Some((self.generation, true));
+            self.scrobble = Some((self.player.generation, true));
             if lastfm {
                 self.backend.spawn(crate::lastfm::scrobble(&http, play));
             }
@@ -529,7 +529,7 @@ impl App {
         }
         if self.tray_click.is_some_and(|at| tray_click_due(ctx, at, crate::tray::double_click_time())) {
             self.tray_click = None;
-            if self.queue.index.is_some() {
+            if self.player.queue.index.is_some() {
                 self.toggle();
             } else {
                 show(self);
@@ -537,8 +537,8 @@ impl App {
         }
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.
-        let playing = self.playing() || self.buffering;
-        let song = self.current().map(|t| (t.title.clone(), t.artist_line()));
+        let playing = self.player.playing() || self.player.buffering;
+        let song = self.player.current().map(|t| (t.title.clone(), t.artist_line()));
         if let Some(t) = &mut self.tray {
             t.set_shown(shown);
             t.set_now(song.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str())), playing);

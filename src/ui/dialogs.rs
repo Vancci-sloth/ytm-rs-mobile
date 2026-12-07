@@ -85,9 +85,9 @@ impl App {
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
                 self.draw_download_confirmation(ctx);
-            } else if self.backup_prompt == BackupPrompt::Open {
-                if self.backup_stream {
-                    self.backup_prompt = BackupPrompt::Hidden;
+            } else if self.player.backup_prompt == BackupPrompt::Open {
+                if self.player.settings.backup_stream {
+                    self.player.backup_prompt = BackupPrompt::Hidden;
                 } else {
                     self.backup_stream_dialog(ctx);
                 }
@@ -382,13 +382,13 @@ impl App {
             })
         });
         if enable || open || dismiss || pressed_outside || modal.should_close() {
-            self.backup_prompt = BackupPrompt::Dismissed;
+            self.player.backup_prompt = BackupPrompt::Dismissed;
         }
         if enable {
-            self.backup_stream = true;
+            self.player.settings.backup_stream = true;
             self.backend.set_backup_stream(true);
             // The song waits where it stopped: reopen it there, now on the backup stream.
-            if let Some(at) = self.resume_at {
+            if let Some(at) = self.player.resume_at {
                 self.play_current_at(at, false);
             }
         }

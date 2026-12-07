@@ -61,15 +61,15 @@ pub(super) fn start(app: &mut App) {
         return;
     }
     // Canceled and started again before a frame went by: still ours, paused.
-    let kept = app.recognizing.paused.take().filter(|p| app.current_id() == Some(p.id.as_str()));
-    let pause = kept.is_none() && app.playing() && !app.jam.active();
+    let kept = app.recognizing.paused.take().filter(|p| app.player.current_id() == Some(p.id.as_str()));
+    let pause = kept.is_none() && app.player.playing() && !app.jam.active();
     let settling = pause || kept.as_ref().is_some_and(|p| !p.settled);
     app.recognizing = Recognizing { paused: kept, ..Default::default() };
     let skip = if settling { PAUSE_SETTLES } else { Duration::ZERO };
     if !app.recognize.start(&app.backend, skip) {
         return;
     }
-    if let Some(id) = app.current_id().filter(|_| pause) {
+    if let Some(id) = app.player.current_id().filter(|_| pause) {
         app.recognizing.paused = Some(Paused { id: id.to_owned(), settled: false });
         app.audio.send(AudioCmd::Pause);
     }
@@ -91,7 +91,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let Some(phase) = app.recognize.phase() else {
         // Canceled while listening: our song again, if still paused as we left it (or the
         // pause isn't through yet: this comes after it).
-        if app.recognizing.paused.take().is_some_and(|p| app.current_id() == Some(p.id.as_str()) && (!p.settled || !app.playing())) {
+        if app.recognizing.paused.take().is_some_and(|p| app.player.current_id() == Some(p.id.as_str()) && (!p.settled || !app.player.playing())) {
             app.audio.send(AudioCmd::Resume);
         }
         app.recognizing.answered = None;
@@ -103,7 +103,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     ctx.request_repaint_after(Duration::from_millis(250));
     let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
     // Another song, or ours again once the pause has settled: the user's doing.
-    let (playing, changed) = (app.playing(), app.recognizing.paused.as_ref().is_some_and(|p| app.current_id() != Some(p.id.as_str())));
+    let (playing, changed) = (app.player.playing(), app.recognizing.paused.as_ref().is_some_and(|p| app.player.current_id() != Some(p.id.as_str())));
     let heard = if matches!(phase, Phase::Listening { .. }) { app.recognize.bars() } else { [0.0; BARS] };
     // Where the search it opened shows: not the mini player.
     let front = in_app(app, ctx);
@@ -143,7 +143,7 @@ fn answer(app: &mut App, phase: Phase, now: f64) {
         Phase::Found(t) => {
             app.actions.push(Action::Go(Page::Search(format!("{} {}", t.title, t.artist_line()))));
             // Explicit ones hidden: it wouldn't play, so ours does.
-            Some(t).filter(|t| !(app.hide_explicit && t.explicit))
+            Some(t).filter(|t| !(app.player.settings.hide_explicit && t.explicit))
         }
         Phase::Unsure(h) => {
             app.actions.push(Action::Go(Page::Search(format!("{} {}", h.title, h.artist))));
@@ -273,7 +273,7 @@ fn view(app: &App) -> Option<View> {
         failed: matches!(phase, Phase::Failed(_) | Phase::NoMatch),
         busy: matches!(phase, Phase::Listening { .. } | Phase::Identifying),
         played: track.as_ref().is_some_and(|t| app.playing_song().is(&t.id)),
-        playable: track.as_ref().is_some_and(|t| !(app.hide_explicit && t.explicit)),
+        playable: track.as_ref().is_some_and(|t| !(app.player.settings.hide_explicit && t.explicit)),
         bars: app.recognizing.bars,
         track,
         title,

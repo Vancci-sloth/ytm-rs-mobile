@@ -16,8 +16,8 @@ impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
     /// of thing it is, its name, and where it opens.
     pub(super) fn playing_from(&self) -> Option<(&'static str, String, Target)> {
-        let source = self.queue_source.as_ref().filter(|_| !self.queue.plays_elsewhere())?;
-        let current = self.current();
+        let source = self.queue_source.as_ref().filter(|_| !self.player.queue.plays_elsewhere())?;
+        let current = self.player.current();
         // Played straight from its card: the name came with its songs.
         let played = || self.played_title.as_ref().filter(|(t, _)| t == source).map(|(_, n)| n.clone());
         let (label, name) = match source {
@@ -495,10 +495,10 @@ impl App {
             Some(super::undo::Undo::Queue(saved)) => Some(saved),
             _ => None,
         };
-        let Some(filled) = self.queue.fill_saved(saved, id, load, tracks, more, playing_it) else { return };
+        let Some(filled) = self.player.queue.fill_saved(saved, id, load, tracks, more, playing_it) else { return };
         if filled.ran_out {
             self.next();
-        } else if filled.was_at_end && !self.buffering {
+        } else if filled.was_at_end && !self.player.buffering {
             self.prefetch_next();
         }
         self.top_up();

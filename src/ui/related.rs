@@ -66,7 +66,7 @@ impl State {
 /// Renders the Related panel for the currently playing song.
 pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
     app.related.sync_account(app.backend.api().epoch());
-    let Some(video) = app.playing_id().map(str::to_owned) else { return };
+    let Some(video) = app.player.playing_id().map(str::to_owned) else { return };
     if app.related.video.as_ref() != Some(&video) {
         app.backend.request(app.related.request(video.clone()));
     }

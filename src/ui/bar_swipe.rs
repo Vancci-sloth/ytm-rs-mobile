@@ -75,7 +75,7 @@ pub(super) fn swipe(app: &mut App, ctx: &egui::Context, area: Rect, key: &str, u
     let swiped = swipe.feed(&events, area, now, dragging);
     ctx.data_mut(|d| d.insert_temp(id, swipe));
     match swiped {
-        Some(true) if !app.np_open && app.current().is_some() => app.actions.push(Action::OpenNowPlaying(true)),
+        Some(true) if !app.np_open && app.player.current().is_some() => app.actions.push(Action::OpenNowPlaying(true)),
         Some(false) if app.np_open => app.actions.push(Action::OpenNowPlaying(false)),
         _ => {}
     }

@@ -1188,7 +1188,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     }
     ui.painter().rect_filled(r, 0.0, theme::panel(0.18));
 
-    let track = app.current().cloned();
+    let track = app.player.current().cloned();
     let pad = 12.0;
     let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
     match &track {
@@ -1279,7 +1279,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if small(ui, pos2(cx + gap, cy), icon::SKIP_FORWARD, crate::tr!("ui-next")) && enabled {
         app.next();
     }
-    let playing = app.playing();
+    let playing = app.player.playing();
     let pr = Rect::from_center_size(pos2(cx, cy), Vec2::splat(36.0));
     let presp = named(ui.interact(pr, ui.scope_id().with("mini-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     let ph = theme::anim_bool(&ctx, presp.id.with("h"), presp.hovered(), 0.15);
@@ -1293,10 +1293,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
 
     if let Some(t) = &track {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
-        let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
+        let t = &app.player.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
         let lpos = pos2(cx - gap * if show_dislike { 3.0 } else { 2.0 }, cy);
-        let lresp = ui.interact(Rect::from_center_size(lpos, Vec2::splat(32.0)), ui.scope_id().with(("mini-like", &t.id, app.generation)), Sense::click());
+        let lresp = ui.interact(Rect::from_center_size(lpos, Vec2::splat(32.0)), ui.scope_id().with(("mini-like", &t.id, app.player.generation)), Sense::click());
         let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
         let lresp = named(lresp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
@@ -1343,8 +1343,8 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
 
 /// What's on the play button, `k` times the strip's size: play, pause or a spinner.
 fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
-    let morph = theme::anim_bool(ui.ctx(), "mini-play-morph", app.playing() || app.buffering, 0.18);
-    if app.buffering {
+    let morph = theme::anim_bool(ui.ctx(), "mini-play-morph", app.player.playing() || app.player.buffering, 0.18);
+    if app.player.buffering {
         let a = now as f32 * 6.0;
         let pts = (0..20).map(|i| c + vec2((a + i as f32 * 0.22).cos(), (a + i as f32 * 0.22).sin()) * 7.0 * k).collect();
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.0, glyph))));
@@ -1437,7 +1437,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
         back.disable();
     }
     let drag = titlebar::drag_strip(&back, rect, "mini");
-    let name = app.current().map_or_else(|| crate::tr!("player-nothing-playing").to_owned(), |t| widgets::song_name(&t.title, t.explicit).into_owned());
+    let name = app.player.current().map_or_else(|| crate::tr!("player-nothing-playing").to_owned(), |t| widgets::song_name(&t.title, t.explicit).into_owned());
     if named(drag, &name).double_clicked() {
         app.actions.push(Action::Mini(false));
     }
@@ -1448,7 +1448,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     if app.mini.cover_bg && grow > 0.5 {
         // Use the still cover behind the card. The blur slider blends two layers at
         // paint time, so all its positions share the same blurred texture.
-        let covered = app.art_key.as_deref().filter(|id| Some(*id) == app.current_id()).zip(app.track_art.as_ref());
+        let covered = app.art_key.as_deref().filter(|id| Some(*id) == app.player.current_id()).zip(app.track_art.as_ref());
         match covered {
             Some((id, art)) if app.mini.cover_tex.as_ref().is_none_or(|(key, _)| key != id) => {
                 let image = egui::ColorImage::from_rgba_unmultiplied([crate::art::SIZE as usize; 2], &art.rgba);
@@ -1458,7 +1458,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             None => app.mini.cover_changed(),
             _ => {}
         };
-        if let Some(t) = app.current() {
+        if let Some(t) = app.player.current() {
             let fade = ((grow - 0.5) * 2.0).clamp(0.0, 1.0);
             let alpha = (app.mini.cover_opacity / 100.0).clamp(0.0, 1.0) * fade;
             let blur = (app.mini.cover_blur / 10.0).clamp(0.0, 1.0);
@@ -1518,7 +1518,7 @@ fn pill_btn(key: &str) -> egui::Id {
 fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<String>, now: f64, in_card: bool, active: bool) {
     let ctx = ui.ctx().clone();
     // The cover, with how far the song has got around it.
-    let track = app.current().cloned();
+    let track = app.player.current().cloned();
     let c = pos2(rect.left() + 27.0, rect.center().y);
     let status = app.audio.status.clone();
     let total = song_length(app, track.as_ref());
@@ -1641,7 +1641,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
     }
     let center = pos2(right - 80.0 - shift - extra, cy);
-    let resp = button(ui, center, "play", if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let resp = button(ui, center, "play", if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     ui.painter().circle_filled(center, 15.0, if theme::light() { theme::text() } else { Color32::WHITE }.gamma_multiply(reveal));
     play_glyph(app, ui, center, 0.82, theme::on_text().gamma_multiply(reveal), now);
     if resp.clicked() && enabled {
@@ -1670,11 +1670,11 @@ fn credit_due(app: &App, lyrics: &crate::lyrics::Lyrics, t: f64, off: f64) -> Op
     // The renderer's last sung line, so the card's credits block is the one in focus.
     let last = lyrics.lines.iter().rev().find(|l| !l.instrumental)?;
     let (start, end) = (f64::from(last.start) / 1000.0, f64::from(last.end()) / 1000.0);
-    let len = f64::from(song_length(app, app.current()));
+    let len = f64::from(song_length(app, app.player.current()));
     // As the audio engine crossfades: in real time (more of the song when faster), and
     // only for songs longer than twice the fade.
     let speed = f64::from(app.audio.status.speed());
-    let fade = if app.crossfade { f64::from(app.crossfade_secs) * speed } else { 0.0 };
+    let fade = if app.player.settings.crossfade { f64::from(app.player.settings.crossfade_secs) * speed } else { 0.0 };
     let fade = if len > 2.0 * fade { fade } else { 0.0 };
     let due = if len > 0.0 { end.min(len - fade - CREDIT_SECS * speed - off).max(start) } else { end };
     (t >= due).then_some(end)
@@ -1713,7 +1713,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
-    let playing = app.playing();
+    let playing = app.player.playing();
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
@@ -1827,7 +1827,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_lines = Some(lyrics.clone());
     }
     let full = app.mini.lyric_lines.as_ref().expect("the lyrics were cached above");
-    let playing = app.playing();
+    let playing = app.player.playing();
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
@@ -1899,7 +1899,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
 fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let ctx = ui.ctx().clone();
     let (l, rt, top) = (cr.left() + 18.0, cr.right() - 18.0, cr.top());
-    let track = app.current().cloned();
+    let track = app.player.current().cloned();
     let enabled = track.is_some();
     let button = |ui: &mut Ui, c: Pos2, glyph: char, size: f32, name: &str, active: bool| -> bool {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(c, Vec2::splat(size + 16.0))));
@@ -2076,7 +2076,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     app.volume_wheel.cover(ui, art, false);
     // The cover is the card's play/pause: a click there, and again to carry on.
     let art_hit = ui.interact(art, ui.scope_id().with("card-art"), Sense::click());
-    let art_hit = named(art_hit, if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let art_hit = named(art_hit, if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     let art_hit = if enabled { art_hit.on_hover_cursor(egui::CursorIcon::PointingHand) } else { art_hit };
     if art_hit.clicked() && enabled {
         app.toggle();
@@ -2099,10 +2099,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
     if let Some(t) = &track {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
-        let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
+        let t = &app.player.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
         let lpos = pos2(rt - if show_dislike { 44.0 } else { 8.0 }, art.center().y);
-        let lresp = ui.interact(Rect::from_center_size(lpos, Vec2::splat(32.0)), ui.scope_id().with(("card-like", &t.id, app.generation)), Sense::click());
+        let lresp = ui.interact(Rect::from_center_size(lpos, Vec2::splat(32.0)), ui.scope_id().with(("card-like", &t.id, app.player.generation)), Sense::click());
         let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
         let lresp = named(lresp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
@@ -2130,10 +2130,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let cy = top + 192.0;
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
-    if button(ui, spos, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+    if button(ui, spos, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.player.queue.shuffled()) {
         app.toggle_shuffle();
     }
-    if app.queue.shuffled() {
+    if app.player.queue.shuffled() {
         ui.painter().circle_filled(spos + vec2(0.0, 15.0), 2.0, app.accent_color());
     }
     if button(ui, pos2(cx - 54.0, cy), icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false) && enabled {
@@ -2143,19 +2143,19 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         app.next();
     }
     use super::Repeat;
-    let (rep_icon, rep_on) = match app.queue.repeat {
+    let (rep_icon, rep_on) = match app.player.queue.repeat {
         Repeat::Off => (icon::REPEAT, false),
         Repeat::All => (icon::REPEAT, true),
         Repeat::One => (icon::REPEAT_1, true),
     };
     let rpos = pos2(cx + 104.0, cy);
     if button(ui, rpos, rep_icon, 16.0, crate::tr!("ui-repeat"), rep_on) {
-        app.queue.repeat = app.queue.repeat.next();
+        app.player.queue.repeat = app.player.queue.repeat.next();
     }
     if rep_on {
         ui.painter().circle_filled(rpos + vec2(0.0, 15.0), 2.0, app.accent_color());
     }
-    let playing = app.playing();
+    let playing = app.player.playing();
     let pr = Rect::from_center_size(pos2(cx, cy), Vec2::splat(44.0));
     let presp = named(ui.interact(pr, ui.scope_id().with("card-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     let ph = theme::anim_bool(&ctx, presp.id.with("h"), presp.hovered(), 0.15);
@@ -2200,7 +2200,7 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
         app.mini.picking = None;
     }
     // What's heard, as the card's like button has it: a song version standing in for the video.
-    let t = app.playing_track().cloned().unwrap_or_else(|| t.clone());
+    let t = app.player.playing_track().cloned().unwrap_or_else(|| t.clone());
     let mut pick = None;
     // Centered under the ⋮, the one place the whole menu fits inside the card.
     widgets::menu_popup(&resp).align(egui::RectAlign::BOTTOM).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -2388,8 +2388,8 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         app.actions.push(Action::Mini(false));
     }
     ui.painter().rect_filled(r, 0.0, Color32::BLACK);
-    let track = app.current().cloned();
-    let video = app.shown_video().cloned();
+    let track = app.player.current().cloned();
+    let video = app.player.shown_video().cloned();
     let frame = video.as_ref().and_then(|t| super::nowplaying::video_frame(app, &ctx, t));
     // The window takes its shape (see `keep_shape`); a song without a video leaves it be.
     app.mini.video_shape = frame.as_ref().map(|tex| tex.size_vec2()).filter(|s| s.x > 0.0 && s.y > 0.0).map(|s| s.x / s.y);
@@ -2447,7 +2447,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     if live(&next) && enabled {
         app.next();
     }
-    let play = btn(ui, c, 56.0, "play", if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let play = btn(ui, c, 56.0, "play", if app.player.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     ui.painter().circle_filled(c, 26.0, white);
     play_glyph(app, ui, c, 1.3, Color32::BLACK.gamma_multiply(reveal), now);
     if live(&play) && enabled {

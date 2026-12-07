@@ -204,7 +204,7 @@ impl SeekWheel {
 impl App {
     fn seek_length(&self) -> f32 {
         let status = &self.audio.status;
-        status.duration().map(|d| d.as_secs_f32()).or(self.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
+        status.duration().map(|d| d.as_secs_f32()).or(self.player.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
     }
 
     /// The target dropped; the position shown, if still its, back to playback's.
@@ -217,7 +217,7 @@ impl App {
 
     /// The target, unless something else moved the position shown or the song changed.
     fn seek_wheel_keep(&mut self) {
-        let song = self.current_id().map(str::to_owned);
+        let song = self.player.current_id().map(str::to_owned);
         if self.seek_wheel.stale(self.seek_drag, song.as_deref()) {
             self.seek_wheel_drop();
         }
@@ -232,7 +232,7 @@ impl App {
         }
         // A click or the end of a drag: the line stays at `at` until playback is there,
         // not back at the old position for the frames the seek takes.
-        let song = self.current_id().map(str::to_owned);
+        let song = self.player.current_id().map(str::to_owned);
         if self.seek_wheel.target.is_none() && self.seek_wheel.hold(at, song) {
             self.seek_drag = Some(at);
         }
@@ -265,8 +265,8 @@ impl App {
     pub(super) fn seek_by_key(&mut self, ctx: &egui::Context, back: bool, repeat: bool) {
         // A drag on a seek bar has the position, as it does from the wheel.
         let (down, time) = ctx.input(|i| (i.pointer.any_down(), i.time));
-        let played_out = self.ended && self.resume_at.is_none();
-        if self.current().is_none() || played_out || down || self.jam.guest_without_control() {
+        let played_out = self.player.ended && self.player.resume_at.is_none();
+        if self.player.current().is_none() || played_out || down || self.jam.guest_without_control() {
             return;
         }
         let total = self.seek_length();

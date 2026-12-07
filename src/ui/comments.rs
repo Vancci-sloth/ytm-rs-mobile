@@ -345,7 +345,7 @@ enum Act {
 
 /// The panel: the count and Top / Newest, the comment box, then the comments.
 pub fn panel(app: &mut App, ui: &mut Ui) {
-    let Some(video) = app.playing_id().map(str::to_owned) else { return };
+    let Some(video) = app.player.playing_id().map(str::to_owned) else { return };
     let mut guard = STATE.lock().unwrap();
     let st = &mut *guard;
     // Another song: its own comments, asked for only now that the panel shows.
