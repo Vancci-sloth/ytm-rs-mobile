@@ -11,7 +11,7 @@
 	<key>CFBundleIconFile</key>
 	<string>ytm-rs</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.grapedjuice.ytm-rs</string>
+	<string>io.github.vancci-sloth.ytm-rs-mobile</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
