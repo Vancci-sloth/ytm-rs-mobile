@@ -111,7 +111,10 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     let _ = CORE.set(Core { backend, audio, play, shell: Mutex::new(shell), content });
     // The page the app opens on loads, as the desktop's first `page_loaded`.
     if let Ok(core) = core() {
-        core.content.lock().unwrap().page_loaded(first);
+        let mut content = core.content.lock().unwrap();
+        content.page_loaded(first);
+        // Liked songs, for the hearts.
+        content.request_liked(false);
     }
 
     // The desktop window's loop, without the window: answers and audio events reach the

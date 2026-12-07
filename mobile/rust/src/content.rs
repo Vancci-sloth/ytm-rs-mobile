@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::api::{Event, emit};
-use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, Req, Resp, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, PlaylistChange, Req, Resp, SearchResults, SearchSection, UnlikeVersions, compact};
 use crate::find::{ListFind, Sort, sort_options};
-use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start};
+use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start, Unliked};
 use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, shelf_title};
 use crate::nav::{LibTab, Page};
 use crate::play::Play;
@@ -44,6 +44,16 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 fn changed() {
     let revision = REVISION.fetch_add(1, Ordering::Relaxed) + 1;
     emit(Event::Content { revision });
+}
+
+/// A like taken away here, and from YouTube Music once its toast's Undo is gone
+/// (`undo::Undo::Unlike`): the songs it unrates, which of them were liked, their rows in
+/// Liked songs, and what tells YouTube Music.
+struct UnlikeUndo {
+    targets: Vec<String>,
+    liked: Vec<String>,
+    was: Unliked,
+    send: Req,
 }
 
 /// The signed-in account as the app shows it: its name and picture, and its playlists
@@ -79,6 +89,16 @@ pub(crate) struct Content {
     library: Option<Library>,
     history: Option<Vec<Track>>,
     uploads: Option<Vec<Track>>,
+    /// The songs the account likes, from Liked songs as it loads and likes made here.
+    liked: HashSet<String>,
+    /// The unlike its toast can still take back.
+    undo: Option<UnlikeUndo>,
+    /// A toast that came while the unlike's showed: it shows once that one goes.
+    toast_after_unlike: Option<String>,
+    /// The subscription being changed (one at a time), and whether it subscribes.
+    subscribing: Option<(String, bool)>,
+    /// Each channel's last change: where it stands, and when YouTube Music answered.
+    subscribed: std::collections::HashMap<String, (bool, Instant)>,
     page: Page,
     /// Numbers the page loads (`Backend::request_load`): only the page's own failure fails it.
     loads: u64,
@@ -229,6 +249,11 @@ impl Content {
             library: None,
             history: None,
             uploads: None,
+            liked: HashSet::new(),
+            undo: None,
+            toast_after_unlike: None,
+            subscribing: None,
+            subscribed: Default::default(),
             page,
             loads: 0,
             page_load: 0,
@@ -257,6 +282,121 @@ impl Content {
     /// Tell the app its page may have changed.
     fn changed(&mut self) {
         changed();
+    }
+
+    /// Liked songs, for the hearts: loaded whenever signed in (`request_liked`).
+    pub(crate) fn request_liked(&mut self, changed: bool) {
+        if self.logged_in {
+            self.load_list(LIKED_MUSIC, false, changed);
+        }
+    }
+
+    /// A toast, unless an unlike's shows: then it waits for that one to go (`App::toast`).
+    fn toast(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        if self.undo.is_some() {
+            self.toast_after_unlike = Some(msg);
+            return;
+        }
+        self.settle();
+        self.toast_after_unlike = None;
+        toast(msg);
+    }
+
+    /// Likes made here show at once, in the hearts and in Liked songs as kept.
+    fn set_liked(&mut self, tracks: &[Track], like: bool) {
+        for t in tracks {
+            if like {
+                self.liked.insert(t.id.clone());
+            } else {
+                self.liked.remove(&t.id);
+            }
+        }
+        self.lists.set_liked(tracks, like);
+    }
+
+    fn unliking_soon(&self, id: &str) -> bool {
+        self.undo.as_ref().is_some_and(|u| u.targets.iter().any(|t| t == id))
+    }
+
+    /// Likes of `tracks` taken away here at once, and from YouTube Music (by `send`) once
+    /// the Undo is gone (`undo::unlike_soon`).
+    fn unlike_soon(&mut self, tracks: Vec<Track>, send: Req) {
+        let targets: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        if targets.iter().all(|id| self.unliking_soon(id)) {
+            return;
+        }
+        self.rating(|id| targets.iter().any(|t| t == id));
+        let liked = tracks.iter().filter(|t| self.liked.contains(&t.id)).map(|t| t.id.clone()).collect();
+        let was = self.lists.unliking(&tracks);
+        self.set_liked(&tracks, false);
+        // The toast before goes, and what its Undo could take back stands.
+        self.settle();
+        self.toast_after_unlike = None;
+        self.undo = Some(UnlikeUndo { targets, liked, was, send });
+        emit(Event::Player { json: json!({ "type": "Toast", "text": crate::tr!("status-removed-liked"), "undo": true }).to_string() });
+    }
+
+    /// Songs about to be rated anew while an unlike waits for its Undo: it doesn't go for
+    /// them, but goes now for the rest (`undo::rating`).
+    fn rating(&mut self, rated: impl Fn(&str) -> bool) {
+        if !self.undo.as_ref().is_some_and(|u| u.targets.iter().any(|id| rated(id))) {
+            return;
+        }
+        let Some(u) = self.undo.take() else { return };
+        emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
+        let (keep, rest): (Vec<_>, Vec<_>) = u.targets.into_iter().partition(|id| rated(id));
+        if rest.is_empty() {
+            return;
+        }
+        let versions = UnlikeVersions { keep: keep.into_iter().collect(), ..Default::default() };
+        self.backend.request(Req::LikeMany { video_ids: rest, like: false, versions });
+    }
+
+    /// The Undo is gone: the unlike stands, and YouTube Music is told (`undo::settle`).
+    fn settle(&mut self) {
+        if let Some(u) = self.undo.take() {
+            self.backend.request(u.send);
+        }
+    }
+
+    /// The same, waited for: signing out can't leave it to go after (`settle_now`).
+    fn settle_now(&mut self) {
+        if let Some(u) = self.undo.take() {
+            emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
+            self.backend.request_now(u.send);
+        }
+    }
+
+    /// The toast's Undo: the likes come back as they were.
+    fn undo(&mut self) {
+        let Some(u) = self.undo.take() else { return };
+        emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
+        self.liked.extend(u.liked);
+        self.lists.unlike_undone(u.was);
+    }
+
+    /// Unliked elsewhere too (the other of a song and its music video): out of the hearts
+    /// and Liked songs (`other_half_unliked`).
+    fn other_half_unliked(&mut self, ids: impl IntoIterator<Item = String>) {
+        for id in ids {
+            self.liked.remove(&id);
+            let listed = self.lists.get(LIKED_MUSIC).and_then(|o| o.c.tracks.iter().find(|t| t.id == id).cloned());
+            if let Some(t) = listed {
+                self.set_liked(&[t], false);
+                self.lists.edits.confirm_likes(std::slice::from_ref(&id), &[]);
+            }
+        }
+    }
+
+    /// Where a channel stands on an artist page asked for at `asked`: as the page says,
+    /// unless a change under way, or answered since, says otherwise (`Subscriptions::shown`).
+    fn subscribed_shown(&self, channel: &str, says: bool, asked: Instant) -> bool {
+        match (&self.subscribing, self.subscribed.get(channel)) {
+            (Some((c, on)), _) if c == channel => *on,
+            (_, Some(&(on, at))) if asked < at => on,
+            _ => says,
+        }
     }
 
     /// The account, for the top bar and Settings › Account, as JSON: `{signedIn,
@@ -316,6 +456,10 @@ impl Content {
         self.library = None;
         self.history = None;
         self.uploads = None;
+        self.liked.clear();
+        self.toast_after_unlike = None;
+        self.subscribing = None;
+        self.subscribed.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;
         // Your own playlists show differently (and private ones not at all) to another
@@ -339,10 +483,11 @@ impl Content {
         self.request_home(None);
         if v {
             self.backend.request(Req::Library);
+            self.request_liked(false);
             self.backend.request(Req::Account);
         }
         self.store_account();
-        toast(if v { crate::tr!("status-signed-in") } else { crate::tr!("status-signed-out") });
+        self.toast(if v { crate::tr!("status-signed-in") } else { crate::tr!("status-signed-out") });
     }
 
     fn on_library(&mut self, mut l: Library) {
@@ -620,6 +765,10 @@ impl Content {
                 if self.page == Page::Artist(a.id.clone()) {
                     self.loading = false;
                 }
+                let mut a = a;
+                if let Some(channel) = a.channel_id.clone() {
+                    a.subscribed = self.subscribed_shown(&channel, a.subscribed, a.asked);
+                }
                 self.artist = Some(a);
             }
             Resp::ArtistReleases { id, asked, shelf, page } => {
@@ -658,6 +807,89 @@ impl Content {
                 self.store_account();
             }
             Resp::Library(l) => self.on_library(l),
+            Resp::Liked { video_id, like, other } => {
+                if !self.unliking_soon(&video_id) {
+                    self.lists.edits.confirm_likes(std::slice::from_ref(&video_id), &[]);
+                    if like {
+                        self.liked.insert(video_id);
+                    }
+                }
+                self.other_half_unliked(other);
+            }
+            // Settings › Ratings' Skip disliked songs, off unless chosen, comes with milestone 9.
+            Resp::Disliked { video_id, ok, .. } => {
+                let id = std::slice::from_ref(&video_id);
+                if ok {
+                    self.lists.edits.confirm_likes(id, &[]);
+                    self.toast(crate::tr!("status-disliked"));
+                } else {
+                    self.lists.edits.confirm_likes(&[], id);
+                    self.request_liked(true);
+                    self.toast(crate::tr!("status-dislike-failed"));
+                }
+            }
+            Resp::RatingRemoved { video_id, was_disliked, ok } => {
+                if ok {
+                    if was_disliked {
+                        self.toast(crate::tr!("status-undisliked"));
+                    } else {
+                        self.liked.remove(&video_id);
+                        self.lists.edits.forget_like_edit(&video_id);
+                        // YouTube Music may list a video like under its matched audio track.
+                        self.request_liked(true);
+                    }
+                } else {
+                    if !was_disliked {
+                        self.lists.edits.confirm_likes(&[], std::slice::from_ref(&video_id));
+                        self.request_liked(true);
+                    }
+                    self.toast(if was_disliked { crate::tr!("status-undislike-failed") } else { crate::tr!("status-unlike-failed") });
+                }
+            }
+            Resp::LikedMany { video_ids, failed, like, others } => {
+                self.lists.edits.confirm_likes(&video_ids, &failed);
+                // The refused ones come back as they were with a reload.
+                if !failed.is_empty() {
+                    self.request_liked(true);
+                    self.toast(crate::tr!("status-like-refused"));
+                } else if like && video_ids.len() > 1 {
+                    self.toast(crate::tr!("status-like-success", count = video_ids.len()));
+                }
+                self.other_half_unliked(others);
+            }
+            Resp::Subscribed { channel_id, on, ok } => {
+                // As it now stands, over a reload fetched before the change.
+                self.subscribing = None;
+                let now = on == ok;
+                self.subscribed.insert(channel_id.clone(), (now, Instant::now()));
+                if let Some(a) = self.artist.as_mut().filter(|a| a.channel_id.as_deref() == Some(&channel_id)) {
+                    a.subscribed = now;
+                }
+                // Library › Artists lists it now (or no longer).
+                if ok {
+                    self.backend.request(Req::Library);
+                }
+                self.toast(match (ok, on) {
+                    (true, true) => crate::tr!("ui-subscribed"),
+                    (true, false) => crate::tr!("status-unsubscribed"),
+                    (false, true) => crate::tr!("status-subscribe-failed"),
+                    (false, false) => crate::tr!("status-unsubscribe-failed"),
+                });
+            }
+            Resp::PlaylistChanged { id, change } => {
+                self.backend.request(Req::Library);
+                // Kept for going back (or playing): reload it.
+                if self.lists.known(&id) {
+                    self.load_list(&id, false, true);
+                }
+                match change {
+                    PlaylistChange::SavedToLibrary => self.toast(crate::tr!("status-library-saved")),
+                    PlaylistChange::RemovedFromLibrary => self.toast(crate::tr!("status-library-removed")),
+                    PlaylistChange::Added => self.toast(crate::tr!("status-playlist-added")),
+                    PlaylistChange::Updated => self.toast(crate::tr!("status-playlist-updated")),
+                    _ => {}
+                }
+            }
             Resp::History(h) => {
                 self.history = Some(h);
                 self.loading = false;
@@ -767,6 +999,11 @@ impl Content {
         if self.page_list() == Some(id.as_str()) {
             self.loading = false;
         }
+        if id == LIKED_MUSIC
+            && let Some(o) = self.lists.get(LIKED_MUSIC)
+        {
+            self.liked = o.c.tracks.iter().map(|t| t.id.clone()).collect();
+        }
         if let Arrival::Done(done) = arrival {
             self.load_done(&id, done);
         }
@@ -787,6 +1024,9 @@ impl Content {
         let keep = self.keep_lists(play);
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
+        if id == LIKED_MUSIC && page.kept {
+            self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
+        }
         if failed {
             self.lists.load_failed(&id, load);
         }
@@ -1016,14 +1256,71 @@ impl Content {
                 let for_video = play.with(|p| if p.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { p.current_id().map(str::to_owned) } else { None });
                 self.backend.request(Req::Download { track, for_video });
             }
-            // These need an account (milestone 8 signs in): as the desktop says, signed out.
-            "Like" if !self.logged_in => toast(crate::tr!("status-sign-in-like")),
-            "Dislike" if !self.logged_in => toast(crate::tr!("status-sign-in-rate")),
-            "AddToPlaylist" if !self.logged_in => toast(crate::tr!("status-sign-in-edit")),
-            "SaveToLibrary" if !self.logged_in => toast(crate::tr!("status-sign-in-save")),
-            "Subscribe" if !self.logged_in => toast(crate::tr!("status-sign-in-subscribe")),
+            // These need an account: as the desktop says, signed out.
+            "Like" if !self.logged_in => self.toast(crate::tr!("status-sign-in-like")),
+            "Dislike" if !self.logged_in => self.toast(crate::tr!("status-sign-in-rate")),
+            "AddToPlaylist" if !self.logged_in => self.toast(crate::tr!("status-sign-in-edit")),
+            "SaveToLibrary" if !self.logged_in => self.toast(crate::tr!("status-sign-in-save")),
+            "Subscribe" if !self.logged_in => self.toast(crate::tr!("status-sign-in-subscribe")),
+            "Like" => {
+                let t: Track = of(&v, "track")?;
+                if v.get("like").and_then(Value::as_bool).unwrap_or(true) {
+                    // Liked again while its unlike waits: that unlike just doesn't go.
+                    if self.unliking_soon(&t.id) {
+                        self.undo();
+                    } else {
+                        self.set_liked(std::slice::from_ref(&t), true);
+                        self.backend.request(Req::Like { video_id: t.id, like: true });
+                    }
+                } else if let Some(id) = t.stands_for.clone() {
+                    // The song standing in for a music video: both likes go.
+                    let video = Track { id, video: true, stands_for: None, ..t.clone() };
+                    let send = Req::UnlikeBoth { song: t.id.clone(), video: video.id.clone() };
+                    self.unlike_soon(vec![t, video], send);
+                } else {
+                    let send = Req::Like { video_id: t.id.clone(), like: false };
+                    self.unlike_soon(vec![t], send);
+                }
+            }
+            "Dislike" => {
+                let t: Track = of(&v, "track")?;
+                let id = Some(t.id.as_str());
+                let skip_generation = play.with(|p| (p.current_id() == id || p.playing_id() == id).then_some(p.generation));
+                self.rating(|r| r == t.id);
+                self.set_liked(std::slice::from_ref(&t), false);
+                self.backend.request(Req::Dislike { video_id: t.id, skip_generation });
+            }
+            "SaveToLibrary" => {
+                let target: Target = of(&v, "target")?;
+                let save = v.get("save").and_then(Value::as_bool).unwrap_or(true);
+                self.backend.request(Req::SaveToLibrary { target, save });
+            }
+            "Subscribe" => {
+                let on = v.get("on").and_then(Value::as_bool).unwrap_or(true);
+                // One at a time, and not queued: the pill is greyed out while one runs.
+                if self.subscribing.is_none()
+                    && let Some(a) = self.artist.as_mut().filter(|a| a.subscribed != on)
+                    && let Some(channel_id) = a.channel_id.clone()
+                {
+                    // Shown at once; put back if YouTube Music refuses it.
+                    a.subscribed = on;
+                    self.subscribing = Some((channel_id.clone(), on));
+                    self.backend.request(Req::Subscribe { channel_id, on });
+                }
+            }
+            "Undo" => self.undo(),
+            // The toast went: what its Undo could take back stands, and one that waited shows.
+            "ToastGone" => {
+                self.settle();
+                if let Some(msg) = self.toast_after_unlike.take() {
+                    toast(msg);
+                }
+            }
             "SignIn" => self.start_sign_in(),
-            "SignOut" => self.backend.request(Req::Logout),
+            "SignOut" => {
+                self.settle_now();
+                self.backend.request(Req::Logout);
+            }
             "HomeChip" => {
                 let params = v.get("params").and_then(Value::as_str).map(str::to_owned);
                 if let Some(h) = &mut self.home {
@@ -1114,7 +1411,10 @@ impl Content {
     pub(crate) fn song_menu(&self, t: &Track, album: Option<&str>) -> Value {
         let target = json!({ "Song": t });
         let mut items = vec![
-            item(Some("HEART"), crate::tr!("ui-like-song"), json!({ "type": "Like", "track": t, "like": true })),
+            {
+                let liked = self.liked.contains(&t.id);
+                item(Some("HEART"), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, json!({ "type": "Like", "track": t, "like": !liked }))
+            },
             item(Some("THUMBS_DOWN"), crate::tr!("ui-dislike-song"), json!({ "type": "Dislike", "track": t })),
             item(Some("LIST_PLUS"), crate::tr!("ui-add-playlist"), json!({ "type": "AddToPlaylist", "tracks": [t] })),
         ];
@@ -1159,6 +1459,11 @@ impl Content {
             items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "QueueCollection", "target": target, "next": false })));
         }
         items.push(item(None, crate::tr!("settings-open"), json!({ "type": "Open", "target": target })));
+        if let Target::Album(id) = &card.target
+            && let Some(saved) = crate::ui::saved::album(id).filter(|_| !crate::ytm::uploaded(id))
+        {
+            items.push(item(Some("LIBRARY"), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, json!({ "type": "SaveToLibrary", "target": target, "save": !saved })));
+        }
         items.push(divider());
         items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
         Value::Array(items)
@@ -1235,7 +1540,7 @@ impl Content {
             },
             Page::Artist(id) => match self.artist.as_ref().filter(|a| &a.id == id) {
                 None => Value::Null,
-                Some(a) => artist_view(a, &shows, &cards),
+                Some(a) => artist_view(a, self.subscribing.is_some(), &shows, &cards),
             },
             _ => Value::Null,
         };
@@ -1482,7 +1787,7 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
 }
 
 /// The artist page (`pages::artist`).
-fn artist_view(a: &ArtistPage, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
+fn artist_view(a: &ArtistPage, subscribing: bool, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
     let top: Vec<&Track> = a.top.iter().filter(|t| shows(t)).collect();
     // Videos stand in for Top songs on a channel with none shown (a user channel, a cover artist).
     let videos = if top.is_empty() { cards(&a.videos) } else { Vec::new() };
@@ -1502,6 +1807,7 @@ fn artist_view(a: &ArtistPage, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[
         "banner": banner,
         "subscribers": a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s)))),
         "subscribed": a.subscribed,
+        "subscribing": subscribing,
         "channel": a.channel_id,
         "mix": a.mix,
         "header": rows(header.iter()),

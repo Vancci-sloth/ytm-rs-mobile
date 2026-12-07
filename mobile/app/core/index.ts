@@ -65,7 +65,9 @@ export type Shell = {
   refreshes: number;
 };
 
-export type Toast = { text: string; at: number };
+/** A message for the snackbar; `undo`: it has an Undo (a like taken away, told to YouTube
+ * Music once the toast goes). */
+export type Toast = { text: string; at: number; undo?: boolean };
 
 /** One value React can watch. */
 class Store<T> {
@@ -103,7 +105,13 @@ export function startCore() {
         players.set(p);
         // No song any more: Now playing has nothing to show (`OpenNowPlaying` needs one).
         if (p.index == null && shells.get().npOpen) shell({ type: 'OpenNowPlaying', open: false });
-      } else if (p.type === 'Toast') toasts.set({ text: p.text, at: Date.now() });
+      } else if (p.type === 'Toast') {
+        // An Undo toast pushed aside by another: what it could take back stands.
+        if (toasts.get()?.undo) act({ type: 'ToastGone' });
+        toasts.set({ text: p.text, at: Date.now(), undo: !!p.undo });
+      } else if (p.type === 'ToastGone') {
+        if (toasts.get()?.undo) toasts.set(null);
+      }
       else if (p.type === 'LyricMenu') lyricMenus.forEach((f) => f(p.items));
     } else if (e.kind === 'content') {
       revisions.set(e.revision);
@@ -194,7 +202,17 @@ export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAc
 export const usePlayer = () => useSyncExternalStore(players.subscribe, players.get);
 export const useShell = () => useSyncExternalStore(shells.subscribe, shells.get);
 export const useToast = () => useSyncExternalStore(toasts.subscribe, toasts.get);
-export const dismissToast = () => toasts.set(null);
+/** The toast went (its time ran out): an Undo it had is gone, and the core is told. */
+export function dismissToast() {
+  const was = toasts.get();
+  toasts.set(null);
+  if (was?.undo) act({ type: 'ToastGone' });
+}
+/** The toast's Undo. */
+export function undoToast() {
+  toasts.set(null);
+  act({ type: 'Undo' });
+}
 
 /** The song now playing. */
 export function useCurrent(): Track | undefined {

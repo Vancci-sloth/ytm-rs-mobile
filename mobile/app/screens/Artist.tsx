@@ -19,6 +19,8 @@ type ArtistData = {
   banner: Thumb | null;
   subscribers: string | null;
   subscribed: boolean;
+  /** A subscription is being changed: the pill waits for it. */
+  subscribing: boolean;
   channel: string | null;
   mix: string | null;
   header: Track[];
@@ -109,7 +111,7 @@ export function Artist({ id }: { id: string }) {
         <PlayPill p={p} target={{ Artist: a.id }} tracks={a.header} />
         <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => a.header.length && act({ type: 'Shuffle', tracks: a.header })} />
         {first ? <Pill label={tr('ui-radio')} glyph={I.RADIO} onPress={() => act(a.mix ? { type: 'Mix', track: first, mix: a.mix } : { type: 'Radio', track: first })} /> : null}
-        {a.channel ? <Pill label={tr(a.subscribed ? 'ui-subscribed' : 'ui-subscribe')} onPress={() => act({ type: 'Subscribe', on: !a.subscribed })} /> : null}
+        {a.channel ? <Pill label={tr(a.subscribed ? 'ui-subscribed' : 'ui-subscribe')} disabled={a.subscribing} onPress={() => act({ type: 'Subscribe', on: !a.subscribed })} /> : null}
       </View>
       {a.top.length ? (
         <ArriveGroup>
