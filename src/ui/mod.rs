@@ -20,7 +20,7 @@ mod hotkeys;
 mod integrations;
 mod jam;
 mod karaoke;
-mod lists;
+use crate::lists;
 mod lyric_prefs;
 mod mini;
 mod notes;

@@ -184,7 +184,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   }, [glide, width, height, insets.top, insets.bottom, look]);
 
   // A tap on the cover plays or pauses, the disc showing a moment as it does (`np:1335`).
-  const tapped = useRef(new Animated.Value(0)).current;
+  const tapped = useState(() => new Animated.Value(0))[0];
   const tapCover = () => {
     player({ type: 'Toggle' });
     tapped.setValue(1);
@@ -264,8 +264,9 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
   const close = () => shell({ type: 'OpenNowPlaying', open: false });
   const swipe = useSwipe((upward) => !upward && close());
 
+  // Opening shows it at once; it hides once it's all the way down.
+  if (open && !shown) setShown(true);
   useEffect(() => {
-    if (open) setShown(true);
     const id = up.addListener(({ value }) => {
       setReady(value >= 0.999);
       if (value <= 0.001) setShown(false);

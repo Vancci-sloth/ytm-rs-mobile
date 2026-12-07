@@ -8,6 +8,7 @@ export type CoreEvent =
   | { kind: 'response'; json: string }
   | { kind: 'audio'; json: string }
   | { kind: 'player'; json: string }
+  | { kind: 'content'; revision: number }
   | { kind: 'openUrl'; url: string }
   | { kind: 'turnstileNeeded' };
 
@@ -46,6 +47,14 @@ declare class YtmCoreModule extends NativeModule<Events> {
   /** Tell the frame something: `{ type: 'Go', page }`, `{ type: 'Back' }`, `{ type: 'OpenNowPlaying', open }`,
    * `{ type: 'PickNpTab', tab }`, `{ type: 'ToggleTimeLeft' }`. Whether it did something (Back with nowhere to go doesn't). */
   shellCommand(json: string): boolean;
+  /** What a page shows now, as JSON `{ state, data, revision }` (mobile/rust/src/content.rs). */
+  content(page: string): string;
+  /** Something tapped on a page, shaped like the desktop's `ui::Action`; answers `{ copy }`. */
+  contentAct(json: string): string;
+  /** A song's (`{ track, album }`) or a card's (`{ card }`) menu, as JSON rows. */
+  menu(json: string): string;
+  /** Puts text on the clipboard. */
+  copy(text: string): void;
   /** Where the song is, as JSON: `{ pos, total, playing, buffering }`, seconds. */
   position(): string;
   /** The cover's colours to draw the background with (art.rs's 64×64), as a PNG `data:` URI. */

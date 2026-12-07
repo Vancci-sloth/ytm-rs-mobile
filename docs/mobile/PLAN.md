@@ -82,9 +82,19 @@ mobile/
    bar, tabs, the player bar with its seekable line and transport, the snackbar, Now
    playing sliding up behind the bar in the stacked layout with its Up next panel. The
    panel keeps 55% of the height where the desktop keeps 600 points. The background is
-   the cover's colours until the Kawarp shader (7); Lyrics and Related come with 7 and 6)*
+   the cover's colours until the Kawarp shader (7); Lyrics comes with 7)*
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,
-   queue, with every menu action.
+   queue, with every menu action. *(done for what works signed out:
+   `mobile/rust/src/content.rs` keeps what the pages load, page in and play as the
+   desktop's `App` does, over the shared `lists.rs` (moved out of `src/ui/`) and `find.rs`
+   (its headless half moved out of `src/ui/find.rs`), and hands each page to the app as
+   JSON; the song and card menus are its rows, with the desktop's acts. Home with its
+   chips, Quick picks and the feed paging in; Explore and its moods; search with Show all
+   paging in; albums and playlists with find and sort; artists with their releases paging
+   in; Library's tabs, which ask to sign in. Still to come: the account's own (likes,
+   library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10),
+   selecting and dragging rows, Song info, search's scope tabs and Now playing's Related
+   panel)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
 8. **Sign-in** — Google and Spotify through an Android WebView, cookies to the core.
 9. **Settings** — every section.

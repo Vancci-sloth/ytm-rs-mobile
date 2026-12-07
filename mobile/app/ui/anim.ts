@@ -1,7 +1,7 @@
 // The desktop's transitions (`theme::anim_bool` and friends): a value runs linearly from
 // 0 to 1 over a length, and what's drawn reads it eased. A transition turned around half
 // way carries on from where it stood, as egui's does.
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing } from 'react-native';
 
 /** `theme::ease_out`: cubic. */
@@ -35,7 +35,7 @@ export function curve(lin: Animated.Value | Animated.AnimatedInterpolation<numbe
  * time that part took. `done` runs when it gets there.
  */
 export function useLinear(on: boolean, ms: number, done?: (on: boolean) => void): Animated.Value {
-  const v = useRef(new Animated.Value(on ? 1 : 0)).current;
+  const v = useState(() => new Animated.Value(on ? 1 : 0))[0];
   const at = useRef(on ? 1 : 0);
   useEffect(() => {
     const id = v.addListener(({ value }) => (at.current = value));

@@ -86,6 +86,25 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.shellCommand(json)
     }
 
+    Function("content") { page: String ->
+      uniffi.ytm_mobile.content(page)
+    }
+
+    Function("contentAct") { json: String ->
+      uniffi.ytm_mobile.contentAct(json)
+    }
+
+    Function("menu") { json: String ->
+      uniffi.ytm_mobile.menu(json)
+    }
+
+    // Copy link: the desktop puts it on the clipboard, and so does the phone.
+    Function("copy") { text: String ->
+      val context = appContext.reactContext ?: return@Function
+      val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+      clipboard.setPrimaryClip(android.content.ClipData.newPlainText("link", text))
+    }
+
     Function("position") {
       uniffi.ytm_mobile.position()
     }

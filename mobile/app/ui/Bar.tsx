@@ -2,7 +2,7 @@
 // byline with play/pause and next, the progress line along its top. Now playing slides
 // up behind it, and as it does the bar becomes the desktop bar's transport (shuffle,
 // previous, play, next, repeat, with the time each side) and the line becomes seekable.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
 import { go, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
 import { useTheme } from '../theme';
@@ -38,9 +38,13 @@ function IconButton({ glyph, size, label, onPress, color, dot }: { glyph: string
  * second of it, or two seconds on. */
 function useHeldSeek(pos: number) {
   const [held, setHeld] = useState<{ to: number; at: number } | null>(null);
+  // There: let it go as it's drawn.
+  if (held && Math.abs(pos - held.to) <= 1) setHeld(null);
   useEffect(() => {
-    if (held && (Math.abs(pos - held.to) <= 1 || Date.now() - held.at > 2000)) setHeld(null);
-  }, [pos, held]);
+    if (!held) return;
+    const id = setTimeout(() => setHeld((h) => (h === held ? null : h)), Math.max(0, held.at + 2000 - Date.now()));
+    return () => clearTimeout(id);
+  }, [held]);
   return [held ? held.to : pos, (to: number) => setHeld({ to, at: Date.now() })] as const;
 }
 
@@ -63,8 +67,8 @@ export function Bar({ np, swipe }: { np: Animated.AnimatedInterpolation<number>;
   const openNp = (on: boolean) => shell({ type: 'OpenNowPlaying', open: on });
 
   // The mini player leaves over the first half of the slide, the transport comes over the second.
-  const miniOpacity = useRef(np.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] })).current;
-  const transportOpacity = useRef(np.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 0, 1] })).current;
+  const miniOpacity = useMemo(() => np.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] }), [np]);
+  const transportOpacity = useMemo(() => np.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 0, 1] }), [np]);
 
   if (!track) return null;
   const artists = track.artists.filter((a) => a.name);

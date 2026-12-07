@@ -47,6 +47,7 @@ object CoreHost {
         is Event.Response -> mapOf("kind" to "response", "json" to event.json)
         is Event.Audio -> mapOf("kind" to "audio", "json" to event.json)
         is Event.Player -> mapOf("kind" to "player", "json" to event.json)
+        is Event.Content -> mapOf("kind" to "content", "revision" to event.revision.toLong())
         is Event.Media -> return
       }
       // The React instance may be going away (the activity closed while music plays on).

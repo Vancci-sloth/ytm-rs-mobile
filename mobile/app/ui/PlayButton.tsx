@@ -1,6 +1,6 @@
 // The player bar's play button (`shell::player_bar`, Disc style): a disc whose triangle
 // shrinks into pause bars as it plays, or a turning arc while the song loads.
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Animated, Easing, Pressable, View } from 'react-native';
 import { tr } from '../core';
 import { useTheme } from '../theme';
@@ -14,8 +14,8 @@ export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playi
   const glyph = t.color.onText;
   const lin = useLinear(playing || buffering, t.dur(0.18));
   const m = useMemo(() => curve(lin, easeOut), [lin]);
-  const press = useRef(new Animated.Value(1)).current;
-  const spin = useRef(new Animated.Value(0)).current;
+  const press = useState(() => new Animated.Value(1))[0];
+  const spin = useState(() => new Animated.Value(0))[0];
 
   useEffect(() => {
     if (!buffering) return;

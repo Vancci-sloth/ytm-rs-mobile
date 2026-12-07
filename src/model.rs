@@ -224,6 +224,70 @@ pub fn quick_picks(shelves: &[Shelf], hl: &str) -> Option<usize> {
     shelves.iter().position(rows)
 }
 
+/// A Home shelf's title, translated where it's one of YouTube Music's own.
+pub fn shelf_title(title: &str) -> &str {
+    match title {
+        "Listen again" => crate::tr!("nav-listen-again"),
+        "Quick picks" => crate::tr!("nav-quick-picks"),
+        "Your mixes" => crate::tr!("nav-your-mixes"),
+        _ => browse_label(title),
+    }
+}
+
+/// Translate standard browse labels while keeping YouTube's titles and filter params intact.
+pub fn browse_label(title: &str) -> &str {
+    match title {
+        "Moods & genres" => crate::tr!("nav-mood-genres"),
+        "Podcasts" => crate::tr!("nav-podcasts"),
+        "Moods & moments" => crate::tr!("mood-group-moments"),
+        "Genres" => crate::tr!("mood-group-genres"),
+        "Autumn" => crate::tr!("mood-autumn"),
+        "Chill" => crate::tr!("mood-chill"),
+        "Commute" => crate::tr!("mood-commute"),
+        "Energize" => crate::tr!("mood-energize"),
+        "Feel good" => crate::tr!("mood-feel-good"),
+        "Focus" => crate::tr!("mood-focus"),
+        "Gaming" => crate::tr!("mood-gaming"),
+        "Party" => crate::tr!("mood-party"),
+        "Relax" => crate::tr!("mood-relax"),
+        "Romance" => crate::tr!("mood-romance"),
+        "Sad" => crate::tr!("mood-sad"),
+        "Sleep" => crate::tr!("mood-sleep"),
+        "Summer" => crate::tr!("mood-summer"),
+        "Winter" => crate::tr!("mood-winter"),
+        "Workout" => crate::tr!("mood-workout"),
+        "African" => crate::tr!("genre-african"),
+        "Arabic" => crate::tr!("genre-arabic"),
+        "Blues" => crate::tr!("genre-blues"),
+        "Bollywood & Indian" => crate::tr!("genre-bollywood"),
+        "Classical" => crate::tr!("genre-classical"),
+        "Country & Americana" => crate::tr!("genre-country"),
+        "Dance & electronic" => crate::tr!("genre-dance"),
+        "Decades" => crate::tr!("genre-decades"),
+        "Family" => crate::tr!("genre-family"),
+        "Folk & acoustic" => crate::tr!("genre-folk"),
+        "German hip-hop" => crate::tr!("genre-german-hip-hop"),
+        "German pop" => crate::tr!("genre-german-pop"),
+        "Hip-hop" => crate::tr!("genre-hip-hop"),
+        "Indie & alternative" => crate::tr!("genre-indie"),
+        "J-Pop" => crate::tr!("genre-j-pop"),
+        "Jazz" => crate::tr!("genre-jazz"),
+        "K-Pop" => crate::tr!("genre-k-pop"),
+        "Latin" => crate::tr!("genre-latin"),
+        "Mandopop & cantopop" => crate::tr!("genre-mandopop"),
+        "Metal" => crate::tr!("genre-metal"),
+        "Pop" => crate::tr!("genre-pop"),
+        "R&B & soul" => crate::tr!("genre-rnb"),
+        "Reggae & caribbean" => crate::tr!("genre-reggae"),
+        "Rock" => crate::tr!("genre-rock"),
+        "Schlager" => crate::tr!("genre-schlager"),
+        "Soundtracks & musicals" => crate::tr!("genre-soundtracks"),
+        "Throwback" => crate::tr!("home-throwback"),
+        "Song mixes" => crate::tr!("home-song-mixes"),
+        _ => title,
+    }
+}
+
 #[cfg(test)]
 mod quick_picks_tests {
     use super::{quick_picks, Shelf, ShelfKind};

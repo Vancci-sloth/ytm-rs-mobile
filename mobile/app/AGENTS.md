@@ -31,6 +31,9 @@ Run lint and typecheck before declaring any task done.
   the desktop's `go` and `nav_back` do. Screens read it with `useShell()` and change it with
   `go(page)` or `shell({ type: ... })` from `core/`; `App.tsx` draws the frame and
   `screens/Pages.tsx` picks the page. Android's Back goes to `shell({ type: 'Back' })`.
+- What a page shows is the core's too (`mobile/rust/src/content.rs`): a screen reads it
+  with `useContent(page)` and sends what's tapped with `act({ type: ... })`, shaped like
+  the desktop's `ui::Action`; menus are `menuOf(...)`. Don't load or decide things here.
 - Layout: `core/` (the core's state for React), `ui/` (the frame and shared widgets),
   `screens/` (pages), `theme/` (the look).
 

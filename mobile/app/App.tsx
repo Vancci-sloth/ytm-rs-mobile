@@ -2,7 +2,7 @@
 // background under the status bar, the top bar, the page, the player bar, the tabs; Now
 // playing slides up over all of it behind the player bar. Where it is and what Back does
 // is the core's (mobile/rust/src/shell.rs), as on the desktop; this draws it.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Animated, BackHandler, Easing, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { shell, startCore, useCurrent, useInsets, useShell } from './core';
@@ -11,6 +11,7 @@ import { ThemeProvider, ForceDark, useTheme } from './theme';
 import { curve, easeBack, easeOut, useLinear } from './ui/anim';
 import { Backdrop } from './ui/Backdrop';
 import { Bar, BAR_H } from './ui/Bar';
+import { MenuLayer } from './ui/Menu';
 import { NowPlaying } from './ui/NowPlaying';
 import { Snackbar } from './ui/Snackbar';
 import { useSwipe } from './ui/swipe';
@@ -32,7 +33,7 @@ export default function App() {
  * theme's own rise), over secs(0.32), eased out. Not for a page reloaded in place. */
 function usePageIn(visits: number) {
   const t = useTheme();
-  const v = useRef(new Animated.Value(1)).current;
+  const v = useState(() => new Animated.Value(1))[0];
   useEffect(() => {
     v.setValue(0);
     const a = Animated.timing(v, { toValue: 1, duration: t.durHand(0.32), easing: Easing.out(Easing.cubic), useNativeDriver: true });
@@ -113,6 +114,8 @@ function Frame() {
           <Bar np={np} swipe={barSwipe} />
         </ForceDark>
       </Animated.View>
+      {/* A song's or card's menu, over the page and the bar. */}
+      <MenuLayer />
       {/* Over everything, 18 points above the bar wherever it is. */}
       <Snackbar bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
     </View>

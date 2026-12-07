@@ -16,6 +16,7 @@ export function Backdrop({ light }: { light: boolean }) {
   const accent = state?.cover?.accent;
   // A new cover's colours once the core has them (the state says which cover they're of,
   // and its accent changes when they've come).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the accent says the colours came
   const uri = useMemo(() => (id ? YtmCore.backdrop() : null), [id, accent]);
   const c = t.color;
   if (light) return <View style={[StyleSheet.absoluteFill, { backgroundColor: c.page }]} />;

@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use egui::{RichText, Ui};
 
-use super::pages::{Rows, browse_label};
+use super::pages::Rows;
+use crate::model::browse_label;
 use super::widgets;
 use super::{Action, App};
 use crate::backend::Req;

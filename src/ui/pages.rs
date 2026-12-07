@@ -8,11 +8,11 @@ use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
 use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pill, shelf_arrows, shelf_header, track_row};
-use super::find::{ListFind, Sort};
+use super::find::{ListFind, Sort, sort_options};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
-use crate::model::{Card, Link, ShelfKind, Target, Track};
+use crate::model::{Card, Link, ShelfKind, Target, Track, browse_label};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
 
@@ -399,30 +399,6 @@ fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
 /// The room [`sort_pill`] takes, at its widest.
 const SORT_W: f32 = 175.0;
 
-/// The orders `page`'s list can be shown in, its own order first. None for an album, which
-/// keeps its track order.
-fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
-    // Lists that come newest first can turn around. Loading YouTube Music's own sorts just to
-    // look can't be used: past the first 100 songs its pages come back unsorted. (Your own
-    // playlists use its menu instead, which saves the order: see `saved_sort_pill`.)
-    let (own, newest_first) = match page {
-        Page::Playlist(id) if id == super::LIKED_MUSIC => (crate::tr!("ui-recently-liked"), true),
-        Page::Playlist(_) => (crate::tr!("ui-custom-order"), false),
-        Page::Library(LibTab::Songs) => (crate::tr!("ui-recently-liked"), true),
-        Page::Library(LibTab::Saved) => (crate::tr!("ui-recently-added"), true),
-        Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true),
-        Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true),
-        Page::Library(LibTab::Downloads) => (crate::tr!("ui-newest-first"), true),
-        Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
-        _ => return Vec::new(),
-    };
-    let mut options = vec![(Sort::Default, own)];
-    if newest_first {
-        options.push((Sort::Reversed, crate::tr!("ui-oldest-first")));
-    }
-    options.extend([(Sort::Title, crate::tr!("ui-title")), (Sort::Artist, crate::tr!("ui-artist")), (Sort::Album, crate::tr!("ui-album")), (Sort::Duration, crate::tr!("ui-duration"))]);
-    options
-}
 
 /// A list's Sort button, with its orders in a menu. Away while the list is still coming in.
 fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
@@ -613,12 +589,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
     for (i, s) in h.shelves.iter().enumerate() {
         let id = format!("{:?}", ("home", i, &s.title, chip));
-        let title = match s.title.as_str() {
-            "Listen again" => tr!("nav-listen-again"),
-            "Quick picks" => tr!("nav-quick-picks"),
-            "Your mixes" => tr!("nav-your-mixes"),
-            _ => browse_label(&s.title),
-        };
+        let title = crate::model::shelf_title(&s.title);
         match &s.kind {
             ShelfKind::Cards(cards) => {
                 let cards: Vec<&Card> = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
@@ -680,60 +651,6 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
     for g in &e.moods {
         mood_grid(ui, g, &mut app.actions);
-    }
-}
-
-/// Translate standard browse labels while keeping YouTube's titles and filter params intact.
-pub(super) fn browse_label(title: &str) -> &str {
-    match title {
-        "Moods & genres" => tr!("nav-mood-genres"),
-        "Podcasts" => tr!("nav-podcasts"),
-        "Moods & moments" => tr!("mood-group-moments"),
-        "Genres" => tr!("mood-group-genres"),
-        "Autumn" => tr!("mood-autumn"),
-        "Chill" => tr!("mood-chill"),
-        "Commute" => tr!("mood-commute"),
-        "Energize" => tr!("mood-energize"),
-        "Feel good" => tr!("mood-feel-good"),
-        "Focus" => tr!("mood-focus"),
-        "Gaming" => tr!("mood-gaming"),
-        "Party" => tr!("mood-party"),
-        "Relax" => tr!("mood-relax"),
-        "Romance" => tr!("mood-romance"),
-        "Sad" => tr!("mood-sad"),
-        "Sleep" => tr!("mood-sleep"),
-        "Summer" => tr!("mood-summer"),
-        "Winter" => tr!("mood-winter"),
-        "Workout" => tr!("mood-workout"),
-        "African" => tr!("genre-african"),
-        "Arabic" => tr!("genre-arabic"),
-        "Blues" => tr!("genre-blues"),
-        "Bollywood & Indian" => tr!("genre-bollywood"),
-        "Classical" => tr!("genre-classical"),
-        "Country & Americana" => tr!("genre-country"),
-        "Dance & electronic" => tr!("genre-dance"),
-        "Decades" => tr!("genre-decades"),
-        "Family" => tr!("genre-family"),
-        "Folk & acoustic" => tr!("genre-folk"),
-        "German hip-hop" => tr!("genre-german-hip-hop"),
-        "German pop" => tr!("genre-german-pop"),
-        "Hip-hop" => tr!("genre-hip-hop"),
-        "Indie & alternative" => tr!("genre-indie"),
-        "J-Pop" => tr!("genre-j-pop"),
-        "Jazz" => tr!("genre-jazz"),
-        "K-Pop" => tr!("genre-k-pop"),
-        "Latin" => tr!("genre-latin"),
-        "Mandopop & cantopop" => tr!("genre-mandopop"),
-        "Metal" => tr!("genre-metal"),
-        "Pop" => tr!("genre-pop"),
-        "R&B & soul" => tr!("genre-rnb"),
-        "Reggae & caribbean" => tr!("genre-reggae"),
-        "Rock" => tr!("genre-rock"),
-        "Schlager" => tr!("genre-schlager"),
-        "Soundtracks & musicals" => tr!("genre-soundtracks"),
-        "Throwback" => tr!("home-throwback"),
-        "Song mixes" => tr!("home-song-mixes"),
-        _ => title,
     }
 }
 

@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn liking_a_guests_queue_entry_keeps_only_the_song() {
-        use super::super::queue::{Entry, Queue, Repeat};
+        use crate::player::queue::{Entry, Queue, Repeat};
         use crate::jam::QueueEntry;
 
         let song = track("guest-song");

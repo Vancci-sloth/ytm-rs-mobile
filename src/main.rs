@@ -43,6 +43,8 @@ mod lyrics;
 mod lyrics_cache;
 mod m4a;
 mod media;
+mod find;
+mod lists;
 mod model;
 mod nav;
 mod node;

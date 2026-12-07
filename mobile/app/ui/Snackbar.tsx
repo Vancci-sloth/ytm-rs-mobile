@@ -1,7 +1,7 @@
 // What the app has to say (§1.7): one message at a time, centred 18 points above the
 // player bar, fading in over secs(0.25) as it rises 14 points, held 4.1 s, fading out
 // over secs(0.4). A finger on it holds it.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, Text } from 'react-native';
 import { dismissToast, useToast } from '../core';
 import { useTheme } from '../theme';
@@ -10,7 +10,7 @@ export function Snackbar({ bottom }: { bottom: number }) {
   const t = useTheme();
   const toast = useToast();
   const look = t.tokens.preset.app.toast_look ?? {};
-  const shown = useRef(new Animated.Value(0)).current;
+  const shown = useState(() => new Animated.Value(0))[0];
   const [held, setHeld] = useState(false);
 
   useEffect(() => {

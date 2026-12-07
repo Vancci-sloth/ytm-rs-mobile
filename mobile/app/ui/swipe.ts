@@ -1,7 +1,7 @@
 // A finger swiping up the player bar opens Now playing, and swiping down it (or Now
 // playing itself) closes it (`ui::bar_swipe`). A swipe that something there took for
 // itself (the seek line, a list's scroll) is that thing's, not a swipe.
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { GestureResponderEvent } from 'react-native';
 
 /** How far a finger goes up or down for a swipe, points. */
@@ -25,35 +25,37 @@ export type Swipe = {
 /** Swipes over an area: `on(true)` for one up, `on(false)` for one down. */
 export function useSwipe(on: (up: boolean) => void): Swipe {
   const latest = useRef(on);
-  latest.current = on;
+  useEffect(() => {
+    latest.current = on;
+  });
+  // Where the finger came down, and whether something else took the drag.
+  const touch = useRef<{ start: { x: number; y: number; t: number } | null; taken: boolean }>({ start: null, taken: false });
   return useMemo(() => {
-    let start: { x: number; y: number; t: number } | null = null;
-    let taken = false;
     return {
       handlers: {
         onTouchStart(e) {
           // A second finger isn't a swipe.
           if (e.nativeEvent.touches.length > 1) {
-            start = null;
+            touch.current.start = null;
             return;
           }
-          start = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, t: Date.now() };
-          taken = false;
+          touch.current.start = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, t: Date.now() };
+          touch.current.taken = false;
         },
         onTouchEnd(e) {
-          const from = start;
-          start = null;
-          if (!from || taken || Date.now() - from.t > LONGEST) return;
+          const from = touch.current.start;
+          touch.current.start = null;
+          if (!from || touch.current.taken || Date.now() - from.t > LONGEST) return;
           const dx = e.nativeEvent.pageX - from.x;
           const dy = e.nativeEvent.pageY - from.y;
           if (Math.abs(dy) >= DISTANCE && Math.abs(dy) >= STEEP * Math.abs(dx)) latest.current(dy < 0);
         },
         onTouchCancel() {
-          start = null;
+          touch.current.start = null;
         },
       },
       take() {
-        if (start) taken = true;
+        if (touch.current.start) touch.current.taken = true;
       },
     };
   }, []);

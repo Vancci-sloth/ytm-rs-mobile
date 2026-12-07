@@ -1,0 +1,161 @@
+// A song in a list (`widgets::track_row`, narrow): its cover (or its number on an album),
+// title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
+// a long press opens the menu, as a right click does on the desktop.
+import { useEffect, useState } from 'react';
+import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
+import { act, usePlayer, type Track } from '../core';
+import { useTheme } from '../theme';
+import { Cover } from './Cover';
+import { I, Icon } from './icon';
+import { openMenu } from './Menu';
+import { fmtTime } from './time';
+
+/** The bars of a song playing (`widgets::equalizer`): two slow waves each, resting when paused. */
+export function Equalizer({ side, playing, color }: { side: number; playing: boolean; color: string }) {
+  const [time, setTime] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (!playing) return;
+    let frame = 0;
+    const tick = () => {
+      setTime(Date.now() / 1000);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing]);
+  const barW = Math.max(side * 0.22, 2);
+  const gap = barW * 0.75;
+  const WAVES: [number, number, number][] = [
+    [4.1, 2.3, 0],
+    [3.3, 5.2, 1.9],
+    [4.7, 2.9, 3.7],
+  ];
+  const REST = [0.35, 0.6, 0.45];
+  return (
+    <View style={{ width: side, height: side, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
+      {WAVES.map(([a, b, off], i) => {
+        const wave = 0.5 + 0.3 * Math.sin(time * a + off) + 0.2 * Math.sin(time * b + off * 1.7);
+        const amp = playing ? 0.3 + 0.7 * Math.min(1, Math.max(0, wave)) : REST[i];
+        return <View key={i} style={{ width: barW, height: Math.max(side * amp, barW), borderRadius: barW / 2, backgroundColor: color, marginLeft: i ? gap : 0 }} />;
+      })}
+    </View>
+  );
+}
+
+/** Artists' names, each with a page opening it (`widgets::linked_text`). */
+export function Linked({ text, links, style, color, lines = 1 }: { text: string; links: { name: string; id?: string | null }[]; style: object; color: string; lines?: number }) {
+  // The names in the text, in order, each found once.
+  const parts: { s: string; id?: string }[] = [];
+  let rest = text;
+  for (const l of links) {
+    const at = l.id ? rest.indexOf(l.name) : -1;
+    if (at < 0 || !l.name) continue;
+    if (at > 0) parts.push({ s: rest.slice(0, at) });
+    parts.push({ s: l.name, id: l.id! });
+    rest = rest.slice(at + l.name.length);
+  }
+  if (rest) parts.push({ s: rest });
+  return (
+    <Text numberOfLines={lines} style={[style, { color }]}>
+      {parts.map((p, i) =>
+        p.id ? (
+          <Text key={i} suppressHighlighting onPress={() => act({ type: 'Open', target: { Artist: p.id } })}>
+            {p.s}
+          </Text>
+        ) : (
+          p.s
+        ),
+      )}
+    </Text>
+  );
+}
+
+/** "E", cut out of a rounded square, after an explicit song's title. */
+function Explicit({ size }: { size: number }) {
+  const t = useTheme();
+  const side = Math.round(size * 0.8);
+  return (
+    <View style={{ width: side, height: side, borderRadius: 2, backgroundColor: t.color.textDim, alignItems: 'center', justifyContent: 'center', marginLeft: side * 0.4 }}>
+      <Text style={[t.font('bold', side * 0.75), { color: t.color.bg, lineHeight: side }]}>E</Text>
+    </View>
+  );
+}
+
+export type RowProps = {
+  track: Track;
+  onPress(): void;
+  /** A song card's album, for the menu's Go to album. */
+  album?: string | null;
+  /** Show the number (albums) instead of the cover. */
+  numbered?: boolean;
+};
+
+export function SongRow({ track, onPress, album, numbered }: RowProps) {
+  const t = useTheme();
+  const p = usePlayer();
+  const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
+  const playing = !!p?.playing;
+  const look = t.tokens.preset.app?.row_look ?? {};
+  const height = look.height ?? 56;
+  const thumb = look.thumb_px ?? 40;
+  const pad = look.pad ?? 10;
+  const c = t.color;
+  const artists = track.albumArtists ? '' : track.artists.map((a) => a.name).join(', ');
+  const sub = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
+  const menu = (e: GestureResponderEvent) => openMenu({ track, album }, e.nativeEvent.pageX, e.nativeEvent.pageY);
+  const titleColor = current ? c.accent : c.text;
+  return (
+    <View style={{ height, marginBottom: 6, flexDirection: 'row', alignItems: 'center' }}>
+      <Pressable
+        onPress={onPress}
+        onLongPress={menu}
+        delayLongPress={400}
+        style={({ pressed }) => ({
+          position: 'absolute',
+          inset: 0,
+          borderRadius: look.radius ?? 8,
+          backgroundColor: current ? t.glass(0.07 + 0.05 * (pressed ? 1 : 0)) : pressed ? t.glass(look.hover ?? 0.07) : 'transparent',
+        })}
+      />
+      <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: pad, height }}>
+        {numbered ? (
+          <View pointerEvents="none" style={{ width: 24, height: 24, marginLeft: 12, alignItems: 'center', justifyContent: 'center' }}>
+            {current ? <Equalizer side={16} playing={playing} color={c.accent} /> : <Text style={[t.font('regular', 14), { color: c.textDim }]}>{track.number}</Text>}
+          </View>
+        ) : (
+          <View pointerEvents="none" style={{ width: thumb, height: thumb, marginRight: 14 }}>
+            <Cover thumbs={track.thumbs} side={thumb} radius={t.tokens.radius.thumb} />
+            {current ? (
+              <View style={{ position: 'absolute', inset: 0, borderRadius: t.tokens.radius.thumb, backgroundColor: t.shade(0.45), alignItems: 'center', justifyContent: 'center' }}>
+                <Equalizer side={thumb - 20} playing={playing} color="#ffffff" />
+              </View>
+            ) : null}
+          </View>
+        )}
+        <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center' }}>
+          <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: titleColor, flexShrink: 1 }]}>
+              {track.title}
+            </Text>
+            {track.explicit ? <Explicit size={14.5} /> : null}
+          </View>
+          {sub ? <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 13)} color={c.textDim} /> : null}
+        </View>
+        {track.duration ? (
+          <Text pointerEvents="none" style={[t.font('regular', 13), { color: c.textDim, marginLeft: 8, minWidth: 40, textAlign: 'right' }]}>
+            {fmtTime(track.duration)}
+          </Text>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={track.title}
+          onPress={menu}
+          hitSlop={6}
+          style={({ pressed }) => ({ width: 30, height: 30, marginLeft: 6, marginRight: 5, borderRadius: t.corner(7), alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.16) : 'transparent' })}
+        >
+          <Icon glyph={I.ELLIPSIS_VERTICAL} size={18} color={c.textDim} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}

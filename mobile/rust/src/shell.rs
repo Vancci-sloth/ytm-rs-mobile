@@ -56,6 +56,25 @@ impl Shell {
         }
     }
 
+    pub(crate) fn page(&self) -> &Page {
+        &self.page
+    }
+
+    /// Pages visited and refreshes asked for so far.
+    pub(crate) fn counts(&self) -> (u64, u64) {
+        (self.visits, self.refreshes)
+    }
+
+    /// Now playing or Settings is over the page: Back closes that first.
+    pub(crate) fn over_page(&self) -> bool {
+        self.np_open || self.settings_open
+    }
+
+    /// Go to `page`, as a link on a page does.
+    pub(crate) fn go_to(&mut self, page: Page) {
+        self.go(page);
+    }
+
     /// How the frame stands, for the app.
     pub(crate) fn state(&self) -> Value {
         json!({
@@ -79,6 +98,11 @@ impl Shell {
         match kind {
             "Go" => self.go(serde_json::from_value(v["page"].clone())?),
             "Back" => return Ok(self.back()),
+            // Another tab of the same page (Library's): in place, not a page of the history.
+            "Swap" => {
+                self.page = opened(serde_json::from_value(v["page"].clone())?);
+                self.visits += 1;
+            }
             "OpenNowPlaying" => {
                 if current {
                     self.np_open = v["open"].as_bool().unwrap_or(true);

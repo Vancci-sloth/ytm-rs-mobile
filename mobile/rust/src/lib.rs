@@ -27,12 +27,14 @@ mod shared {
     pub mod deeplink;
     pub mod destination;
     pub mod downloads;
+    pub mod find;
     pub mod hls;
     pub mod innertube;
     pub mod jam;
     pub mod jsc;
     pub mod lastfm;
     pub mod link;
+    pub mod lists;
     pub mod listenbrainz;
     pub mod locale;
     pub mod lyrics;
@@ -83,6 +85,7 @@ pub mod api;
 #[cfg(target_os = "android")]
 mod android_context;
 mod cast_tls;
+mod content;
 mod look;
 mod play;
 mod shell;

@@ -1,0 +1,142 @@
+// Things arriving on a page in a cascade (`ui::arrive`): each comes in from a little
+// below, fading in, a moment after the one before it, as its group first shows on the
+// page. Going to the page plays it again (the page is drawn anew).
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Animated, Easing, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { useTheme } from '../theme';
+import { curve } from './anim';
+
+/** One item's own fade and how far apart two start, at the app's usual speed (0.56 s, 45 ms). */
+const FADE = 0.86;
+const STEP = 0.07;
+/** Past this many, items come in with the last. */
+const MAX_SEQ = 14;
+/** A theme's slow fades slow the cascade, up to this much. */
+const SLOWEST = 1.5;
+/** A group starts once this much of its top is on screen. */
+const SEEN = 24;
+/** How far below the screen a `Later` starts drawing what it holds, in screens. */
+const AHEAD = 1.5;
+
+/** Where the page's scroll is, and who wants to know when it moves. */
+class Scroll {
+  y = 0;
+  h = 0;
+  subs = new Set<() => void>();
+  set(y: number | null, h: number) {
+    if (y != null) this.y = y;
+    this.h = h;
+    this.subs.forEach((f) => f());
+  }
+}
+const ScrollContext = createContext<Scroll | null>(null);
+/** When the group came into view (ms), or null while it hasn't. */
+const GroupContext = createContext<number | null>(0);
+/** Where the view a group is laid out in starts in the page's scroll content. */
+const OffsetContext = createContext(0);
+
+/** What the page's scroll view reports, for its groups to know when they show. */
+export function usePageScroll() {
+  const [scroll] = useState(() => new Scroll());
+  return {
+    scroll,
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => scroll.set(e.nativeEvent.contentOffset.y, e.nativeEvent.layoutMeasurement.height),
+    onLayout: (e: LayoutChangeEvent) => scroll.set(null, e.nativeEvent.layout.height),
+  };
+}
+
+export function PageScrollProvider({ scroll, children }: { scroll: Scroll; children: ReactNode }) {
+  return <ScrollContext.Provider value={scroll}>{children}</ScrollContext.Provider>;
+}
+
+/** A group of items, laid out straight in the page's scroll content (or a `Later` in it):
+ * its clock starts the first time its top shows. Outside a page's scroll, it starts at once. */
+export function ArriveGroup({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const t = useTheme();
+  const scroll = useContext(ScrollContext);
+  const offset = useContext(OffsetContext);
+  const [since, setSince] = useState<number | null>(() => (scroll || t.tokens.motion.off ? null : Date.now()));
+  const top = useRef<number | null>(null);
+  useEffect(() => {
+    if (!scroll || since != null) return;
+    const check = () => {
+      if (top.current != null && scroll.h > 0 && top.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
+    };
+    scroll.subs.add(check);
+    check();
+    return () => {
+      scroll.subs.delete(check);
+    };
+  }, [scroll, since]);
+  return (
+    <View
+      style={style}
+      onLayout={(e) => {
+        top.current = offset + e.nativeEvent.layout.y;
+        if (scroll && since == null && scroll.h > 0 && top.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
+      }}
+    >
+      <GroupContext.Provider value={t.tokens.motion.off ? -1 : since}>{children}</GroupContext.Provider>
+    </View>
+  );
+}
+
+/** What it holds is drawn once it's within `AHEAD` screens of showing, and kept: till
+ * then, room `height` tall. A long page (a mood's dozens of shelves) comes in at once
+ * without building every card it has. Laid out straight in the page's scroll content. */
+export function Later({ height, children }: { height: number; children: ReactNode }) {
+  const scroll = useContext(ScrollContext);
+  const offset = useContext(OffsetContext);
+  const [top, setTop] = useState<number | null>(null);
+  const [near, setNear] = useState(!scroll);
+  useEffect(() => {
+    if (!scroll || near || top == null) return;
+    const check = () => {
+      if (scroll.h > 0 && top <= scroll.y + scroll.h * (1 + AHEAD)) setNear(true);
+    };
+    scroll.subs.add(check);
+    check();
+    return () => {
+      scroll.subs.delete(check);
+    };
+  }, [scroll, near, top]);
+  return (
+    <View style={near ? undefined : { height }} onLayout={(e) => setTop(offset + e.nativeEvent.layout.y)}>
+      {near ? <OffsetContext.Provider value={top ?? offset}>{children}</OffsetContext.Provider> : null}
+    </View>
+  );
+}
+
+const quint = (t: number) => 1 - Math.pow(1 - t, 5);
+const smooth = (t: number) => {
+  const x = Math.min(1, Math.max(0, t / 0.85));
+  return x * x * (3 - 2 * x);
+};
+
+/** Item `seq` of its group, rising `rise` points as it fades in. */
+export function Arrive({ seq, rise, children, style }: { seq: number; rise: number; children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const t = useTheme();
+  const since = useContext(GroupContext);
+  const { speed, fade, animSpeed } = t.tokens.motion;
+  const k = Math.min(speed * fade * animSpeed, SLOWEST) / animSpeed;
+  const delay = Math.min(seq, MAX_SEQ) * STEP * k * 1000;
+  const dur = FADE * k * 1000;
+  const progress = () => (since === -1 ? 1 : since == null ? 0 : Math.min(1, Math.max(0, (Date.now() - since - delay) / dur)));
+  const [p] = useState(() => new Animated.Value(progress()));
+  // Once in, it's drawn plainly: an item that mounts as its page fills in can miss the
+  // native animation's frames, and would wait unseen for the next scroll.
+  const [doneSince, setDoneSince] = useState<number | null | undefined>(undefined);
+  const done = since === -1 || (since != null && doneSince === since);
+  useEffect(() => {
+    const now = progress();
+    p.setValue(now);
+    if (since == null || since === -1 || now >= 1) return;
+    const wait = Math.max(0, since + delay - Date.now());
+    const a = Animated.timing(p, { toValue: 1, duration: dur * (1 - now), delay: wait, easing: Easing.linear, useNativeDriver: true });
+    a.start(({ finished }) => finished && setDoneSince(since));
+    return () => a.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [since, delay, dur]);
+  const s = useMemo(() => ({ y: curve(p, (x) => rise * (1 - quint(x))), o: curve(p, smooth) }), [p, rise]);
+  return <Animated.View style={[style, done ? { opacity: 1, transform: [{ translateY: 0 }] } : { opacity: s.o, transform: [{ translateY: s.y }] }]}>{children}</Animated.View>;
+}

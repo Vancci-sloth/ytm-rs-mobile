@@ -20,6 +20,8 @@ pub enum Event {
     Player { json: String },
     /// What the system's media controls show (the notification, the lock screen…).
     Media { state: crate::play::MediaState },
+    /// The pages' content changed: the page shown reads its `content` again.
+    Content { revision: u64 },
 }
 
 /// The app's side of the event stream.
@@ -35,6 +37,7 @@ pub(crate) fn emit(event: Event) {
         Event::Response { json } | Event::Audio { json } | Event::Player { json } => &json[..json.floor_char_boundary(120)],
         Event::OpenUrl { .. } => "open url",
         Event::Media { .. } => "media",
+        Event::Content { .. } => "content",
         Event::TurnstileNeeded => "turnstile",
     });
     let listener = LISTENER.lock().unwrap().clone();
@@ -61,6 +64,7 @@ struct Core {
     audio: crate::audio::AudioHandle,
     play: crate::play::Play,
     shell: Mutex<crate::shell::Shell>,
+    content: Mutex<crate::content::Content>,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -96,8 +100,14 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
     let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(|| {}))?;
     let play = crate::play::Play::new(backend.clone(), audio.clone(), &data_dir);
-    let shell = Mutex::new(crate::shell::Shell::new(&data_dir, backend.is_logged_in()));
-    let _ = CORE.set(Core { backend, audio, play, shell });
+    let shell = crate::shell::Shell::new(&data_dir, backend.is_logged_in());
+    let content = Mutex::new(crate::content::Content::new(backend.clone(), shell.page().clone()));
+    let first = shell.page().clone();
+    let _ = CORE.set(Core { backend, audio, play, shell: Mutex::new(shell), content });
+    // The page the app opens on loads, as the desktop's first `page_loaded`.
+    if let Ok(core) = core() {
+        core.content.lock().unwrap().page_loaded(first);
+    }
 
     // The desktop window's loop, without the window: answers and audio events reach the
     // player first, and it's looked after between them.
@@ -109,7 +119,9 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
                 crossbeam_channel::select! {
                     recv(resp_rx) -> r => match r {
                         Ok(resp) => {
-                            if let Some(resp) = core.play.on_resp(resp) {
+                            let mut left = core.play.on_resp(resp);
+                            core.content.lock().unwrap().on_resp(&mut left, &core.play);
+                            if let Some(resp) = left {
                                 emit(Event::Response { json: crate::wire::resp(&resp) });
                             }
                         }
@@ -125,6 +137,7 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
                     default(crate::play::TICK) => {}
                 }
                 core.play.tick();
+                core.content.lock().unwrap().tick();
             }
         })
         .map_err(|e| CoreError::Failed(e.to_string()))?;
@@ -255,7 +268,73 @@ pub fn shell() -> Result<String, CoreError> {
 pub fn shell_command(json: String) -> Result<bool, CoreError> {
     let core = core()?;
     let current = core.play.has_current();
-    Ok(core.shell.lock().unwrap().command(&json, current)?)
+    // Back closes a search's Show all before it leaves the page (`nav_back`), once Now
+    // playing and Settings, over the page, are closed.
+    if json.contains("\"Back\"") && !core.shell.lock().unwrap().over_page() && core.content.lock().unwrap().back() {
+        return Ok(true);
+    }
+    navigate(core, |s| s.command(&json, current))
+}
+
+/// Change the frame with `f`, then load the page it shows as the desktop does: a page
+/// gone to loads (`page_loaded`), the page shown asked for again refreshes.
+fn navigate<R>(core: &Core, f: impl FnOnce(&mut crate::shell::Shell) -> anyhow::Result<R>) -> Result<R, CoreError> {
+    let (r, before, after, page) = {
+        let mut shell = core.shell.lock().unwrap();
+        let before = shell.counts();
+        let r = f(&mut shell)?;
+        (r, before, shell.counts(), shell.page().clone())
+    };
+    let mut content = core.content.lock().unwrap();
+    if after.0 != before.0 {
+        content.page_loaded(page);
+    } else if after.1 != before.1 {
+        content.refresh();
+    }
+    Ok(r)
+}
+
+/// What a page shows now, as JSON (`content::Content::view`): `{state, data, revision}`.
+/// `page` is a page as the frame gives it (`{"kind": "Album", "id": …}`).
+#[uniffi::export]
+pub fn content(page: String) -> Result<String, CoreError> {
+    let core = core()?;
+    let page: crate::nav::Page = serde_json::from_str(&page).map_err(anyhow::Error::from)?;
+    Ok(core.content.lock().unwrap().view(&page, &core.play).to_string())
+}
+
+/// Something tapped on a page, as JSON shaped like the desktop's `ui::Action` (`{"type":
+/// "Play", "tracks": […], "index": 0}`, `{"type": "Open", "target": {"Album": …}}`…; see
+/// `content.rs`). What's left for the app comes back: `{"copy": …}` to put on the clipboard.
+#[uniffi::export]
+pub fn content_act(json: String) -> Result<String, CoreError> {
+    let core = core()?;
+    log::info!("act: {}", &json[..json.floor_char_boundary(80)]);
+    let out = core.content.lock().unwrap().act(&json, &core.play)?;
+    if let Some(page) = out.go {
+        navigate(core, |s| {
+            s.go_to(page);
+            Ok(())
+        })?;
+    }
+    Ok(serde_json::json!({ "copy": out.copy }).to_string())
+}
+
+/// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from
+/// `{"track": …, "album": …}` or `{"card": …}`. Each row's `act` goes to `content_act`.
+#[uniffi::export]
+pub fn menu(json: String) -> Result<String, CoreError> {
+    let core = core()?;
+    let v: serde_json::Value = serde_json::from_str(&json).map_err(anyhow::Error::from)?;
+    let content = core.content.lock().unwrap();
+    let items = if let Some(card) = v.get("card") {
+        let card: crate::model::Card = serde_json::from_value(card.clone()).map_err(anyhow::Error::from)?;
+        content.card_menu(&card)
+    } else {
+        let t: crate::model::Track = serde_json::from_value(v.get("track").cloned().unwrap_or_default()).map_err(anyhow::Error::from)?;
+        content.song_menu(&t, v.get("album").and_then(|a| a.as_str()))
+    };
+    Ok(items.to_string())
 }
 
 /// Where the song is, as JSON: `{pos, total, playing, buffering}`, seconds.

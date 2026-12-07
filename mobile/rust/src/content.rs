@@ -1,0 +1,1258 @@
+//! The pages' content as the desktop window keeps it (`ui::App`'s home, explore, mood,
+//! search, artist and lists, `page_loaded`, `ui::responses`, `ui::actions`), without the
+//! window: what each page has to show, what it asks the backend for and when, the answers
+//! it takes, and what tapping something on it does. The app reads a page with `view` and
+//! is told when that may have changed (`Event::Content`); what's tapped comes back as an
+//! act (`act`, shaped like the desktop's `ui::Action`).
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::api::{Event, emit};
+use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Req, Resp, SearchResults, SearchSection, compact};
+use crate::find::{ListFind, Sort, sort_options};
+use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start};
+use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, shelf_title};
+use crate::nav::{LibTab, Page};
+use crate::play::Play;
+use crate::player::queue::{Entry, QueueFill};
+use crate::ytm::{HomePage, MoodPage};
+
+/// Offline, the page is asked for again quietly: first after this, then twice as long
+/// each time up to `ONLINE_WAIT_MOST` (the desktop's `ONLINE_WAIT_*`, #366).
+const ONLINE_WAIT_FIRST: Duration = Duration::from_secs(5);
+const ONLINE_WAIT_MOST: Duration = Duration::from_secs(60);
+/// A request for Home's next shelves that hasn't come back by then is forgotten (it's
+/// quiet, so a failure says nothing) and may be made again.
+const HOME_MORE_FORGOTTEN: Duration = Duration::from_secs(20);
+/// Quick picks grows by at most this many songs (`responses.rs`, `QuickPicksMore`).
+const MORE_PICKS: usize = 24;
+
+/// Home's feed (the desktop's `HomeState`).
+struct HomeState {
+    chips: Vec<Chip>,
+    shelves: Vec<Shelf>,
+    continuation: Option<String>,
+    /// When the next shelves were asked for, while they're on their way.
+    loading_more: Option<Instant>,
+    picks_loading: bool,
+    /// Quick picks grew once: no more.
+    picks_expanded: bool,
+}
+
+pub(crate) struct Content {
+    backend: Backend,
+    logged_in: bool,
+    page: Page,
+    /// Numbers the page loads (`Backend::request_load`): only the page's own failure fails it.
+    loads: u64,
+    page_load: u64,
+    home_load: u64,
+    /// The page has nothing to show yet and waits for it.
+    loading: bool,
+    load_failed: bool,
+    offline: bool,
+    online_wait: Duration,
+    online_check: Option<Instant>,
+    home: Option<HomeState>,
+    home_loading: bool,
+    /// The Home asked for is a mood chip's.
+    home_mood: bool,
+    explore: Option<Explore>,
+    mood: Option<MoodPage>,
+    search: Option<SearchResults>,
+    /// A search's Show all, open on that search's page.
+    search_all: Option<(String, SearchSection)>,
+    artist: Option<ArtistPage>,
+    lists: Lists,
+    find: ListFind,
+    /// A card's Play pressed before its list was here: it plays once it comes, unless
+    /// the player called it off since (the count of its drops then).
+    play_pending: Option<(Target, bool, u64)>,
+    /// Play next / Add to queue of a card, waiting for its songs.
+    queue_pending: Vec<(Target, bool)>,
+    hl: &'static str,
+    /// Counts changes, for the app to know a page may have changed.
+    revision: u64,
+}
+
+/// What an act asks of the frame around the pages.
+#[derive(Default)]
+pub(crate) struct Outcome {
+    /// Go to this page.
+    pub(crate) go: Option<Page>,
+    /// Put this on the clipboard (Copy link).
+    pub(crate) copy: Option<String>,
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> anyhow::Result<&'a str> {
+    v.get(key).and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("`{key}` missing"))
+}
+
+fn of<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> anyhow::Result<T> {
+    Ok(serde_json::from_value(v.get(key).cloned().ok_or_else(|| anyhow::anyhow!("`{key}` missing"))?)?)
+}
+
+fn toast(text: impl Into<String>) {
+    emit(Event::Player { json: json!({ "type": "Toast", "text": text.into() }).to_string() });
+}
+
+/// A song as a row shows it: the song, and its plays counted as the desktop words them.
+fn row(t: &Track) -> Value {
+    let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
+    if let (Some(n), Some(o)) = (t.plays, v.as_object_mut()) {
+        o.insert("playsText".into(), json!(crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&compact(n)))));
+    }
+    v
+}
+
+fn rows<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Value {
+    Value::Array(tracks.into_iter().map(row).collect())
+}
+
+fn sort_key(s: Sort) -> &'static str {
+    match s {
+        Sort::Default => "Default",
+        Sort::Title => "Title",
+        Sort::TitleDesc => "TitleDesc",
+        Sort::Artist => "Artist",
+        Sort::Album => "Album",
+        Sort::Duration => "Duration",
+        Sort::Reversed => "Reversed",
+    }
+}
+
+fn sort_of(key: &str) -> Sort {
+    match key {
+        "Title" => Sort::Title,
+        "TitleDesc" => Sort::TitleDesc,
+        "Artist" => Sort::Artist,
+        "Album" => Sort::Album,
+        "Duration" => Sort::Duration,
+        "Reversed" => Sort::Reversed,
+        _ => Sort::Default,
+    }
+}
+
+/// The share link for `target` (`actions::share_url`).
+fn share_url(target: &Target) -> String {
+    match target {
+        Target::Song(t) => format!("https://music.youtube.com/watch?v={}", t.id),
+        Target::Playlist(id) => format!("https://music.youtube.com/playlist?list={}", crate::ytm::list_id(id)),
+        Target::Album(id) => format!("https://music.youtube.com/browse/{id}"),
+        Target::Artist(id) => format!("https://music.youtube.com/channel/{id}"),
+    }
+}
+
+/// `tracks` are `c`'s songs, all of them in its order, and each row of it has its id.
+fn same_rows(c: &Collection, tracks: &[Track]) -> bool {
+    c.tracks.len() == tracks.len() && c.set_ids.len() == tracks.len() && c.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
+}
+
+/// A menu row: its glyph (an icon's name, or none for the "↗" ones), its label and the
+/// act it sends.
+fn item(glyph: Option<&str>, label: &str, act: Value) -> Value {
+    json!({ "glyph": glyph, "label": label, "act": act })
+}
+
+fn divider() -> Value {
+    json!({ "divider": true })
+}
+
+impl Content {
+    pub(crate) fn new(backend: Backend, page: Page) -> Self {
+        let logged_in = backend.is_logged_in();
+        Self {
+            backend,
+            logged_in,
+            page,
+            loads: 0,
+            page_load: 0,
+            home_load: 0,
+            loading: false,
+            load_failed: false,
+            offline: false,
+            online_wait: ONLINE_WAIT_FIRST,
+            online_check: None,
+            home: None,
+            home_loading: false,
+            home_mood: false,
+            explore: None,
+            mood: None,
+            search: None,
+            search_all: None,
+            artist: None,
+            lists: Lists::default(),
+            find: ListFind::default(),
+            play_pending: None,
+            queue_pending: Vec::new(),
+            hl: crate::locale::Locale::from_codes(None, None).hl,
+            revision: 0,
+        }
+    }
+
+    /// Tell the app its page may have changed.
+    fn changed(&mut self) {
+        self.revision += 1;
+        emit(Event::Content { revision: self.revision });
+    }
+
+    fn next_load(&mut self) -> u64 {
+        self.loads += 1;
+        self.loads
+    }
+
+    /// The album or playlist the page shows (Liked songs and Songs are kept as playlists).
+    fn page_list(&self) -> Option<&str> {
+        match &self.page {
+            Page::Album(id) | Page::Playlist(id) => Some(id),
+            Page::Library(LibTab::Songs) => Some(LIKED_MUSIC),
+            Page::Library(LibTab::Saved) => Some(LIBRARY_SONGS),
+            _ => None,
+        }
+    }
+
+    /// A page was gone to (or back to): as the desktop's `page_loaded`, it's asked for
+    /// again, the copy kept showing meanwhile.
+    pub(crate) fn page_loaded(&mut self, page: Page) {
+        self.page = page;
+        self.online_check = None;
+        self.online_wait = ONLINE_WAIT_FIRST;
+        if let Some(id) = self.page_list().map(str::to_owned) {
+            self.lists.move_to_front(&id);
+        }
+        let req = match &self.page.clone() {
+            Page::Home if !self.home_loading => {
+                self.home_loading = true;
+                self.home_mood = false;
+                Some(Req::Home(None))
+            }
+            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
+            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(Req::Search(q.clone())),
+            Page::Album(id) | Page::Playlist(id) => {
+                self.visit_list(id, matches!(self.page, Page::Album(_)));
+                None
+            }
+            Page::Artist(id) => Some(Req::Artist(id.clone())),
+            Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
+            Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
+            Page::Library(LibTab::Songs) => {
+                if self.logged_in {
+                    self.visit_list(LIKED_MUSIC, false);
+                }
+                None
+            }
+            Page::Library(LibTab::Saved) => {
+                if self.logged_in {
+                    self.visit_list(LIBRARY_SONGS, false);
+                }
+                None
+            }
+            Page::Library(LibTab::Downloads) => None,
+            Page::Library(_) if self.logged_in => Some(Req::Library),
+            _ => None,
+        };
+        // The skeleton is only for a page with nothing to show yet.
+        let cached = match &self.page {
+            Page::Home => self.home.is_some(),
+            Page::Explore => self.explore.is_some(),
+            Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
+            Page::Album(id) | Page::Playlist(id) => self.lists.get(id).is_some(),
+            Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
+            Page::Library(LibTab::Songs) => self.lists.get(LIKED_MUSIC).is_some(),
+            Page::Library(LibTab::Saved) => self.lists.get(LIBRARY_SONGS).is_some(),
+            Page::Library(LibTab::Downloads) => true,
+            _ => false,
+        };
+        let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
+        self.loading = (req.is_some() || coming) && !cached;
+        self.load_failed = false;
+        self.offline = false;
+        self.page_load = self.next_load();
+        match req {
+            Some(Req::Home(params)) => self.request_home(params),
+            Some(r) => self.backend.request_load(r, self.page_load),
+            None => {}
+        }
+        self.changed();
+    }
+
+    /// The page shown asked for again (its tab tapped again, Try again, pulled down): as the
+    /// desktop's `refresh`, lists and searches load even when fresh.
+    pub(crate) fn refresh(&mut self) {
+        if let Some(id) = self.page_list().map(str::to_owned)
+            && let Some(s) = self.lists.load(&id, matches!(self.page, Page::Album(_)), false)
+        {
+            self.start_load(s);
+        }
+        if let Page::Search(q) = &self.page
+            && self.search.as_ref().is_some_and(|s| &s.query == q)
+        {
+            self.backend.request(Req::Search(q.clone()));
+        }
+        self.page_loaded(self.page.clone());
+    }
+
+    /// Back closes a search's Show all before it leaves the page (`nav_back`).
+    pub(crate) fn back(&mut self) -> bool {
+        if self.search_all_shown().is_some() {
+            self.search_all = None;
+            self.changed();
+            return true;
+        }
+        false
+    }
+
+    fn request_home(&mut self, params: Option<String>) {
+        self.home_load = self.next_load();
+        self.backend.request_load(Req::Home(params), self.home_load);
+    }
+
+    fn visit_list(&mut self, id: &str, album: bool) {
+        if let Some(s) = self.lists.visit(id, album, Instant::now()) {
+            self.start_load(s);
+        }
+    }
+
+    fn load_list(&mut self, id: &str, album: bool, changed: bool) {
+        if let Some(s) = self.lists.load(id, album, changed) {
+            self.start_load(s);
+        }
+    }
+
+    fn start_load(&self, s: Start) {
+        self.backend.request(match s.album {
+            true => Req::Album { id: s.id, load: s.load },
+            false => Req::Playlist { id: s.id, load: s.load, stream: s.stream },
+        });
+    }
+
+    /// The artists Explore's new releases lean towards: those of the account's own
+    /// shelves and Quick picks (`collections::preferred_artist_ids`).
+    fn preferred_artist_ids(&self) -> Vec<String> {
+        let mut ids = HashSet::new();
+        if let Some(home) = &self.home {
+            let picks = crate::model::quick_picks(&home.shelves, self.hl);
+            for (i, shelf) in home.shelves.iter().enumerate() {
+                if !shelf.own && picks != Some(i) {
+                    continue;
+                }
+                match &shelf.kind {
+                    ShelfKind::Cards(cards) => {
+                        for card in cards {
+                            ids.extend(card.links.iter().filter_map(|link| link.id.clone()));
+                            if let Target::Song(track) = &card.target {
+                                ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
+                            }
+                        }
+                    }
+                    ShelfKind::Songs { tracks, .. } => {
+                        for track in tracks {
+                            ids.extend(track.artists.iter().filter_map(|artist| artist.id.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        ids.into_iter().collect()
+    }
+
+    fn search_all_shown(&self) -> Option<SearchSection> {
+        match (&self.page, &self.search_all) {
+            (Page::Search(q), Some((on, section))) if on == q => Some(*section),
+            _ => None,
+        }
+    }
+
+    /// The lists not to drop for room: the page's and the one playing.
+    fn keep_lists(&self, play: &Play) -> Vec<String> {
+        let playing = match play.source() {
+            Some(Target::Album(id) | Target::Playlist(id)) => Some(id),
+            _ => None,
+        };
+        self.page_list().map(str::to_owned).into_iter().chain(playing).collect()
+    }
+
+    /// Looked after between answers (the desktop does it each frame): offline, the page is
+    /// asked for again now and then; a request for more of Home that went quiet is let go.
+    pub(crate) fn tick(&mut self) {
+        let now = Instant::now();
+        if self.load_failed && self.offline {
+            let next = *self.online_check.get_or_insert(now + self.online_wait);
+            if now >= next {
+                self.online_wait = (self.online_wait * 2).min(ONLINE_WAIT_MOST);
+                self.online_check = Some(now + self.online_wait);
+                self.backend.request(Req::Reachable);
+            }
+        }
+        if let Some(h) = &mut self.home
+            && h.loading_more.is_some_and(|t| now.duration_since(t) > HOME_MORE_FORGOTTEN)
+        {
+            h.loading_more = None;
+            self.changed();
+        }
+    }
+
+    // ------------------------------------------------------------------ answers
+
+    /// An answer from the backend (the player has had its turn): whether it was the pages'.
+    pub(crate) fn on_resp(&mut self, r: &mut Option<Resp>, play: &Play) {
+        let Some(resp) = r.take() else { return };
+        match resp {
+            Resp::Home(page) => self.on_home(page),
+            Resp::HomeMore(page) => {
+                if let Some(h) = &mut self.home {
+                    h.shelves.extend(page.shelves);
+                    h.continuation = page.continuation;
+                    h.loading_more = None;
+                }
+            }
+            Resp::QuickPicksMore { seed, tracks } => {
+                let hl = self.hl;
+                if let Some(h) = &mut self.home {
+                    h.picks_loading = false;
+                    if let Some(ShelfKind::Songs { tracks: shown, .. }) = crate::model::quick_picks(&h.shelves, hl).map(|i| &mut h.shelves[i].kind)
+                        && shown.iter().any(|t| t.id == seed)
+                    {
+                        let mut seen: HashSet<String> = shown.iter().map(|t| t.id.clone()).collect();
+                        shown.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())).take(MORE_PICKS));
+                        h.picks_expanded = true;
+                    }
+                }
+            }
+            Resp::Explore(e) => {
+                self.explore = Some(e);
+                self.loading = false;
+            }
+            Resp::Mood(m) => {
+                if self.page == Page::Mood(m.params.clone()) {
+                    self.loading = false;
+                }
+                self.mood = Some(m);
+            }
+            Resp::Search(s) => {
+                self.search = Some(s);
+                self.loading = false;
+            }
+            Resp::SearchMore { query, section, token, tracks, continuation, .. } => self.more_search(query, section, token, tracks, continuation),
+            Resp::Collection { load, c, more } => self.collection_in(load, c, more, play),
+            Resp::CollectionMore { id, load, tracks, set_ids, more, failed } => self.collection_more(id, load, tracks, set_ids, more, failed, play),
+            Resp::Artist(a) => {
+                // A slow answer for an artist left meanwhile doesn't replace the one on screen.
+                if matches!(&self.page, Page::Artist(id) if *id != a.id) {
+                    return;
+                }
+                if self.page == Page::Artist(a.id.clone()) {
+                    self.loading = false;
+                }
+                self.artist = Some(a);
+            }
+            Resp::ArtistReleases { id, asked, shelf, page } => {
+                let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
+                if let Some(shelf) = artist.releases.get_mut(shelf) {
+                    let link = crate::model::Link { name: artist.name.clone(), id: Some(id) };
+                    shelf.finish(page, &link);
+                }
+            }
+            Resp::PlayQueue { target, tracks, .. } => {
+                let drops = play.drops();
+                if let Some((p, shuffled, at)) = &self.play_pending
+                    && *p == target
+                {
+                    let shuffled = *shuffled;
+                    let live = *at == drops;
+                    self.play_pending = None;
+                    if live {
+                        play.set_source(Some(target));
+                        if shuffled {
+                            play.with(|p| p.play_shuffled(tracks, None));
+                        } else {
+                            play.with(|p| p.play_list(tracks, 0));
+                        }
+                    }
+                } else if let Some(i) = self.queue_pending.iter().position(|(p, _)| *p == target) {
+                    let (_, next) = self.queue_pending.remove(i);
+                    queue_tracks(play, tracks, next);
+                }
+                return;
+            }
+            Resp::LoggedIn(v) => self.logged_in = v,
+            Resp::Error(e) => self.on_error(e, None, false),
+            Resp::LoadFailed { load, failed } => match *failed {
+                Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), Some(load), true),
+                Resp::Error(e) => self.on_error(e, Some(load), false),
+                other => {
+                    let mut again = Some(other);
+                    self.on_resp(&mut again, play);
+                    *r = again;
+                    return;
+                }
+            },
+            Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), None, true),
+            // Back: the page that couldn't load loads, as Try again would; failing again, the
+            // checks go on as far apart as they'd got.
+            Resp::Reachable(true) if self.offline && self.load_failed => {
+                let wait = self.online_wait;
+                self.refresh();
+                self.online_wait = wait;
+            }
+            Resp::Reachable(_) => {}
+            other => {
+                *r = Some(other);
+                return;
+            }
+        }
+        self.changed();
+    }
+
+    fn on_home(&mut self, page: HomePage) {
+        let mut chips = page.chips;
+        // The feed marks the active mood itself; the bar stays when it sends no chips.
+        if chips.is_empty() {
+            chips = self.home.as_ref().map(|h| h.chips.clone()).unwrap_or_default();
+        }
+        self.home = Some(HomeState { chips, shelves: page.shelves, continuation: page.continuation, loading_more: None, picks_loading: false, picks_expanded: false });
+        self.home_loading = false;
+        if self.page == Page::Home {
+            self.loading = false;
+        }
+    }
+
+    /// A search's next page: only into the results it was asked for, and only while that
+    /// section still waits on the same token (`responses::more_search`).
+    fn more_search(&mut self, query: String, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
+        let Some(r) = self.search.as_mut().filter(|r| r.query == query) else { return };
+        let (listed, loading, more) = match section {
+            SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
+            SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
+        };
+        if more.as_deref() != Some(token.as_str()) {
+            return;
+        }
+        *loading = false;
+        // A page that points back at itself would be asked for again and again.
+        *more = continuation.filter(|next| *next != token);
+        let mut seen: HashSet<String> = listed.iter().map(|t| t.id.clone()).collect();
+        listed.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())));
+    }
+
+    /// A request failed: what waited for it stops waiting, and the error shows
+    /// (`responses::on_error`, `ends_waits`).
+    fn on_error(&mut self, e: String, load: Option<u64>, offline: bool) {
+        let (page, home) = match load {
+            None => (true, true),
+            Some(load) => {
+                let home = load == self.home_load;
+                (load == self.page_load || (home && self.page == Page::Home), home)
+            }
+        };
+        let waiting = self.loading || (self.page == Page::Home && self.home_loading);
+        if page && waiting {
+            self.load_failed = true;
+            self.offline = offline;
+        }
+        if page {
+            self.loading = false;
+        }
+        if home {
+            self.home_loading = false;
+        }
+        if let Some(h) = &mut self.home {
+            h.loading_more = None;
+            h.picks_loading = false;
+        }
+        toast(e);
+    }
+
+    fn collection_in(&mut self, load: u64, c: Collection, more: bool, play: &Play) {
+        let id = c.id.clone();
+        let keep = self.keep_lists(play);
+        let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
+        if self.page_list() == Some(id.as_str()) {
+            self.loading = false;
+        }
+        if let Arrival::Done(done) = arrival {
+            self.load_done(&id, done);
+        }
+        // Its card's Play was pressed before it was here.
+        if let Some((Target::Playlist(p), shuffled, at)) = &self.play_pending
+            && *p == id
+        {
+            let (shuffled, live) = (*shuffled, *at == play.drops());
+            self.play_pending = None;
+            if live {
+                self.play_opened(&id, shuffled, play);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool, play: &Play) {
+        let keep = self.keep_lists(play);
+        let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
+        if failed {
+            self.lists.load_failed(&id, load);
+        }
+        // The next songs of a playlist played before all of it was in join the queue.
+        let entries: Vec<Entry> = page.tracks.into_iter().zip(page.set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, &id, s)).collect();
+        let playing_it = play.source() == Some(Target::Playlist(id.clone()));
+        play.with(|p| {
+            if let Some(filled) = p.queue.fill_saved(None, &id, load, entries, more, playing_it) {
+                if filled.ran_out {
+                    p.next();
+                } else if filled.was_at_end && !p.buffering {
+                    p.prefetch_next();
+                }
+                p.top_up();
+            }
+        });
+        if let Some(done) = page.done {
+            self.load_done(&id, done);
+        }
+    }
+
+    fn load_done(&mut self, id: &str, done: Done) {
+        match done {
+            Done::Kept => {}
+            Done::Reload(s) => self.start_load(s),
+            Done::NotKept => {
+                if matches!(&self.play_pending, Some((Target::Playlist(p), ..)) if p == id) {
+                    self.play_pending = None;
+                }
+                if self.page_list() == Some(id) {
+                    self.loading = false;
+                    self.load_failed = true;
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ playing
+
+    /// What a play from this page plays from (`actions::page_source`).
+    fn page_source(&self) -> Option<Target> {
+        match &self.page {
+            Page::Album(id) => Some(Target::Album(id.clone())),
+            Page::Playlist(id) => Some(Target::Playlist(id.clone())),
+            Page::Library(LibTab::Songs) => Some(Target::Playlist(LIKED_MUSIC.into())),
+            Page::Library(LibTab::Saved) => Some(Target::Playlist(LIBRARY_SONGS.into())),
+            Page::Artist(id) => Some(Target::Artist(id.clone())),
+            _ => None,
+        }
+    }
+
+    /// `tracks` are all of the playlist on screen that's still coming in: the rest follows.
+    fn page_fill(&self, tracks: &[Track]) -> Option<QueueFill> {
+        let id = self.page_list().filter(|id| self.lists.receiving(id))?;
+        let o = self.lists.get(id).filter(|o| o.c.tracks.len() == tracks.len())?;
+        Some(QueueFill { id: id.to_owned(), load: o.load, ran_out: false })
+    }
+
+    /// `tracks` to play from the playlist the queue now plays from: each knows its row
+    /// when they're all of it as kept here, in its order (`collections::listed`).
+    fn listed(&self, source: Option<&Target>, tracks: Vec<Track>) -> Vec<Entry> {
+        let kept = match source {
+            Some(Target::Playlist(id)) => self.lists.get(id).map(|o| &o.c).filter(|c| same_rows(c, &tracks)),
+            _ => None,
+        };
+        match kept {
+            Some(c) => tracks.into_iter().zip(&c.set_ids).map(|(t, s)| Entry::listed(t, &c.id, s.clone())).collect(),
+            None => tracks.into_iter().map(Entry::from).collect(),
+        }
+    }
+
+    /// Play a kept album or playlist from the start; one still coming in fills the queue
+    /// as the rest arrives (`collections::play_opened`).
+    fn play_opened(&mut self, id: &str, shuffled: bool, play: &Play) {
+        let Some(o) = self.lists.get(id).filter(|o| !o.c.tracks.is_empty()) else { return };
+        let fill = self.lists.receiving(id).then(|| QueueFill { id: id.to_owned(), load: o.load, ran_out: false });
+        let source = if o.c.is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
+        let tracks = self.listed(Some(&source), o.c.tracks.clone());
+        play.set_source(Some(source));
+        if shuffled {
+            play.with(|p| p.play_shuffled(tracks, fill));
+        } else {
+            play.with(|p| p.play_list_filling(tracks, 0, fill));
+        }
+    }
+
+    // ------------------------------------------------------------------ acts
+
+    /// Something tapped on a page, as JSON shaped like the desktop's `ui::Action`
+    /// (`{"type": "Play", "tracks": […], "index": 2}`…). What it asks of the frame comes back.
+    pub(crate) fn act(&mut self, json: &str, play: &Play) -> anyhow::Result<Outcome> {
+        let v: Value = serde_json::from_str(json)?;
+        let mut out = Outcome::default();
+        let hidden = |t: &Track| play.hide_explicit() && t.explicit;
+        match str_of(&v, "type")? {
+            // A row: the list from it. The song playing pauses or goes on instead.
+            kind @ ("Play" | "PlayFound") => {
+                let tracks: Vec<Track> = of(&v, "tracks")?;
+                let i = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let current = play.with(|p| p.current_id().map(str::to_owned));
+                if tracks.get(i).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && play.with(|p| p.resume_at.is_none()) {
+                    play.with(|p| p.toggle());
+                } else if tracks.get(i).is_some_and(|t| !hidden(t)) {
+                    let source = self.page_source();
+                    if kind == "PlayFound" {
+                        play.set_source(source);
+                        play.with(|p| p.play_list(tracks, i));
+                    } else {
+                        let fill = self.page_fill(&tracks);
+                        let entries = self.listed(source.as_ref(), tracks);
+                        play.set_source(source);
+                        play.with(|p| p.play_list_filling(entries, i, fill));
+                    }
+                }
+            }
+            "Shuffle" => {
+                let tracks: Vec<Track> = of(&v, "tracks")?;
+                if !tracks.is_empty() {
+                    let source = self.page_source();
+                    let fill = self.page_fill(&tracks);
+                    let entries = self.listed(source.as_ref(), tracks);
+                    play.set_source(source);
+                    play.with(|p| p.play_shuffled(entries, fill));
+                }
+            }
+            "TogglePlay" => play.with(|p| p.toggle()),
+            "PlayCollection" => {
+                let target: Target = of(&v, "target")?;
+                let shuffle = v.get("shuffle").and_then(Value::as_bool).unwrap_or(false);
+                match &target {
+                    Target::Album(id) | Target::Playlist(id) if self.lists.get(id).is_some() => {
+                        let id = id.clone();
+                        self.play_opened(&id, shuffle, play);
+                    }
+                    _ => {
+                        self.queue_pending.retain(|(p, _)| *p != target);
+                        toast(crate::tr!("status-starting-playback"));
+                        self.play_pending = Some((target.clone(), shuffle, play.drops()));
+                        match target {
+                            Target::Playlist(id) => self.load_list(&id, false, false),
+                            target => self.backend.request(Req::PlayCollection { target }),
+                        }
+                    }
+                }
+            }
+            "QueueCollection" => {
+                let target: Target = of(&v, "target")?;
+                let next = v.get("next").and_then(Value::as_bool).unwrap_or(false);
+                let whole = match &target {
+                    Target::Album(id) | Target::Playlist(id) => self.lists.get(id).filter(|o| o.complete).map(|o| o.c.tracks.clone()),
+                    _ => None,
+                };
+                match whole {
+                    Some(tracks) => queue_tracks(play, tracks, next),
+                    None => {
+                        self.queue_pending.retain(|(p, _)| *p != target);
+                        self.queue_pending.push((target.clone(), next));
+                        self.backend.request(Req::PlayCollection { target });
+                    }
+                }
+            }
+            "Open" => match of::<Target>(&v, "target")? {
+                Target::Song(t) if hidden(&t) => {}
+                // Autoplay off: the song plays on its own (#648).
+                Target::Song(t) if !play.with(|p| p.settings.autoplay) => {
+                    if play.with(|p| p.current_id() != Some(t.id.as_str())) {
+                        play.set_source(None);
+                        play.with(|p| {
+                            p.radio_pending = None;
+                            p.play_for_radio(t);
+                        });
+                    }
+                }
+                Target::Song(t) => play.with(|p| p.start_radio(t, None)),
+                Target::Album(id) => out.go = Some(Page::Album(id)),
+                // Library › Songs is a tab, not a playlist page.
+                Target::Playlist(id) if id == LIBRARY_SONGS => out.go = Some(Page::Library(LibTab::Saved)),
+                Target::Playlist(id) => out.go = Some(Page::Playlist(id)),
+                Target::Artist(id) => out.go = Some(Page::Artist(id)),
+            },
+            "Radio" => {
+                let t: Track = of(&v, "track")?;
+                if !hidden(&t) {
+                    play.with(|p| p.start_radio(t, None));
+                }
+            }
+            "Mix" => {
+                let t: Track = of(&v, "track")?;
+                let mix = str_of(&v, "mix")?.to_owned();
+                if !hidden(&t) {
+                    play.with(|p| p.start_radio(t, Some(mix)));
+                }
+            }
+            "PlayNext" => {
+                let t: Track = of(&v, "track")?;
+                if !hidden(&t) {
+                    let start = play.with(|p| p.queue.play_next(t));
+                    toast(crate::tr!("status-playing-next"));
+                    play.with(|p| if start { p.play_current() } else { p.prefetch_next() });
+                }
+            }
+            "Enqueue" => {
+                let t: Track = of(&v, "track")?;
+                if !hidden(&t) {
+                    let start = play.with(|p| p.queue.enqueue(t));
+                    toast(crate::tr!("status-added-queue"));
+                    if start {
+                        play.with(|p| p.play_current());
+                    }
+                }
+            }
+            "Share" => {
+                out.copy = Some(share_url(&of(&v, "target")?));
+                toast(crate::tr!("status-link-copied"));
+            }
+            "Download" => {
+                let track: Track = of(&v, "track")?;
+                toast(crate::tr!("status-downloading", title = track.title.as_str()));
+                let for_video = play.with(|p| if p.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { p.current_id().map(str::to_owned) } else { None });
+                self.backend.request(Req::Download { track, for_video });
+            }
+            // These need an account (milestone 8 signs in): as the desktop says, signed out.
+            "Like" if !self.logged_in => toast(crate::tr!("status-sign-in-like")),
+            "Dislike" if !self.logged_in => toast(crate::tr!("status-sign-in-rate")),
+            "AddToPlaylist" if !self.logged_in => toast(crate::tr!("status-sign-in-edit")),
+            "SaveToLibrary" if !self.logged_in => toast(crate::tr!("status-sign-in-save")),
+            "Subscribe" if !self.logged_in => toast(crate::tr!("status-sign-in-subscribe")),
+            "HomeChip" => {
+                let params = v.get("params").and_then(Value::as_str).map(str::to_owned);
+                if let Some(h) = &mut self.home {
+                    h.shelves.clear();
+                    for c in &mut h.chips {
+                        c.selected = false;
+                    }
+                }
+                self.home_loading = true;
+                self.home_mood = params.is_some();
+                self.request_home(params);
+            }
+            // Home scrolled near its end: its next shelves.
+            "HomeMore" => {
+                if let Some(h) = &mut self.home
+                    && h.loading_more.is_none()
+                    && let Some(token) = h.continuation.clone()
+                {
+                    h.loading_more = Some(Instant::now());
+                    self.backend.request(Req::HomeMore(token));
+                }
+            }
+            // Quick picks scrolled to its end: more of them, once.
+            "MorePicks" => {
+                let hl = self.hl;
+                if let Some(h) = &mut self.home
+                    && !h.picks_loading
+                    && !h.picks_expanded
+                    && let Some(ShelfKind::Songs { tracks, .. }) = crate::model::quick_picks(&h.shelves, hl).map(|i| &h.shelves[i].kind)
+                    && let Some(seed) = tracks.last().map(|t| t.id.clone())
+                {
+                    h.picks_loading = true;
+                    self.backend.request(Req::MoreQuickPicks(seed));
+                }
+            }
+            "SearchAll" => {
+                let section = match v.get("section").and_then(Value::as_str) {
+                    Some("Songs") => Some(SearchSection::Songs),
+                    Some("Videos") => Some(SearchSection::Videos),
+                    _ => None,
+                };
+                self.search_all = match (&self.page, section) {
+                    (Page::Search(q), Some(s)) => Some((q.clone(), s)),
+                    _ => None,
+                };
+            }
+            // Show all's end in sight: its next page.
+            "SearchMore" => {
+                let section = if str_of(&v, "section")? == "Videos" { SearchSection::Videos } else { SearchSection::Songs };
+                if let Some(r) = &mut self.search {
+                    let (loading, more) = match section {
+                        SearchSection::Songs => (&mut r.tracks_more_loading, &r.tracks_more),
+                        SearchSection::Videos => (&mut r.videos_more_loading, &r.videos_more),
+                    };
+                    if !*loading && let Some(token) = more.clone() {
+                        *loading = true;
+                        self.backend.request(Req::SearchMore { query: r.query.clone(), scope: r.scope, section, token });
+                    }
+                }
+            }
+            "ArtistReleases" => {
+                let i = v.get("shelf").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if let Some(a) = &mut self.artist
+                    && let Some(source) = a.releases.get_mut(i).and_then(|s| s.start())
+                {
+                    self.backend.request(Req::ArtistReleases { id: a.id.clone(), asked: a.asked, shelf: i, source });
+                }
+            }
+            "Refresh" => self.refresh(),
+            "Find" => {
+                let page = self.page.clone();
+                self.find.set_query(&page, str_of(&v, "query")?.to_owned());
+            }
+            "Sort" => {
+                let page = self.page.clone();
+                self.find.set_sort(&page, sort_of(str_of(&v, "sort")?));
+            }
+            other => anyhow::bail!("unknown act {other}"),
+        }
+        self.changed();
+        Ok(out)
+    }
+
+    // ------------------------------------------------------------------ menus
+
+    /// A song's menu (`widgets::song_menu`): `album`, a song card's album when the song
+    /// doesn't name one.
+    pub(crate) fn song_menu(&self, t: &Track, album: Option<&str>) -> Value {
+        let target = json!({ "Song": t });
+        let mut items = vec![
+            item(Some("HEART"), crate::tr!("ui-like-song"), json!({ "type": "Like", "track": t, "like": true })),
+            item(Some("THUMBS_DOWN"), crate::tr!("ui-dislike-song"), json!({ "type": "Dislike", "track": t })),
+            item(Some("LIST_PLUS"), crate::tr!("ui-add-playlist"), json!({ "type": "AddToPlaylist", "tracks": [t] })),
+        ];
+        if let Some(saved) = crate::ytm::in_library(&t.id) {
+            items.push(item(Some("LIBRARY"), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, json!({ "type": "SaveToLibrary", "target": target, "save": !saved })));
+        }
+        items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
+        // Downloaded songs are shown in their folder from Library › Downloads (milestone 10).
+        if crate::downloads::file_for(t).is_none() {
+            items.push(item(Some("DOWNLOAD"), crate::tr!("settings-download"), json!({ "type": "Download", "track": t })));
+        }
+        items.push(divider());
+        items.push(item(Some("SKIP_FORWARD"), crate::tr!("player-play-next"), json!({ "type": "PlayNext", "track": t })));
+        items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "Enqueue", "track": t })));
+        items.push(item(Some("RADIO"), crate::tr!("player-start-radio"), json!({ "type": "Radio", "track": t })));
+        let album = t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| album.map(str::to_owned));
+        if album.is_some() || t.first_artist_id().is_some() {
+            items.push(divider());
+        }
+        if let Some(id) = album {
+            items.push(item(Some("DISC_3"), crate::tr!("player-go-to-album"), json!({ "type": "Open", "target": { "Album": id } })));
+        }
+        if let Some(id) = t.first_artist_id() {
+            items.push(item(Some("USER"), crate::tr!("player-go-to-artist"), json!({ "type": "Open", "target": { "Artist": id } })));
+        }
+        Value::Array(items)
+    }
+
+    /// A card's menu (`widgets::card_menu_contents`); a song card's is the song's.
+    pub(crate) fn card_menu(&self, card: &Card) -> Value {
+        if let Target::Song(t) = &card.target {
+            return self.song_menu(t, card.album.as_deref());
+        }
+        let target = serde_json::to_value(&card.target).unwrap_or(Value::Null);
+        let list = matches!(card.target, Target::Album(_) | Target::Playlist(_));
+        let mut items = vec![
+            item(Some("PLAY"), crate::tr!("ui-play"), json!({ "type": "PlayCollection", "target": target, "shuffle": false })),
+            item(Some("SHUFFLE"), crate::tr!("ui-shuffle-play"), json!({ "type": "PlayCollection", "target": target, "shuffle": true })),
+        ];
+        if list {
+            items.push(item(Some("SKIP_FORWARD"), crate::tr!("player-play-next"), json!({ "type": "QueueCollection", "target": target, "next": true })));
+            items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "QueueCollection", "target": target, "next": false })));
+        }
+        items.push(item(None, crate::tr!("settings-open"), json!({ "type": "Open", "target": target })));
+        items.push(divider());
+        items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
+        Value::Array(items)
+    }
+
+    // ------------------------------------------------------------------ views
+
+    /// What `page` shows now, as JSON for the app.
+    pub(crate) fn view(&mut self, page: &Page, play: &Play) -> Value {
+        let hide = play.hide_explicit();
+        let shows = |t: &Track| !(hide && t.explicit);
+        let cards = |cards: &[Card]| -> Vec<Card> { cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !shows(t))).cloned().collect() };
+        let state = json!({
+            "loading": self.loading && *page == self.page,
+            "failed": self.load_failed && *page == self.page,
+            "offline": self.offline && *page == self.page,
+            "signedIn": self.logged_in,
+        });
+        let body = match page {
+            Page::Home => self.home_view(&shows, &cards),
+            Page::Explore => match &self.explore {
+                None => Value::Null,
+                Some(e) => json!({
+                    "newTitle": if self.logged_in { crate::tr!("nav-new-releases-for-you") } else { crate::tr!("nav-new-releases") },
+                    "newAlbums": cards(&e.new_albums),
+                    "top": rows(e.top.iter().filter(|t| shows(t))),
+                    "charts": cards(&e.charts),
+                    "moods": e.moods.iter().map(|g| json!({
+                        "title": browse_label(&g.title),
+                        "moods": g.moods.iter().map(|m| json!({ "title": browse_label(&m.title), "params": m.params, "color": format!("#{:06x}", m.color & 0xffffff) })).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                }),
+            },
+            Page::Mood(params) => match self.mood.as_ref().filter(|m| &m.params == params) {
+                None => Value::Null,
+                Some(m) => json!({ "title": browse_label(&m.title), "shelves": self.shelves(&m.shelves, None, false, &shows, &cards) }),
+            },
+            Page::Search(q) => match self.search.as_ref().filter(|s| &s.query == q) {
+                None => Value::Null,
+                Some(s) => search_view(s, self.search_all.as_ref().filter(|(on, _)| on == q).map(|(_, s)| *s), &shows, &cards),
+            },
+            Page::Album(id) | Page::Playlist(id) => self.list_view(page, id, hide),
+            Page::Library(LibTab::Songs) => self.list_view(page, LIKED_MUSIC, hide),
+            Page::Library(LibTab::Saved) => self.list_view(page, LIBRARY_SONGS, hide),
+            Page::Artist(id) => match self.artist.as_ref().filter(|a| &a.id == id) {
+                None => Value::Null,
+                Some(a) => artist_view(a, &shows, &cards),
+            },
+            _ => Value::Null,
+        };
+        json!({ "state": state, "data": body, "revision": self.revision })
+    }
+
+    fn home_view(&self, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
+        let Some(h) = &self.home else { return Value::Null };
+        let chips: Vec<Value> = h.chips.iter().map(|c| json!({ "title": browse_label(&c.title), "params": c.params, "selected": c.selected })).collect();
+        let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.clone());
+        let picks = crate::model::quick_picks(&h.shelves, self.hl);
+        let more_picks = !h.picks_loading && !h.picks_expanded;
+        json!({
+            "chips": chips,
+            // A refresh keeps showing the feed; the skeleton is only for an empty one.
+            "skeleton": self.home_loading && h.shelves.is_empty(),
+            "shelves": self.shelves(&h.shelves, picks.filter(|_| more_picks), true, shows, cards),
+            // Each chip's feed scrolls on its own.
+            "feed": chip,
+            "more": h.continuation.is_some(),
+            "loadingMore": h.loading_more.is_some(),
+        })
+    }
+
+    /// Shelves as Home and a mood show them. `picks`: the Quick picks shelf, when it can
+    /// still grow. `home`: the titles are Home's own.
+    fn shelves(&self, shelves: &[Shelf], picks: Option<usize>, home: bool, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (i, s) in shelves.iter().enumerate() {
+            let title = if home { shelf_title(&s.title) } else { browse_label(&s.title) };
+            match &s.kind {
+                ShelfKind::Cards(list) => {
+                    let list = cards(list);
+                    if list.is_empty() {
+                        continue;
+                    }
+                    // The account's own Listen again hides its strapline and picture.
+                    let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
+                    out.push(json!({ "key": format!("{i}-{}", s.title), "title": title, "strapline": strap, "strapThumb": thumb, "cards": list }));
+                }
+                ShelfKind::Songs { tracks, rows: n } => {
+                    out.push(json!({
+                        "key": format!("{i}-{}", s.title),
+                        "title": title,
+                        "strapline": s.strapline,
+                        "tracks": rows(tracks.iter().filter(|t| shows(t))),
+                        "rows": n,
+                        "morePicks": picks == Some(i),
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    fn list_view(&mut self, page: &Page, id: &str, hide: bool) -> Value {
+        self.find.hide_explicit = hide;
+        let Some(o) = self.lists.get(id) else { return Value::Null };
+        let c = &o.c;
+        let receiving = self.lists.receiving(id);
+        // While it's still coming in, it keeps its own order (and plays as it arrives).
+        self.find.hold(page, receiving);
+        let find_total = self.find.shown(page, &c.tracks);
+        let query = self.find.query(page).to_owned();
+        let shown = self.find.rows(page, &c.tracks);
+        let sort = self.find.sort(page);
+        let sorted = self.find.sorted(page, &c.tracks);
+        let options = if receiving { Vec::new() } else { sort_options(page) };
+        let sort_label = match options.iter().find(|(s, _)| *s == sort) {
+            Some((s, name)) if *s != Sort::Default => crate::tr!("ui-sort-by", name = *name),
+            _ => crate::tr!("ui-sort").to_owned(),
+        };
+        let total: u32 = c.tracks.iter().filter_map(|t| t.duration).sum();
+        let stats = (total > 0).then(|| format!("{} • {}", c.item_count(c.tracks.len() as u64), crate::tr!("transfer-minutes", count = total / 60)));
+        let kind = if c.is_album {
+            crate::tr!("ui-album")
+        } else if c.is_show() {
+            crate::tr!("ui-podcast")
+        } else {
+            crate::tr!("transfer-playlist")
+        };
+        let album_artists: Vec<&str> = if c.is_album { c.artists.iter().filter_map(|a| a.id.as_deref()).collect() } else { Vec::new() };
+        // Songs by the album's own artists don't repeat them (`pages::album_artists`).
+        let by_album_artists = |t: &Track| !album_artists.is_empty() && t.artists.iter().filter_map(|a| a.id.as_deref()).all(|a| album_artists.contains(&a)) && t.artists.iter().any(|a| a.id.is_some());
+        let tracks: Vec<Value> = c
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let mut v = row(t);
+                if let Some(o) = v.as_object_mut() {
+                    if c.is_album {
+                        o.insert("number".into(), json!(t.track_nr.map_or(i + 1, usize::from)));
+                    }
+                    if by_album_artists(t) {
+                        o.insert("albumArtists".into(), json!(true));
+                    }
+                }
+                v
+            })
+            .collect();
+        json!({
+            "id": c.id,
+            "isAlbum": c.is_album,
+            "kind": kind.to_uppercase(),
+            "title": c.title,
+            "byline": c.byline(),
+            "artists": c.artists,
+            "stats": stats,
+            "description": c.description.as_deref().filter(|d| !d.trim().is_empty()),
+            "thumbs": c.thumbs,
+            "mix": c.mix,
+            "tracks": tracks,
+            "complete": o.complete,
+            "receiving": receiving,
+            "target": if c.is_album { json!({ "Album": c.id }) } else { json!({ "Playlist": c.id }) },
+            // Rows shown, in order (narrowed or sorted), as indices of `tracks`; null: all of them.
+            "shown": shown,
+            // All of it in the order it's sorted, for Play; null when it isn't.
+            "sorted": sorted,
+            "find": find_total.map(|total| json!({
+                "query": query,
+                "count": shown.as_ref().filter(|_| !query.trim().is_empty()).map(|s| crate::tr!("ui-find-count", found = s.len(), total = total)),
+            })),
+            "sort": json!({
+                "label": sort_label,
+                "options": options.iter().map(|(s, name)| json!({ "key": sort_key(*s), "label": name, "on": *s == sort })).collect::<Vec<_>>(),
+            }),
+        })
+    }
+}
+
+/// Songs for the queue, after the one playing (`next`) or at its end; nothing playing,
+/// they start (`actions::queue_tracks`).
+fn queue_tracks(play: &Play, tracks: Vec<Track>, next: bool) {
+    let hidden = play.hide_explicit();
+    let tracks: Vec<Entry> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).map(Entry::from).collect();
+    if tracks.is_empty() {
+        return;
+    }
+    let start = play.with(|p| p.queue.add_many(tracks, next));
+    toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
+    play.with(|p| {
+        if start {
+            p.play_current();
+        } else if next {
+            p.prefetch_next();
+        }
+    });
+}
+
+/// The search page (`pages::search`), stacked as on a narrow window: the top result, the
+/// first songs, then the rest by kind. `all`: the Show all open.
+fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
+    let tracks: Vec<&Track> = s.tracks.iter().filter(|t| shows(t)).collect();
+    let videos: Vec<&Track> = s.videos.iter().filter(|t| shows(t)).collect();
+    let section = |sec: SearchSection| match sec {
+        SearchSection::Songs => "Songs",
+        SearchSection::Videos => "Videos",
+    };
+    if let Some(sec) = all {
+        let (list, more, loading) = match sec {
+            SearchSection::Songs => (&tracks, s.tracks_more.is_some(), s.tracks_more_loading),
+            SearchSection::Videos => (&videos, s.videos_more.is_some(), s.videos_more_loading),
+        };
+        return json!({
+            "all": section(sec),
+            "title": if sec == SearchSection::Songs { crate::tr!("nav-songs") } else { crate::tr!("nav-videos") },
+            "tracks": rows(list.iter().copied()),
+            "more": more,
+            "loadingMore": loading,
+        });
+    }
+    let empty = tracks.is_empty() && videos.is_empty() && s.albums.is_empty() && s.artists.is_empty() && s.playlists.is_empty() && s.community.is_empty() && s.podcasts.is_empty() && s.episodes.is_empty() && s.tracks_more.is_none() && s.videos_more.is_none();
+    // The top result: the first artist when the query is their name, else the first song.
+    let top = match s.artists.first().filter(|a| a.title.to_lowercase() == s.query.trim().to_lowercase()) {
+        Some(a) => Some(a.clone()),
+        None => tracks.first().map(|t| Card {
+            title: t.title.clone(),
+            subtitle: format!("{} • {}", crate::tr!("ui-song"), t.artist_line()),
+            thumbs: t.thumbs.clone(),
+            target: Target::Song((*t).clone()),
+            round: false,
+            links: t.artists.clone(),
+            album: None,
+        }),
+    };
+    json!({
+        "empty": empty,
+        "top": top,
+        "songs": rows(tracks.iter().take(4).copied()),
+        "allSongs": rows(tracks.iter().copied()),
+        "songsShowAll": tracks.len() <= 4 && s.tracks_more.is_some(),
+        "artists": cards(&s.artists),
+        "albums": cards(&s.albums),
+        "videos": rows(videos.iter().take(10).copied()),
+        "videosShowAll": videos.len() > 10 || s.videos_more.is_some(),
+        "moreSongs": rows(tracks.iter().skip(4).copied()),
+        "moreSongsShowAll": s.tracks_more.is_some(),
+        "playlists": cards(&s.playlists),
+        "community": cards(&s.community),
+        "podcasts": cards(&s.podcasts),
+        "episodes": rows(s.episodes.iter().take(6)),
+    })
+}
+
+/// The artist page (`pages::artist`).
+fn artist_view(a: &ArtistPage, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
+    let top: Vec<&Track> = a.top.iter().filter(|t| shows(t)).collect();
+    // Videos stand in for Top songs on a channel with none shown (a user channel, a cover artist).
+    let videos = if top.is_empty() { cards(&a.videos) } else { Vec::new() };
+    let header: Vec<Track> = if !top.is_empty() {
+        top.iter().map(|t| (*t).clone()).collect()
+    } else {
+        videos.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect()
+    };
+    // An artist of your uploads: all your songs by them.
+    let uploaded = crate::ytm::uploaded(&a.id);
+    let library = cards(&a.library);
+    let library_songs: Vec<&Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t) } else { None }).collect();
+    let banner = a.banner.iter().max_by_key(|t| t.width);
+    json!({
+        "id": a.id,
+        "name": a.name,
+        "banner": banner,
+        "subscribers": a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s)))),
+        "subscribed": a.subscribed,
+        "channel": a.channel_id,
+        "mix": a.mix,
+        "header": rows(header.iter()),
+        "topTitle": if uploaded { crate::tr!("nav-songs") } else { crate::tr!("nav-top-songs") },
+        "top": rows(top.iter().take(if uploaded { top.len() } else { 5 }).copied()),
+        "topAll": rows(top.iter().copied()),
+        "topPlaylist": a.top_playlist,
+        "releases": a.releases.iter().map(|r| json!({
+            "title": if r.title.is_empty() { crate::tr!("nav-albums-singles") } else { r.title.as_str() },
+            "cards": cards(&r.cards),
+            "load": match r.load {
+                ArtistReleaseLoad::Ready(_) => "ready",
+                ArtistReleaseLoad::Loading(_) => "loading",
+                ArtistReleaseLoad::Failed(_) => "failed",
+                ArtistReleaseLoad::Exhausted => "exhausted",
+            },
+        })).collect::<Vec<_>>(),
+        "videos": videos,
+        "library": library,
+        "librarySongs": rows(library_songs.iter().copied()),
+        "playlists": cards(&a.playlists),
+        "similar": cards(&a.similar),
+        "description": a.description.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+    })
+}

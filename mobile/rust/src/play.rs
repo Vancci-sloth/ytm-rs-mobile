@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -14,7 +15,7 @@ use serde_json::{Value, json};
 use crate::api::{Event, emit};
 use crate::audio::{AudioCmd, AudioEvent, AudioHandle};
 use crate::backend::{Backend, Req, Resp};
-use crate::model::Track;
+use crate::model::{Target, Track};
 use crate::player::media::{MediaSync, Shown};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
 
@@ -29,6 +30,12 @@ pub(crate) struct Play {
     told: Mutex<String>,
     saved_at: Mutex<Instant>,
     cover: Mutex<Cover>,
+    /// What the queue was started from (the desktop's `queue_source`): the album, playlist
+    /// or artist whose page shows Pause while it plays.
+    source: Mutex<Option<Target>>,
+    /// Counts the player's `DropPendingPlay`s: a play waiting for its list since an
+    /// earlier count doesn't start any more.
+    drops: AtomicU64,
 }
 
 /// The playing song's cover colours, as the desktop keeps them (`track_art`, `art_key`,
@@ -170,11 +177,13 @@ impl Play {
             saved_at: Mutex::new(Instant::now()),
             // The desktop's colours before any cover: red, over the idle backdrop.
             cover: Mutex::new(Cover { key: None, uncovered: false, art: crate::art::idle() }),
+            source: Mutex::new(None),
+            drops: AtomicU64::new(0),
         }
     }
 
     /// Do `f` with the player, then tell the app what it asked for and how it stands now.
-    fn with<R>(&self, f: impl FnOnce(&mut Player) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Player) -> R) -> R {
         let (r, effects, state, media) = {
             let mut p = self.player.lock().unwrap();
             let r = f(&mut p);
@@ -182,9 +191,19 @@ impl Play {
             if effects.iter().any(|e| matches!(e, Effect::RequestArt)) {
                 self.request_art(&p);
             }
+            for e in &effects {
+                match e {
+                    Effect::ForgetQueueSource => *self.source.lock().unwrap() = None,
+                    Effect::DropPendingPlay => {
+                        self.drops.fetch_add(1, Ordering::Relaxed);
+                    }
+                    _ => {}
+                }
+            }
+            let source = self.source.lock().unwrap().clone().filter(|_| !p.queue.plays_elsewhere());
             let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects);
             let cover = self.cover.lock().unwrap().json();
-            (r, effects, state_json(&p, cover), media)
+            (r, effects, state_json(&p, cover, source), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -406,6 +425,26 @@ impl Play {
         Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
     }
 
+    /// The queue now plays from `source` (an album, playlist or artist), or nothing in
+    /// particular, as the desktop's `queue_source` is set as a play starts.
+    pub(crate) fn set_source(&self, source: Option<Target>) {
+        *self.source.lock().unwrap() = source;
+    }
+
+    pub(crate) fn source(&self) -> Option<Target> {
+        self.source.lock().unwrap().clone()
+    }
+
+    /// How many plays waiting for their list have been called off (`DropPendingPlay`).
+    pub(crate) fn drops(&self) -> u64 {
+        self.drops.load(Ordering::Relaxed)
+    }
+
+    /// Settings › Content › Hide explicit songs.
+    pub(crate) fn hide_explicit(&self) -> bool {
+        self.player.lock().unwrap().settings.hide_explicit
+    }
+
     /// A song is current: Now playing has something to show.
     pub(crate) fn has_current(&self) -> bool {
         self.player.lock().unwrap().current().is_some()
@@ -465,7 +504,7 @@ impl Play {
 }
 
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value) -> String {
+fn state_json(p: &Player, cover: Value, source: Option<Target>) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -490,6 +529,8 @@ fn state_json(p: &Player, cover: Value) -> String {
         "settings": settings_json(&p.settings),
         // The cover's colours, which the look takes its accent from (`look::tokens`).
         "cover": cover,
+        // The album, playlist or artist playing, while the song playing is one of it.
+        "source": source,
     })
     .to_string()
 }

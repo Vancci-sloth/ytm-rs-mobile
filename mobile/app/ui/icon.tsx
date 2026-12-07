@@ -28,7 +28,25 @@ export const I = {
   MIC_VOCAL: '\u{e349}',
   HEART: '\u{e0f2}',
   MUSIC: '\u{e122}',
+  ELLIPSIS_VERTICAL: '\u{e0b7}',
+  THUMBS_DOWN: '\u{e189}',
+  TRASH_2: '\u{e18e}',
+  LIST_PLUS: '\u{e23f}',
+  LIST_MINUS: '\u{e23e}',
+  LIST_CHECKS: '\u{e1d0}',
+  RADIO: '\u{e142}',
+  DISC_3: '\u{e494}',
+  CHECK: '\u{e06c}',
+  UPLOAD: '\u{e19e}',
+  LINK: '\u{e102}',
+  DOWNLOAD: '\u{e0b2}',
+  FOLDER_OPEN: '\u{e247}',
+  PIN: '\u{e259}',
+  PIN_OFF: '\u{e2b6}',
 } as const;
+
+/** A glyph by the name the core gives it (a menu row's), as `theme::icon` names it. */
+export const glyphOf = (name: string | null | undefined): string | null => (name ? ((I as Record<string, string>)[name] ?? null) : null);
 
 /** A glyph `size` points tall, in the text colour unless told. */
 export function Icon({ glyph, size, color, style }: { glyph: string; size: number; color?: string; style?: StyleProp<TextStyle> }) {

@@ -6,6 +6,10 @@ import { AppState, Dimensions } from 'react-native';
 import YtmCore, { type CoreEvent } from '../modules/ytm-core';
 
 export type Thumb = { url: string; width: number; height: number };
+/** `model::Target`, as serde writes it. */
+export type Target = { Song: Track } | { Album: string } | { Playlist: string } | { Artist: string };
+/** `model::Card`. */
+export type Card = { title: string; subtitle: string; thumbs: Thumb[]; target: Target; round: boolean; links: Link[]; album?: string | null };
 export type Link = { name: string; id?: string | null };
 /** `model::Track`. */
 export type Track = {
@@ -18,6 +22,14 @@ export type Track = {
   explicit?: boolean;
   video?: boolean;
   music_video?: boolean;
+  track_nr?: number | null;
+  plays?: number | null;
+  /** Added by the core for rows: the plays as the desktop words them. */
+  playsText?: string;
+  /** An album's row: its number in the album. */
+  number?: number;
+  /** An album's row by the album's own artists: no byline. */
+  albumArtists?: boolean;
 };
 
 export type PlayerState = {
@@ -29,6 +41,8 @@ export type PlayerState = {
   shuffled: boolean;
   repeat: 'off' | 'all' | 'one';
   cover: { id?: string; accent: string; brightness: number } | null;
+  /** The album, playlist or artist playing, while the song playing is one of it. */
+  source: Target | null;
 };
 
 /** `nav::Page`, as the core writes it. */
@@ -75,6 +89,7 @@ const readShell = (): Shell => JSON.parse(YtmCore.shell());
 const players = new Store<PlayerState | null>(null);
 let shells: Store<Shell>;
 const toasts = new Store<Toast | null>(null);
+const revisions = new Store(0);
 const responses = new Set<(r: any) => void>();
 
 /** Starts the core and listens to it: before anything draws (the look comes from it). */
@@ -89,6 +104,8 @@ export function startCore() {
         // No song any more: Now playing has nothing to show (`OpenNowPlaying` needs one).
         if (p.index == null && shells.get().npOpen) shell({ type: 'OpenNowPlaying', open: false });
       } else if (p.type === 'Toast') toasts.set({ text: p.text, at: Date.now() });
+    } else if (e.kind === 'content') {
+      revisions.set(e.revision);
     } else if (e.kind === 'response') {
       const r = JSON.parse(e.json);
       responses.forEach((f) => f(r));
@@ -111,6 +128,44 @@ export function shell(cmd: object): boolean {
 }
 
 export const go = (page: Page) => shell({ type: 'Go', page });
+
+/** Something tapped on a page, as the desktop's `ui::Action` (mobile/rust/src/content.rs). */
+export function act(a: object) {
+  const out = JSON.parse(YtmCore.contentAct(JSON.stringify(a)));
+  if (out.copy) YtmCore.copy(out.copy);
+  // It may have gone to a page.
+  shells.set(readShell());
+}
+
+/** A menu row: its glyph's name, label and act; `choice` rows (a sort's) show a tick or nothing. */
+export type MenuItem = { divider: true } | { glyph: string | null; label: string; act: object; choice?: boolean; divider?: undefined };
+
+/** A song's or a card's menu, as the core lists it. */
+export const menuOf = (of: { track: Track; album?: string | null } | { card: Card }): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+
+export type PageState = { loading: boolean; failed: boolean; offline: boolean; signedIn: boolean };
+export type Content<T> = { state: PageState; data: T | null; revision: number };
+
+/** What `page` shows now, read again whenever the core says the pages changed. */
+export function useContent<T = any>(page: Page): Content<T> {
+  const key = JSON.stringify(page);
+  return useSyncExternalStore(revisions.subscribe, () => readContent(key));
+}
+
+/** Each page's view, read once per revision of the pages. */
+const views = new Map<string, { revision: number; view: Content<any> }>();
+function readContent(key: string): Content<any> {
+  const revision = revisions.get();
+  let v = views.get(key);
+  if (!v || v.revision !== revision) {
+    v = { revision, view: JSON.parse(YtmCore.content(key)) };
+    views.delete(key);
+    views.set(key, v);
+    // The pages shown lately, no more.
+    if (views.size > 16) views.delete(views.keys().next().value!);
+  }
+  return v.view;
+}
 
 export const usePlayer = () => useSyncExternalStore(players.subscribe, players.get);
 export const useShell = () => useSyncExternalStore(shells.subscribe, shells.get);
@@ -141,10 +196,13 @@ export function usePosition(on: boolean): Position {
   const [p, setP] = useState<Position>(() => JSON.parse(YtmCore.position()));
   const state = usePlayer();
   useEffect(() => {
-    setP(JSON.parse(YtmCore.position()));
-    if (!on) return;
-    const id = setInterval(() => setP(JSON.parse(YtmCore.position())), 33);
-    return () => clearInterval(id);
+    const read = () => setP(JSON.parse(YtmCore.position()));
+    const first = setTimeout(read, 0);
+    const id = on ? setInterval(read, 33) : undefined;
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
   }, [on, state]);
   return p;
 }

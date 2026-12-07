@@ -1,5 +1,5 @@
-// The top of the screen on a phone (§1.13): back when there's a page behind, the
-// page's name (Home has the sidebar's logo), then search and the account. Forward has no
+// The top of the screen on a phone (§1.13): back when there's a page behind, Home's
+// logo (the sidebar's), then search and the account. Forward has no
 // button: the way forward is kept, as the desktop keeps it, but a phone has no gesture
 // for it.
 import { Pressable, Text, View } from 'react-native';
@@ -22,21 +22,10 @@ function Logo() {
   );
 }
 
-/** A page's name, where it has one before it loads. */
-export function pageTitle(page: Page): string {
-  switch (page.kind) {
-    case 'Explore':
-    case 'Mood':
-      return tr('nav-explore');
-    case 'Library':
-      return tr('nav-library');
-    case 'Jam':
-      return tr('nav-listen-together');
-    case 'Search':
-      return page.id;
-    default:
-      return '';
-  }
+/** The name of a page that doesn't show its own yet (the content pages draw theirs, as
+ * the desktop's `page_title`; Listen together comes with milestone 10). */
+function pageTitle(page: Page): string {
+  return page.kind === 'Jam' ? tr('nav-listen-together') : '';
 }
 
 function Button({ glyph, label, onPress }: { glyph: string; label: string; onPress(): void }) {
