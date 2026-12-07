@@ -389,7 +389,9 @@ fn retime_settled(video_id: &str, wait: impl FnOnce()) -> bool {
     last
 }
 
-/// Ask for a new folder (the system picker, on its own thread).
+/// Ask for a new folder (the system picker, on its own thread). On Android the app
+/// shows the system's own picker and calls `set_folder`.
+#[cfg(not(ytm_mobile))]
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {

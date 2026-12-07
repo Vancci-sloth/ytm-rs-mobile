@@ -1,0 +1,5 @@
+# Written by mobile/rust/build.sh from the Rust core.
+src/main/jniLibs/
+src/main/java/uniffi/
+# Gradle output.
+build/

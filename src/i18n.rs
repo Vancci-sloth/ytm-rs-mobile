@@ -17,6 +17,17 @@ use std::sync::{Mutex, OnceLock};
 use fluent_templates::fluent_bundle::FluentValue;
 use fluent_templates::{LanguageIdentifier, Loader};
 
+// The Android core (mobile/rust) builds this file from two folders down.
+#[cfg(ytm_mobile)]
+fluent_templates::static_loader! {
+    static LOCALES = {
+        locales: "../../locales",
+        fallback_language: "en-US",
+        customise: |bundle| bundle.set_use_isolating(false),
+    };
+}
+
+#[cfg(not(ytm_mobile))]
 fluent_templates::static_loader! {
     static LOCALES = {
         locales: "./locales",

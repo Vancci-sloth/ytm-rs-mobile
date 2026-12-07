@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.ytmcore'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.ytmcore"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // UniFFI's Kotlin bindings (src/main/java/uniffi, written by mobile/rust/build.sh) call
+  // the Rust library (src/main/jniLibs) through JNA.
+  implementation "net.java.dev.jna:jna:5.17.0@aar"
+}

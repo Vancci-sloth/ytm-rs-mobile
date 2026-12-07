@@ -238,9 +238,15 @@ pub fn describe(e: &anyhow::Error) -> String {
     }
 }
 
+#[cfg(not(ytm_mobile))]
+type Tls = native_tls::TlsStream<TcpStream>;
+// The Android core has no platform TLS (OpenSSL): rustls, with the same trust-anything check.
+#[cfg(ytm_mobile)]
+type Tls = crate::cast_tls::Stream;
+
 /// Cast's control channel to a speaker.
 struct Channel {
-    tls: native_tls::TlsStream<TcpStream>,
+    tls: Tls,
     /// Bytes read but not yet a whole message.
     pending: Vec<u8>,
     next_id: u64,
@@ -255,8 +261,10 @@ impl Channel {
         tcp.set_nodelay(true)?;
         // Cast devices present certificates of their own, signed by Google's device CA
         // rather than a web one: there's no name to check them against.
-        let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
-        let tls = tls.connect("cast", tcp).map_err(|e| anyhow!("TLS: {e}"))?;
+        #[cfg(not(ytm_mobile))]
+        let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?.connect("cast", tcp).map_err(|e| anyhow!("TLS: {e}"))?;
+        #[cfg(ytm_mobile)]
+        let tls = crate::cast_tls::connect(tcp).map_err(|e| anyhow!("TLS: {e}"))?;
         let mut ch = Self { tls, pending: Vec::new(), next_id: 0, pinged: Instant::now() };
         ch.connect(RECEIVER)?;
         Ok(ch)
