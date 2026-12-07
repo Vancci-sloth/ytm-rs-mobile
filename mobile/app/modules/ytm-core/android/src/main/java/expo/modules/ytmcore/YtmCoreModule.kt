@@ -78,6 +78,44 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.themeCover(id)?.let { "data:image/jpeg;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
     }
 
+    Function("shell") {
+      uniffi.ytm_mobile.shell()
+    }
+
+    Function("shellCommand") { json: String ->
+      uniffi.ytm_mobile.shellCommand(json)
+    }
+
+    Function("position") {
+      uniffi.ytm_mobile.position()
+    }
+
+    Function("backdrop") {
+      uniffi.ytm_mobile.backdrop()
+    }
+
+    Function("coverImage") { thumbs: String, px: Int ->
+      uniffi.ytm_mobile.coverImage(thumbs, px.toUInt())
+    }
+
+    // What the status bar, the navigation bar and a cutout cover of the window, in dp:
+    // the app draws edge to edge and keeps its controls clear of them.
+    Function("insets") {
+      val activity = appContext.currentActivity
+      val view = activity?.window?.decorView
+      val insets = view?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
+      val bars = insets?.getInsets(
+        androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+      )
+      val density = activity?.resources?.displayMetrics?.density ?: 1f
+      mapOf(
+        "top" to (bars?.top ?: 0) / density,
+        "bottom" to (bars?.bottom ?: 0) / density,
+        "left" to (bars?.left ?: 0) / density,
+        "right" to (bars?.right ?: 0) / density,
+      )
+    }
+
     // The phone's accent, read again: it changes with the wallpaper.
     Function("readSystemAccent") {
       appContext.reactContext?.let { CoreHost.readSystemAccent(it) }

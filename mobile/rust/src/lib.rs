@@ -39,6 +39,7 @@ mod shared {
     pub mod lyrics_cache;
     pub mod m4a;
     pub mod model;
+    pub mod nav;
     pub mod opus;
     // The player without a window: queue, shuffle, what plays next, session restore (see
     // docs/mobile/PLAN.md, milestone 2).
@@ -84,6 +85,7 @@ mod android_context;
 mod cast_tls;
 mod look;
 mod play;
+mod shell;
 mod wire;
 
 use std::path::PathBuf;

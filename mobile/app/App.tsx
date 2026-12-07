@@ -1,194 +1,120 @@
-// A check of the pipeline: search through the Rust core, play through its player (the
-// desktop's own queue and playback logic), drawn in the desktop's look (its themes,
-// resolved by the core). The real interface, screen by screen as the desktop app's,
-// replaces this.
-import { useEffect, useMemo, useState } from 'react';
-import { AppState, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+// The app's frame on a phone (docs/mobile/ui-spec.md §1.13), top to bottom: the
+// background under the status bar, the top bar, the page, the player bar, the tabs; Now
+// playing slides up over all of it behind the player bar. Where it is and what Back does
+// is the core's (mobile/rust/src/shell.rs), as on the desktop; this draws it.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, BackHandler, Easing, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import YtmCore, { type CoreEvent } from './modules/ytm-core';
-import { ThemeProvider, useTheme } from './theme';
+import { shell, startCore, useCurrent, useInsets, useShell } from './core';
+import { PageView } from './screens/Pages';
+import { ThemeProvider, ForceDark, useTheme } from './theme';
+import { curve, easeBack, easeOut, useLinear } from './ui/anim';
+import { Backdrop } from './ui/Backdrop';
+import { Bar, BAR_H } from './ui/Bar';
+import { NowPlaying } from './ui/NowPlaying';
+import { Snackbar } from './ui/Snackbar';
+import { useSwipe } from './ui/swipe';
+import { TAB_H, TabBar } from './ui/TabBar';
+import { TopBar } from './ui/TopBar';
 
-// The core first: the look comes from it.
-YtmCore.start('');
-
-type Track = { id: string; title: string; artists: { name: string }[]; duration?: number };
-type PlayerState = {
-  queue: Track[];
-  index: number | null;
-  playing: boolean;
-  buffering: boolean;
-  shuffled: boolean;
-  repeat: 'off' | 'all' | 'one';
-  cover: { accent: string; brightness: number };
-};
-type ThemeInfo = { id: string; name: string; hasCover: boolean };
-
-const player = (cmd: object) => YtmCore.player(JSON.stringify(cmd));
-
-/** Settings › Appearance › Mode, as the desktop labels it (`theme::Appearance`). */
-const MODE_LABEL = { system: 'ui-system', light: 'ui-mode-light', dark: 'ui-mode-dark' } as const;
+// The core first: the look and the frame come from it.
+startCore();
 
 export default function App() {
   return (
     <ThemeProvider>
-      <Check />
+      <Frame />
     </ThemeProvider>
   );
 }
 
-function Check() {
+/** A page coming in (`pages.rs:21-32`): from 0.15 opaque and 18 points low (and the
+ * theme's own rise), over secs(0.32), eased out. Not for a page reloaded in place. */
+function usePageIn(visits: number) {
   const t = useTheme();
-  const [query, setQuery] = useState('');
-  const [tracks, setTracks] = useState<Track[]>([]);
-  const [state, setState] = useState<PlayerState | null>(null);
-  const [status, setStatus] = useState('');
-  const themes = useMemo<ThemeInfo[]>(() => JSON.parse(YtmCore.themeList()), []);
-
+  const v = useRef(new Animated.Value(1)).current;
   useEffect(() => {
-    const sub = YtmCore.addListener('onCoreEvent', (e: CoreEvent) => {
-      if (e.kind === 'response') {
-        const r = JSON.parse(e.json);
-        if (r.type === 'Search') setTracks(r.tracks);
-        else if (r.type === 'Error') setStatus(r.text);
-      } else if (e.kind === 'player') {
-        const p = JSON.parse(e.json);
-        if (p.type === 'State') setState(p);
-        else if (p.type === 'Toast') setStatus(p.text);
-      }
+    v.setValue(0);
+    const a = Animated.timing(v, { toValue: 1, duration: t.durHand(0.32), easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    a.start();
+    return () => a.stop();
+    // A new visit starts it, not a new look.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visits, v]);
+  const rise = 18 + (t.tokens.preset.app.page_rise_px ?? 0);
+  return {
+    opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.15, 1] }),
+    transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }) }],
+  };
+}
+
+function Frame() {
+  const t = useTheme();
+  const insets = useInsets();
+  const frame = useShell();
+  const track = useCurrent();
+  const open = frame.npOpen && !!track;
+
+  // Now playing's slide: the theme's length, eased out; a springing theme's overshoot
+  // isn't for this (it would leave a gap at the bottom), so it stops at the top.
+  const spring = !!t.tokens.preset.app.controls?.spring;
+  const lin = useLinear(open, t.durTimed(t.tokens.preset.app.np_open_secs ?? 0.42));
+  const np = useMemo(() => curve(lin, spring ? (x) => Math.min(1, easeBack(x)) : easeOut), [lin, spring]);
+  // The bar turns dark once Now playing is half way up.
+  const [barDark, setBarDark] = useState(open);
+  const [npUp, setNpUp] = useState(open);
+  useEffect(() => {
+    const id = np.addListener(({ value }: { value: number }) => {
+      setBarDark(value >= 0.5);
+      setNpUp(value >= 1);
     });
-    // How the player stands, in case it played on while this was away.
-    player({ type: 'State' });
-    const bg = AppState.addEventListener('change', (s) => s !== 'active' && YtmCore.savePlayer());
-    return () => {
-      sub.remove();
-      bg.remove();
-    };
+    return () => np.removeListener(id);
+  }, [np]);
+
+  // Android's Back goes as the desktop's: Now playing, then Settings, then the page
+  // before; with nothing to go back to, Android has it (the app goes to the background).
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => shell({ type: 'Back' }));
+    return () => sub.remove();
   }, []);
 
-  const search = () => {
-    setStatus('');
-    YtmCore.request(JSON.stringify({ type: 'Search', query }));
-  };
-
-  const current = state?.index != null ? state.queue[state.index] : undefined;
-  const c = t.color;
-  const chip = (on: boolean) => ({
-    backgroundColor: on ? c.text : t.glass(0.09),
-    borderRadius: Math.min(17, Math.max(4, t.tokens.radius.widget * 0.55)),
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  });
-  const chipText = (on: boolean) => [t.font('semibold', 13.5), { color: on ? c.onText : c.text }];
-  const mode = t.tokens.choices.mode || 'system';
+  const barSwipe = useSwipe((up) => shell({ type: 'OpenNowPlaying', open: up }));
+  const pageIn = usePageIn(frame.visits);
+  const barRoom = track ? BAR_H : 0;
 
   return (
-    <View style={[styles.page, { backgroundColor: c.page }]}>
-      <StatusBar style={t.light ? 'dark' : 'light'} />
-      <ScrollView horizontal style={styles.strip} contentContainerStyle={styles.stripIn} showsHorizontalScrollIndicator={false}>
-        {themes.map((th) => {
-          const on = th.id === t.tokens.id;
-          const cover = th.hasCover ? YtmCore.themeCover(th.id) : null;
-          return (
-            <Pressable key={th.id} onPress={() => t.choose({ theme: th.id })} style={styles.themeCard}>
-              {cover ? (
-                <Image source={{ uri: cover }} style={[styles.themeCover, { borderRadius: t.tokens.radius.card, borderColor: on ? c.accent : 'transparent' }]} />
-              ) : null}
-              <Text numberOfLines={1} style={[t.font(on ? 'semibold' : 'regular', 12), { color: on ? c.text : c.textDim }]}>
-                {th.name}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      <View style={styles.modes}>
-        {(['system', 'light', 'dark'] as const).map((m) => (
-          <Pressable key={m} style={chip(mode === m)} onPress={() => t.choose({ mode: m })}>
-            <Text style={chipText(mode === m)}>{YtmCore.tr(MODE_LABEL[m])}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <TextInput
-        style={[
-          styles.search,
-          t.font('regular', 14),
-          { backgroundColor: t.glass(0.08), color: c.text, borderRadius: t.tokens.preset.app.search_radius ?? t.tokens.radius.widget },
-        ]}
-        placeholder={YtmCore.tr('nav-search-music')}
-        placeholderTextColor={c.textFaint}
-        selectionColor={c.accent}
-        value={query}
-        onChangeText={setQuery}
-        onSubmitEditing={search}
-        returnKeyType="search"
-      />
-      {status ? <Text style={[t.font('regular', 12.5), styles.status, { color: c.textDim }]}>{status}</Text> : null}
-      <FlatList
-        data={tracks}
-        keyExtractor={(tr) => tr.id}
-        renderItem={({ item, index }) => {
-          const playing = current?.id === item.id;
-          return (
-            <Pressable
-              style={({ pressed }) => [styles.row, { borderRadius: 8, backgroundColor: pressed || playing ? t.glass(0.07) : 'transparent' }]}
-              onPress={() => player({ type: 'PlayList', tracks, start: index })}
-            >
-              <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: playing ? c.accent : c.text }]}>
-                {item.title}
-              </Text>
-              <Text numberOfLines={1} style={[t.font('regular', 13), { color: c.textDim }]}>
-                {item.artists.map((a) => a.name).join(', ')}
-              </Text>
-            </Pressable>
-          );
-        }}
-      />
-      <View style={[styles.bar, { backgroundColor: t.panel(0.35), borderRadius: t.tokens.radius.panel }]}>
-        <Text numberOfLines={1} style={[t.font('semibold', 15), { color: c.text }]}>
-          {current ? current.title : ' '}
-        </Text>
-        <Text numberOfLines={1} style={[t.font('regular', 13.5), { color: c.textDim }]}>
-          {current
-            ? `${(state?.index ?? 0) + 1}/${state?.queue.length}${state?.buffering ? ' · …' : ''}${state?.shuffled ? ' · shuffle' : ''} · repeat ${state?.repeat}`
-            : ' '}
-        </Text>
-        <View style={styles.controls}>
-          <Pressable style={chip(false)} onPress={() => player({ type: 'Prev' })}>
-            <Text style={[styles.icon, { color: c.text }]}>{'\u{e15f}'}</Text>
-          </Pressable>
-          <Pressable style={[chip(false), { backgroundColor: c.accent }]} onPress={() => player({ type: 'Toggle' })}>
-            <Text style={[styles.icon, { color: c.onAccent }]}>{state?.playing ? '\u{e12e}' : '\u{e13c}'}</Text>
-          </Pressable>
-          <Pressable style={chip(false)} onPress={() => player({ type: 'Next' })}>
-            <Text style={[styles.icon, { color: c.text }]}>{'\u{e160}'}</Text>
-          </Pressable>
-          <Pressable style={chip(!!state?.shuffled)} onPress={() => player({ type: 'ToggleShuffle' })}>
-            <Text style={[styles.icon, { color: state?.shuffled ? c.onText : c.text }]}>{'\u{e15e}'}</Text>
-          </Pressable>
-          <Pressable style={chip(state?.repeat !== 'off' && !!state)} onPress={() => player({ type: 'Repeat' })}>
-            <Text style={[styles.icon, { color: state && state.repeat !== 'off' ? c.onText : c.text }]}>
-              {state?.repeat === 'one' ? '\u{e1fd}' : '\u{e146}'}
-            </Text>
-          </Pressable>
+    <View style={{ flex: 1, backgroundColor: t.color.bg }}>
+      <StatusBar style={npUp || !t.light ? 'light' : 'dark'} />
+      {/* Nothing drawn under Now playing once it's all the way up; the page keeps where it was. */}
+      <View style={{ flex: 1, display: npUp ? 'none' : 'flex' }}>
+        <Backdrop light={t.light} />
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: TAB_H + insets.bottom + barRoom }}>
+          <TopBar />
+          <Animated.View style={[{ flex: 1 }, pageIn]}>
+            <PageView key={JSON.stringify(frame.page) + frame.settingsOpen} />
+          </Animated.View>
         </View>
-        <Text style={[t.font('regular', 11), { color: c.textFaint }]}>
-          {`${t.tokens.font.ui.faces[0]} · accent ${c.accent} · cover ${state?.cover?.accent ?? '-'} · glass ${t.tokens.glass}`}
-        </Text>
+        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+          <TabBar inset={insets.bottom} />
+        </View>
       </View>
+      <NowPlaying t={np} open={open} />
+      {/* The bar over Now playing, sliding down over the tabs as it comes up. */}
+      <Animated.View
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: TAB_H + insets.bottom,
+          transform: [{ translateY: np.interpolate({ inputRange: [0, 1], outputRange: [0, TAB_H] }) }],
+        }}
+      >
+        <ForceDark on={barDark}>
+          <Bar np={np} swipe={barSwipe} />
+        </ForceDark>
+      </Animated.View>
+      {/* Over everything, 18 points above the bar wherever it is. */}
+      <Snackbar bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  page: { flex: 1, paddingTop: 40 },
-  strip: { flexGrow: 0 },
-  stripIn: { paddingHorizontal: 12, gap: 10 },
-  themeCard: { width: 76, gap: 4 },
-  themeCover: { width: 76, height: 76, borderWidth: 2 },
-  modes: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 10 },
-  search: { margin: 12, paddingHorizontal: 16, paddingVertical: 10 },
-  status: { marginHorizontal: 12 },
-  row: { paddingHorizontal: 12, paddingVertical: 8, marginHorizontal: 4 },
-  bar: { margin: 8, padding: 12, gap: 2 },
-  controls: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 10 },
-  icon: { fontFamily: 'lucide', fontSize: 20, lineHeight: 20, includeFontPadding: false },
-});

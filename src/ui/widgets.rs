@@ -4,7 +4,7 @@
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::Action;
-use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
+use crate::model::{Card, Link, Target, Thumb, Track, fetch_px, pick_thumb, sized};
 use crate::theme::{self, icon};
 use crate::ytm::SongRating;
 
@@ -711,14 +711,6 @@ pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let fg = theme::lerp_color(theme::TEXT, Color32::from_gray(15), s);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
     resp
-}
-
-/// The size to fetch an image at for `px` pixels: rounded up to a few fixed steps, so
-/// resizing the window doesn't fetch a new size every frame and small covers (rows,
-/// sidebar, player bar) share one download.
-fn fetch_px(px: u32) -> u32 {
-    const STEPS: [u32; 9] = [60, 120, 180, 240, 360, 544, 720, 960, 1200];
-    STEPS.into_iter().find(|&s| s >= px).unwrap_or(1200)
 }
 
 /// The cover URL to paint at `px`: that size once it has loaded, else the size shown

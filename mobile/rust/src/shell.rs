@@ -1,0 +1,150 @@
+//! The app's frame, as the desktop window keeps it (`ui::App::go`, `nav_back`): the page
+//! shown and the way back to it (`crate::nav`), Settings open over it, and Now playing
+//! with its tab. What's kept across launches (the page to open on, whether Now playing
+//! shows just the artwork) goes in `shell.json`, as the desktop's in app.ron.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::nav::{History, NpTab, Page, opened, start_choice, start_page};
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct Kept {
+    /// Settings › General › Window › Open on, by its key (`nav::START_PAGES`).
+    start_page: String,
+    /// Now playing showed just the artwork.
+    np_art: bool,
+    /// The time shows what's left of the song (the desktop's `time_left`, toggled by
+    /// tapping it). Settings come over in milestone 9; until then it's kept here.
+    time_left: bool,
+}
+
+pub(crate) struct Shell {
+    page: Page,
+    trail: History,
+    /// Settings, over the page (not a page of the history).
+    settings_open: bool,
+    np_open: bool,
+    np_tab: NpTab,
+    kept: Kept,
+    file: PathBuf,
+    /// Pages visited, so the app knows to start a page's transition.
+    visits: u64,
+    /// The page shown asked for again, so the app reloads it in place.
+    refreshes: u64,
+}
+
+impl Shell {
+    pub(crate) fn new(data_dir: &Path, logged_in: bool) -> Self {
+        let file = data_dir.join("shell.json");
+        let kept: Kept = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        // Settings › Playback › Show podcasts comes with Settings (docs/mobile/PLAN.md,
+        // milestone 9): off, as the desktop starts.
+        let page = start_page(&start_choice(&kept.start_page), logged_in, false);
+        Self {
+            page,
+            trail: History::default(),
+            settings_open: false,
+            np_open: false,
+            np_tab: if kept.np_art { NpTab::Art } else { NpTab::Lyrics },
+            kept,
+            file,
+            visits: 0,
+            refreshes: 0,
+        }
+    }
+
+    /// How the frame stands, for the app.
+    pub(crate) fn state(&self) -> Value {
+        json!({
+            "page": self.page,
+            "canGoBack": self.trail.can_go_back(),
+            "settingsOpen": self.settings_open,
+            "npOpen": self.np_open,
+            "npTab": self.np_tab,
+            "timeLeft": self.kept.time_left,
+            "visits": self.visits,
+            "refreshes": self.refreshes,
+        })
+    }
+
+    /// A command from the app, as JSON. `current`: a song is current (Now playing opens
+    /// only then). Answers whether it did something: Back with nothing to go back to
+    /// doesn't, and Android takes it then.
+    pub(crate) fn command(&mut self, json: &str, current: bool) -> anyhow::Result<bool> {
+        let v: Value = serde_json::from_str(json)?;
+        let kind = v.get("type").and_then(Value::as_str).ok_or_else(|| anyhow::anyhow!("`type` missing"))?;
+        match kind {
+            "Go" => self.go(serde_json::from_value(v["page"].clone())?),
+            "Back" => return Ok(self.back()),
+            "OpenNowPlaying" => {
+                if current {
+                    self.np_open = v["open"].as_bool().unwrap_or(true);
+                }
+            }
+            // A tab's chip: that tab, or the artwork alone when it's the one showing.
+            "PickNpTab" => {
+                let chip: NpTab = serde_json::from_value(v["tab"].clone())?;
+                self.np_tab = self.np_tab.picked(chip);
+                self.keep_np_art();
+            }
+            // The time tapped: the time so far, or what's left (`widgets::time_toggle`).
+            "ToggleTimeLeft" => {
+                self.kept.time_left = !self.kept.time_left;
+                self.keep();
+            }
+            other => anyhow::bail!("unknown shell command {other}"),
+        }
+        Ok(true)
+    }
+
+    /// As the desktop's `go`: any navigation closes Now playing; Settings opens over the
+    /// page; the page shown refreshes.
+    fn go(&mut self, page: Page) {
+        let page = opened(page);
+        self.np_open = false;
+        if page == Page::Settings {
+            self.settings_open = true;
+            return;
+        }
+        self.settings_open = false;
+        if self.trail.visit(&mut self.page, page) {
+            self.visits += 1;
+        } else {
+            self.refreshes += 1;
+        }
+    }
+
+    /// As the desktop's `nav_back`: Now playing closes first, then Settings, then the page
+    /// before. (Full screen and a search's Show all come with their screens.)
+    fn back(&mut self) -> bool {
+        if self.np_open {
+            self.np_open = false;
+        } else if self.settings_open {
+            self.settings_open = false;
+        } else if self.trail.back(&mut self.page) {
+            self.visits += 1;
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn keep_np_art(&mut self) {
+        let art = self.np_tab == NpTab::Art;
+        if art != self.kept.np_art {
+            self.kept.np_art = art;
+            self.keep();
+        }
+    }
+
+    fn keep(&self) {
+        if let Ok(text) = serde_json::to_string(&self.kept)
+            && let Err(e) = std::fs::write(&self.file, text)
+        {
+            log::warn!("couldn't keep the frame: {e}");
+        }
+    }
+}

@@ -394,6 +394,33 @@ impl Play {
         self.cover.lock().unwrap().art.accent
     }
 
+    /// The cover's backdrop as `art.rs` makes it (64×64, tinted and blurred), as a PNG
+    /// `data:` URI, for what's drawn behind the pages.
+    pub(crate) fn backdrop(&self) -> Option<String> {
+        use base64::Engine;
+        let art = self.cover.lock().unwrap().art.clone();
+        let side = crate::art::SIZE;
+        let img = image::RgbaImage::from_raw(side, side, art.rgba)?;
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+        Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+    }
+
+    /// A song is current: Now playing has something to show.
+    pub(crate) fn has_current(&self) -> bool {
+        self.player.lock().unwrap().current().is_some()
+    }
+
+    /// Where the song is, for the progress line, as the player bar reads it: the stream's
+    /// length, else the song's listed one; the position as the audio clock smooths it.
+    pub(crate) fn position_json(&self) -> String {
+        let p = self.player.lock().unwrap();
+        let status = &self.audio.status;
+        let total = status.duration().map(|d| d.as_secs_f32()).or(p.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
+        let pos = status.position_smooth().as_secs_f32().min(total.max(0.0));
+        json!({ "pos": pos, "total": total, "playing": p.playing(), "buffering": p.buffering }).to_string()
+    }
+
     pub(crate) fn on_audio(&self, ev: AudioEvent) {
         // No A-B repeat on the phone yet: nothing loops.
         self.with(|p| p.on_audio(ev, None));

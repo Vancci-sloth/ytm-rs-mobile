@@ -73,111 +73,17 @@ use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
 pub use crate::player::{Repeat, fmt_time};
 
-#[derive(Clone, PartialEq, Hash, Debug)]
-pub enum Page {
-    Home,
-    Explore,
-    /// A Moods & genres category, by its browse params.
-    Mood(String),
-    Library(LibTab),
-    Search(String),
-    Album(String),
-    Playlist(String),
-    Artist(String),
-    Settings,
-    /// Transfer from Spotify.
-    Transfer,
-    /// Listen together.
-    Jam,
-}
-
-#[derive(Clone, Copy, PartialEq, Hash, Debug)]
-pub enum LibTab {
-    Playlists,
-    /// Every song saved to the library (`LIBRARY_SONGS`), as the website's Songs.
-    Saved,
-    /// Liked songs: the Liked Music playlist.
-    Songs,
-    Albums,
-    /// Subscribed artists.
-    Artists,
-    /// Saved podcast shows (with Settings › Playback › Show podcasts on).
-    Podcasts,
-    History,
-    Uploads,
-    /// Songs saved on this computer: played from their files, so offline and signed out too.
-    Downloads,
-}
-
-impl LibTab {
-    pub(super) const ALL: [Self; 9] = [
-        Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
-        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads,
-    ];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Playlists => crate::tr!("nav-playlists"),
-            Self::Saved => crate::tr!("nav-songs"),
-            Self::Songs => crate::tr!("nav-liked-songs"),
-            Self::Albums => crate::tr!("nav-albums"),
-            Self::Artists => crate::tr!("nav-artists"),
-            Self::Podcasts => crate::tr!("nav-podcasts"),
-            Self::History => crate::tr!("nav-history"),
-            Self::Uploads => crate::tr!("nav-uploads"),
-            Self::Downloads => crate::tr!("settings-downloads"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum NpTab {
-    Lyrics,
-    UpNext,
-    Related,
-    Comments,
-    /// Neither panel: just the artwork.
-    Art,
-}
+// Pages, history and the start page are the shared `crate::nav`'s.
+pub use crate::nav::{LibTab, NpTab, Page};
+use crate::nav::{History, START_PAGES, start_choice, start_page};
 
 pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
-
-/// Settings › General › Window › Open on: the pages the app can start on, as saved and
-/// as listed.
-pub(super) const START_PAGES: [(&str, Page); 11] = [
-    ("home", Page::Home),
-    ("explore", Page::Explore),
-    ("library", Page::Library(LibTab::Playlists)),
-    ("songs", Page::Library(LibTab::Saved)),
-    ("liked", Page::Library(LibTab::Songs)),
-    ("albums", Page::Library(LibTab::Albums)),
-    ("artists", Page::Library(LibTab::Artists)),
-    ("podcasts", Page::Library(LibTab::Podcasts)),
-    ("history", Page::Library(LibTab::History)),
-    ("uploads", Page::Library(LibTab::Uploads)),
-    ("downloads", Page::Library(LibTab::Downloads)),
-];
 
 fn start_page_label(page: &Page) -> String {
     match page {
         Page::Explore => crate::tr!("nav-explore").to_owned(),
         Page::Library(tab) => crate::tr!("nav-library-section", tab = tab.label()),
         _ => crate::tr!("settings-home").to_owned(),
-    }
-}
-
-/// The page picked to open on, from the saved `start_page` key (Home for anything unknown).
-fn start_choice(saved: &str) -> Page {
-    START_PAGES.into_iter().find(|(k, ..)| *k == saved).map_or(Page::Home, |(.., p)| p)
-}
-
-/// The page the app opens on: the one picked, or Home when it can't show this time (the
-/// account's Library signed out, Podcasts hidden). The pick itself stays for next time.
-fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
-    match choice {
-        Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && *t != LibTab::Downloads => Page::Home,
-        p => p.clone(),
     }
 }
 
@@ -502,8 +408,8 @@ pub struct App {
     page: Page,
     /// Settings › General › Window › Open on: the page the app starts on.
     start_page: Page,
-    back: Vec<Page>,
-    forward: Vec<Page>,
+    /// The pages behind and ahead (Back, Forward).
+    trail: History,
     page_changed: f64,
     /// Room the page leaves at its top and bottom for glass it scrolls under.
     page_insets: [f32; 2],
@@ -1064,8 +970,7 @@ impl App {
             bg,
             page: Page::Home,
             start_page: start_choice,
-            back: Vec::new(),
-            forward: Vec::new(),
+            trail: History::default(),
             page_changed: 0.0,
             page_insets: [0.0, 0.0],
             page_scrolled: 0.0,
@@ -1446,11 +1351,7 @@ impl App {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
-        // An episode's show stands where a song's artist does; it opens as the playlist it is.
-        let page = match page {
-            Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
-            p => p,
-        };
+        let page = crate::nav::opened(page);
         self.np_open = false;
         // Settings opens over the page, which stays where it is.
         if page == Page::Settings {
@@ -1462,15 +1363,12 @@ impl App {
         if matches!(page, Page::Search(_)) {
             self.search_all = None;
         }
-        if page == self.page {
+        if self.trail.visit(&mut self.page, page) {
+            self.page_loaded();
+        } else {
             // Clicking the page you're on refreshes it.
             self.refresh();
-            return;
         }
-        let prev = std::mem::replace(&mut self.page, page);
-        self.back.push(prev);
-        self.forward.clear();
-        self.page_loaded();
     }
 
     /// In full screen, back leaves it, as Esc does.
@@ -1483,15 +1381,13 @@ impl App {
             self.settings_open = false;
         } else if self.search_all_shown().is_some() {
             self.show_search_all(None);
-        } else if let Some(p) = self.back.pop() {
-            self.forward.push(std::mem::replace(&mut self.page, p));
+        } else if self.trail.back(&mut self.page) {
             self.page_loaded();
         }
     }
 
     fn nav_forward(&mut self) {
-        if let Some(p) = self.forward.pop() {
-            self.back.push(std::mem::replace(&mut self.page, p));
+        if self.trail.forward(&mut self.page) {
             self.page_loaded();
         }
     }
@@ -1662,7 +1558,7 @@ impl App {
         self.search_all = match (&self.page, section) {
             (Page::Search(q), Some(section)) => {
                 // Like going to a page: what was ahead of it isn't any more.
-                self.forward.clear();
+                self.trail.clear_forward();
                 Some((q.clone(), self.scope_for(q), section))
             }
             _ => None,
@@ -3048,27 +2944,6 @@ mod eq_tests {
         for bad in ["", "0,0,0,0,0,0,0,0,0", "0,0,0,0,0,0,0,0,0,0,0", "NaN,0,0,0,0,0,0,0,0,0", "inf,0,0,0,0,0,0,0,0,0", "x,0,0,0,0,0,0,0,0,0"] {
             assert_eq!(parse_gains(bad), None, "{bad}");
         }
-    }
-}
-
-#[cfg(test)]
-mod start_page_tests {
-    use super::*;
-
-    #[test]
-    fn opens_on_the_picked_page_or_home_when_it_cant_show() {
-        for (key, page) in START_PAGES {
-            assert_eq!(start_choice(key), page, "{key}");
-        }
-        assert_eq!(start_choice(""), Page::Home);
-        assert_eq!(start_choice("nowhere"), Page::Home);
-        let lib = |t| Page::Library(t);
-        assert_eq!(start_page(&lib(LibTab::Playlists), true, false), lib(LibTab::Playlists));
-        assert_eq!(start_page(&lib(LibTab::Playlists), false, false), Page::Home);
-        assert_eq!(start_page(&lib(LibTab::Downloads), false, false), lib(LibTab::Downloads));
-        assert_eq!(start_page(&Page::Explore, false, false), Page::Explore);
-        assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
-        assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));
     }
 }
 

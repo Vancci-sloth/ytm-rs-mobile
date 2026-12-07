@@ -40,6 +40,21 @@ declare class YtmCoreModule extends NativeModule<Events> {
   themeCover(id: string): string | null;
   /** Reads the phone's accent again (it follows the wallpaper). */
   readSystemAccent(): void;
+  /** The app's frame, as JSON: `{ page, canGoBack, settingsOpen, npOpen, npTab, timeLeft, visits, refreshes }`
+   * (mobile/rust/src/shell.rs). */
+  shell(): string;
+  /** Tell the frame something: `{ type: 'Go', page }`, `{ type: 'Back' }`, `{ type: 'OpenNowPlaying', open }`,
+   * `{ type: 'PickNpTab', tab }`, `{ type: 'ToggleTimeLeft' }`. Whether it did something (Back with nowhere to go doesn't). */
+  shellCommand(json: string): boolean;
+  /** Where the song is, as JSON: `{ pos, total, playing, buffering }`, seconds. */
+  position(): string;
+  /** The cover's colours to draw the background with (art.rs's 64×64), as a PNG `data:` URI. */
+  backdrop(): string | null;
+  /** A cover from a list's thumbnails (JSON) to draw `px` physical pixels wide, as JSON:
+   * `{ url, uv: [x0, y0, x1, y1], big }`, or null without one. */
+  coverImage(thumbs: string, px: number): string | null;
+  /** What the system's bars and a cutout cover of the window, in dp. */
+  insets(): { top: number; bottom: number; left: number; right: number };
 }
 
 export default requireNativeModule<YtmCoreModule>('YtmCore');

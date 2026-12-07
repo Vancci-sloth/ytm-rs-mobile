@@ -1,0 +1,70 @@
+// The player bar's play button (`shell::player_bar`, Disc style): a disc whose triangle
+// shrinks into pause bars as it plays, or a turning arc while the song loads.
+import { useEffect, useMemo, useRef } from 'react';
+import { Animated, Easing, Pressable, View } from 'react-native';
+import { tr } from '../core';
+import { useTheme } from '../theme';
+import { curve, easeOut, useLinear } from './anim';
+import { Arc, PauseBars, Triangle } from './shapes';
+
+export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playing: boolean; buffering: boolean; onPress(): void; radius?: number }) {
+  const t = useTheme();
+  // The disc is white on dark pages, the text's colour on light ones; the glyph reads on it.
+  const fill = t.light ? t.color.text : '#ffffff';
+  const glyph = t.color.onText;
+  const lin = useLinear(playing || buffering, t.dur(0.18));
+  const m = useMemo(() => curve(lin, easeOut), [lin]);
+  const press = useRef(new Animated.Value(1)).current;
+  const spin = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!buffering) return;
+    spin.setValue(0);
+    // 6 rad/s, as the desktop's arc turns.
+    const a = Animated.loop(Animated.timing(spin, { toValue: 1, duration: ((2 * Math.PI) / 6) * 1000, easing: Easing.linear, useNativeDriver: true }));
+    a.start();
+    return () => a.stop();
+  }, [buffering, spin]);
+
+  const s = useMemo(
+    () => ({
+      triScale: m.interpolate({ inputRange: [0, 0.3, 1], outputRange: [1, 0.4, 0.4] }),
+      triOpacity: m.interpolate({ inputRange: [0, 0.5, 0.5001, 1], outputRange: [1, 1, 0, 0] }),
+      barScale: m.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0.4, 0.4, 1] }),
+      barOpacity: m.interpolate({ inputRange: [0, 0.5, 0.5001, 1], outputRange: [0, 0, 1, 1] }),
+      rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }),
+    }),
+    [m, spin],
+  );
+
+  const box = radius * 2;
+  const glyphBox = 24;
+  const at = { position: 'absolute' as const, left: radius - glyphBox / 2, top: radius - glyphBox / 2, width: glyphBox, height: glyphBox };
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')}
+      onPress={onPress}
+      onPressIn={() => Animated.timing(press, { toValue: 0.92, duration: 60, useNativeDriver: true }).start()}
+      onPressOut={() => Animated.timing(press, { toValue: 1, duration: 90, useNativeDriver: true }).start()}
+      hitSlop={4}
+    >
+      <Animated.View style={{ width: box, height: box, borderRadius: radius, backgroundColor: fill, transform: [{ scale: press }] }}>
+        {buffering ? (
+          <Animated.View style={[at, { transform: [{ rotate: s.rotate }] }]}>
+            <Arc color={glyph} box={glyphBox} />
+          </Animated.View>
+        ) : (
+          <View style={at}>
+            <Animated.View style={{ position: 'absolute', inset: 0, opacity: s.triOpacity, transform: [{ scale: s.triScale }] }}>
+              <Triangle r={8.5} color={glyph} box={glyphBox} />
+            </Animated.View>
+            <Animated.View style={{ position: 'absolute', inset: 0, opacity: s.barOpacity, transform: [{ scale: s.barScale }] }}>
+              <PauseBars r={8} color={glyph} box={glyphBox} />
+            </Animated.View>
+          </View>
+        )}
+      </Animated.View>
+    </Pressable>
+  );
+}

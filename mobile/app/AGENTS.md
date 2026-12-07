@@ -25,14 +25,28 @@ Run lint and typecheck before declaring any task done.
 
 ## Navigation & Routing
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+- **No Expo Router here.** Where the app is (the page, the way back and forward, Settings
+  over the page, Now playing and its tab) is the Rust core's, in `mobile/rust/src/shell.rs`
+  on top of the desktop's own `src/nav.rs`, so Back and a tab tapped again do exactly what
+  the desktop's `go` and `nav_back` do. Screens read it with `useShell()` and change it with
+  `go(page)` or `shell({ type: ... })` from `core/`; `App.tsx` draws the frame and
+  `screens/Pages.tsx` picks the page. Android's Back goes to `shell({ type: 'Back' })`.
+- Layout: `core/` (the core's state for React), `ui/` (the frame and shared widgets),
+  `screens/` (pages), `theme/` (the look).
 
 ## Building with EAS
 
 Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
 Docs: https://docs.expo.dev/eas/index.md
+
+## Building on Windows
+
+A library with its own C++ (Fabric codegen: react-native-svg, react-native-safe-area-context,
+Skia…) doesn't build here: CMake names its object files after their full source path, over
+260 characters, and Ninja refuses them. A shorter drive (`subst`) doesn't help, Node resolves
+it back. Until Windows' long paths are on (`LongPathsEnabled`, needs an administrator) with a
+CMake whose Ninja honours them, use what has no C++ of its own: Expo modules, plain views, the
+`ytm-core` module (the system bars' insets come from it).
 
 ## Rules
 

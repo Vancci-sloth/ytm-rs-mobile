@@ -189,9 +189,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
 
-/** What's inside draws dark whatever the pages are: Now playing, over the album art. */
-export function ForceDark({ children }: { children: ReactNode }) {
+/** What's inside draws dark whatever the pages are: Now playing, over the album art.
+ * `on` false leaves it as it is, without drawing what's inside anew. */
+export function ForceDark({ children, on = true }: { children: ReactNode; on?: boolean }) {
   const t = useTheme();
-  const dark = useMemo(() => (t.light ? makeTheme(t.tokens, false, t.choose) : t), [t]);
+  const dark = useMemo(() => (on && t.light ? makeTheme(t.tokens, false, t.choose) : t), [t, on]);
   return <ThemeContext.Provider value={dark}>{children}</ThemeContext.Provider>;
 }

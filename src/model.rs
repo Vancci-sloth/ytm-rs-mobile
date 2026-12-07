@@ -102,6 +102,14 @@ pub fn square_crop_px(w: u32, h: u32) -> Option<(u32, u32, u32)> {
     Some(((w - side) / 2, (h - side) / 2, side.max(1)))
 }
 
+/// The size to fetch an image at for `px` pixels: rounded up to a few fixed steps, so
+/// resizing the window doesn't fetch a new size every frame and small covers (rows,
+/// sidebar, player bar) share one download.
+pub fn fetch_px(px: u32) -> u32 {
+    const STEPS: [u32; 9] = [60, 120, 180, 240, 360, 544, 720, 960, 1200];
+    STEPS.into_iter().find(|&s| s >= px).unwrap_or(1200)
+}
+
 pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<&str> {
     pick_thumb(thumbs, min_px).map(|t| t.url.as_str())
 }

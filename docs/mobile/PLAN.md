@@ -22,11 +22,16 @@ mobile/
 │   │                     session kept across launches
 │   ├── src/look.rs       a theme and Settings › Appearance resolved by the desktop's
 │   │                     theme.rs into colours, corners, faces and timings
+│   ├── src/shell.rs      the app's frame: the page, the way back (src/nav.rs),
+│   │                     Settings and Now playing over it
 │   ├── src/cast_tls.rs   rustls for Cast (the desktop uses the platform's TLS)
 │   ├── vendor/           rquickjs-sys with Android bindings
 │   ├── bindgen/          writes the Kotlin bindings from the built library
 │   └── build.sh          builds the core into the Expo module
 └── app/                  the Expo app (React Native)
+    ├── core/             the core's state for screens (player, frame, position)
+    ├── ui/               the frame: top bar, tabs, player bar, Now playing, snackbar
+    ├── screens/          the pages
     ├── theme/            the look for screens (ThemeProvider, ForceDark) and the
     │                     desktop's colour arithmetic (egui's Color32, theme.rs)
     └── modules/ytm-core/ the native module: Kotlin around the UniFFI bindings, and
@@ -71,6 +76,13 @@ mobile/
    colour arithmetic; the bundled faces are embedded with expo-font, one family per
    file. Accent colour › From file reads as the theme's: no theme.conf on a phone)*
 5. **Shell and navigation** — the app's frame on a phone, player bar, Now playing.
+   *(done: pages, the way back and forward and the page to open on are `src/nav.rs`,
+   shared with the desktop window; `mobile/rust/src/shell.rs` keeps the frame as the
+   desktop's `go` and `nav_back` do. The app draws the phone shell of ui-spec §1.13: top
+   bar, tabs, the player bar with its seekable line and transport, the snackbar, Now
+   playing sliding up behind the bar in the stacked layout with its Up next panel. The
+   panel keeps 55% of the height where the desktop keeps 600 points. The background is
+   the cover's colours until the Kawarp shader (7); Lyrics and Related come with 7 and 6)*
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,
    queue, with every menu action.
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.

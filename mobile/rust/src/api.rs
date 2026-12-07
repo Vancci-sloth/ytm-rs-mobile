@@ -60,6 +60,7 @@ struct Core {
     backend: crate::backend::Backend,
     audio: crate::audio::AudioHandle,
     play: crate::play::Play,
+    shell: Mutex<crate::shell::Shell>,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -95,7 +96,8 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
     let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(|| {}))?;
     let play = crate::play::Play::new(backend.clone(), audio.clone(), &data_dir);
-    let _ = CORE.set(Core { backend, audio, play });
+    let shell = Mutex::new(crate::shell::Shell::new(&data_dir, backend.is_logged_in()));
+    let _ = CORE.set(Core { backend, audio, play, shell });
 
     // The desktop window's loop, without the window: answers and audio events reach the
     // player first, and it's looked after between them.
@@ -237,4 +239,55 @@ pub fn theme_cover(id: String) -> Option<Vec<u8>> {
 pub fn set_system_accent(dark: Option<String>, light: Option<String>) {
     let shades = dark.zip(light).and_then(|(d, l)| Some([crate::preset::hex(&d)?, crate::preset::hex(&l)?]));
     crate::theme::set_phone_accent(shades);
+}
+
+/// The app's frame: the page shown, Settings, Now playing and its tab, as JSON
+/// (`shell::Shell::state`).
+#[uniffi::export]
+pub fn shell() -> Result<String, CoreError> {
+    Ok(core()?.shell.lock().unwrap().state().to_string())
+}
+
+/// Tell the frame something (`{"type": "Go", "page": {"kind": "Explore"}}`, `{"type":
+/// "Back"}`, `{"type": "OpenNowPlaying", "open": true}`, `{"type": "PickNpTab", "tab":
+/// "UpNext"}`). Whether it did something: Back with nowhere to go doesn't.
+#[uniffi::export]
+pub fn shell_command(json: String) -> Result<bool, CoreError> {
+    let core = core()?;
+    let current = core.play.has_current();
+    Ok(core.shell.lock().unwrap().command(&json, current)?)
+}
+
+/// Where the song is, as JSON: `{pos, total, playing, buffering}`, seconds.
+#[uniffi::export]
+pub fn position() -> Result<String, CoreError> {
+    Ok(core()?.play.position_json())
+}
+
+/// The cover's backdrop (art.rs's, 64×64), as a PNG `data:` URI.
+#[uniffi::export]
+pub fn backdrop() -> Result<Option<String>, CoreError> {
+    Ok(core()?.play.backdrop())
+}
+
+/// A cover to draw `px` physical pixels wide, from a list's thumbnails (JSON, as
+/// `model::Thumb`), as the desktop's `widgets::paint_cover` picks it: `{url, uv: [x0,
+/// y0, x1, y1], big}` with `uv` the square of the picture shown and `big` YouTube's 720p
+/// picture to put over it when the one listed is smaller than drawn (always 16:9).
+/// None without a thumbnail.
+#[uniffi::export]
+pub fn cover_image(thumbs: String, px: u32) -> Result<Option<String>, CoreError> {
+    let thumbs: Vec<crate::model::Thumb> = serde_json::from_str(&thumbs).map_err(anyhow::Error::from)?;
+    let px = crate::model::fetch_px(px);
+    let Some(t) = crate::model::pick_thumb(&thumbs, px.min(544)) else { return Ok(None) };
+    let uv = t.square_uv();
+    let big = (px > t.height).then(|| crate::model::ytimg_max(&t.url)).flatten();
+    Ok(Some(
+        serde_json::json!({
+            "url": crate::model::sized(&t.url, px),
+            "uv": [uv.min.x, uv.min.y, uv.max.x, uv.max.y],
+            "big": big,
+        })
+        .to_string(),
+    ))
 }

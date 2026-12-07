@@ -156,10 +156,7 @@ impl App {
         if self.page == gone {
             self.go(Page::Library(LibTab::Playlists));
         }
-        self.back.retain(|p| *p != gone);
-        self.back.dedup();
-        self.forward.retain(|p| *p != gone);
-        self.forward.dedup();
+        self.trail.forget(&gone);
     }
 
     /// Taking songs out of playlist `id` failed: they come back with a reload, but not

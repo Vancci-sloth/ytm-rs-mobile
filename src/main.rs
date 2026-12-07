@@ -44,6 +44,7 @@ mod lyrics_cache;
 mod m4a;
 mod media;
 mod model;
+mod nav;
 mod node;
 mod notify;
 mod open;
