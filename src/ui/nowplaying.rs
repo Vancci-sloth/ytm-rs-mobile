@@ -9,7 +9,6 @@ use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use super::widgets::{self, icon_button, menu_divider, named, text_at};
 use super::{Action, App, NpTab, Sleep, karaoke};
 use crate::lyrics::{Lyrics, Sync, SyncKind};
-use crate::shader::Params;
 use crate::theme::{self, icon};
 
 /// A video's glow: its colours now, where they're easing to, and its picture.
@@ -127,63 +126,14 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let b = &look.background;
     let ctx = ui.ctx().clone();
     let painter = ui.painter_at(clip);
-    let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
-    // One colour: no cover, no gradient, no scrim. The visualizer still draws below.
-    if app.flat_bg {
-        painter.rect_filled(rect, 0.0, super::shell::base_color(app));
-    }
+    let scene = super::shell::scene(app);
     let themed = !app.flat_bg;
     // A video has the background.
-    let on_video = (b.video_backdrop && app.video.as_ref().is_some_and(|(_, player)| player.is_some())).then_some(());
-    let over = ((app.art_brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
-    // Settings › Appearance › Background brightness goes on top of the theme's dimming.
-    let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * app.bg_brightness;
-    let theme_fullscreen = b.fullscreen_fullbleed.filter(|_| app.fullscreen);
-    let fullbleed_level = (theme_fullscreen.unwrap_or(b.np_dim) * app.bg_brightness).clamp(0.0, 1.0);
-    // Then darker still where the art would show too bright for the white text over it,
-    // unless the theme sets how bright its full-screen cover is (reCover: at full).
-    let readable = if app.dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(app.art_brightness * shown_level(b, art, fullbleed_level, app.fullscreen, auto_dim)) } else { 1.0 };
-    if themed && let (Some(layer), Some(bg)) = (b.layer, app.bg.as_ref()) {
-        // The theme's still cover under everything, pulsing if it does.
-        // On the background's clock, so Settings › Appearance › Background speed moves it too.
-        let t = app.layer_time;
-        let pulse = if layer.pulse_secs > 0.0 { (t as f32 * std::f32::consts::TAU / layer.pulse_secs).sin() * layer.pulse } else { 0.0 };
-        let rotate = if layer.rotate_secs > 0.0 { (t / layer.rotate_secs as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-        // Turning, it needs room for its corners.
-        let room = if layer.rotate_secs > 0.0 { 1.45 } else { 1.0 };
-        bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
-        if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.player.playing() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
-        }
-    }
-    if themed && b.mode == BgMode::CoverFullbleed {
-        painter.rect_filled(rect, 0.0, look.solid());
-    } else if themed && let Some(bg) = app.bg.as_ref().filter(|_| art) {
-        let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
-        let level = if app.reactive_bg && app.player.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
-        // Over a layer the dim is the canvas's opacity (the theme's `opacity`): the
-        // layer shows through instead of black, so only `auto_dim` darkens it.
-        let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim) } else { ((b.np_dim * auto_dim).min(1.0) * readable, 1.0) };
-        bg.paint(
-            &painter,
-            rect,
-            Params {
-                time: app.bg_time as f32,
-                blend,
-                intensity: if b.mode == BgMode::CoverStatic { 0.0 } else { b.intensity },
-                saturation: on_video.and(b.video.saturation).unwrap_or(b.saturation),
-                dim,
-                scale: b.scale + level.min(0.5) * 0.12,
-                contrast: b.np_contrast,
-                dither: on_video.and(b.video.dither).unwrap_or(b.dither),
-                rotate: 0.0,
-                alpha,
-            },
-        );
-    } else if themed && b.mode == BgMode::Solid {
-        painter.rect_filled(rect, 0.0, crate::preset::hex(&look.app.np_solid).unwrap_or(look.solid()));
-    } else if themed {
-        painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
+    let on_video = b.video_backdrop && app.video.as_ref().is_some_and(|(_, player)| player.is_some());
+    let d = crate::scene::NpDim::new(&scene, app.fullscreen, on_video);
+    let (fullbleed_level, readable) = (d.fullbleed_level, d.readable);
+    if crate::scene::np_under(&painter, rect, now, &scene, &app.clock, app.bg.as_ref(), d) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
     let shows = behind.map_or(1.0, |p| p.vis);
     if themed && b.fullbleed(app.fullscreen) {
@@ -218,21 +168,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             }
         }
     }
-    let k = b.scrim / 0.3;
-    if themed && let Some([from, to]) = b.scrim_gradient {
-        if b.scrim_across {
-            super::shell::hgradient(&painter, rect, theme::shade(from), theme::shade(to));
-        } else {
-            super::shell::vgradient(&painter, rect, theme::shade(from), theme::shade(to));
-        }
-    } else if themed && k > 0.0 {
-        super::shell::vgradient(&painter, rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
-    }
-    if themed {
-        for o in &b.overlays {
-            super::shell::overlay_light(&painter, rect, o, app.accent_color());
-        }
-    }
+    crate::scene::np_over(&painter, rect, &scene);
     if themed && app.ambient_light && app.player.shown_video().is_some() {
         paint_glow(app, ui, rect, clip);
     }
@@ -258,31 +194,6 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
         let x = rect.left() + gap + i as f32 * (w + gap);
         painter.rect_filled(Rect::from_min_max(pos2(x, bottom - h), pos2(x + w, bottom)), w.min(6.0) / 2.0, color);
     }
-}
-
-/// About how much of the art's own brightness now playing's background shows, after the
-/// theme's dimming (`auto_dim` included) and scrim: `art`, the theme's background is
-/// the art; `fullbleed_level`, the full-screen cover's brightness where there is one.
-fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, fullscreen: bool, auto_dim: f32) -> f32 {
-    // Without the art, what's under it is a flat colour (which covers any layer too).
-    let mut level = match b.layer {
-        _ if !art => 0.0,
-        // Each as painted: no brighter than the art itself.
-        None => (b.np_dim * auto_dim).min(1.0),
-        // The art at `np_dim` over the layer.
-        Some(l) => b.np_dim * auto_dim.min(1.0) + (1.0 - b.np_dim) * (l.opacity * l.brightness.unwrap_or(1.0) * auto_dim).min(1.0),
-    };
-    if b.fullbleed(fullscreen) {
-        level = level.max(fullbleed_level);
-    }
-    // The scrim's darkening, on average across the screen.
-    let k = b.scrim / 0.3;
-    let scrim = match b.scrim_gradient {
-        Some([from, to]) => (from + to) / 2.0,
-        None if k > 0.0 => ((0.18 * k).min(0.95) + (0.42 * k).min(0.95)) / 2.0,
-        None => 0.0,
-    };
-    level * (1.0 - scrim.clamp(0.0, 1.0))
 }
 
 /// A cover filling `area`. `mask`: it's whole up to the first fraction across and gone by
@@ -2170,48 +2081,6 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
     app.lyrics = Some((id, set));
 }
 
-/// Romanization and translation for each line, the way the extension picks them: what
-/// the lyrics ship (Apple-style TTML) first, then Unison/Google.
-fn decorations<'a>(
-    show_roman: bool,
-    show_trans: bool,
-    target: &'a str,
-    extras: Option<&'a (String, String, String, crate::translate::Extras)>,
-    id: &str,
-    lyrics: &'a Lyrics,
-) -> (Vec<Option<karaoke::Roman<'a>>>, Vec<Option<&'a str>>) {
-    let extras = extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == target).map(|(_, _, _, e)| e);
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-    let roman = lyrics
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(i, l)| {
-            if !show_roman || l.instrumental {
-                return None;
-            }
-            if let Some(r) = l.romanization.as_deref().filter(|r| !same(r, &l.text)) {
-                return Some(if l.timed_roman.is_empty() { karaoke::Roman::Text(r) } else { karaoke::Roman::Timed(&l.timed_roman, r) });
-            }
-            let r = extras?.roman.get(i)?.as_deref()?;
-            (!same(r, &l.text)).then_some(karaoke::Roman::Text(r))
-        })
-        .collect();
-    let trans = lyrics
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(i, l)| {
-            if !show_trans || l.instrumental {
-                return None;
-            }
-            let t = super::lyric_prefs::shipped_translation(l, target).or_else(|| extras?.trans.get(i)?.as_deref())?;
-            (!same(t, &l.text)).then_some(t)
-        })
-        .collect();
-    (roman, trans)
-}
-
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool) {
     let style = app.lyric_prefs.style(app.look());
     let accent = app.accent_color();
@@ -2221,24 +2090,8 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
-    let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
-    let key = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        id.hash(&mut h);
-        lyrics.provider.key().hash(&mut h);
-        lyrics.unison.hash(&mut h);
-        app.theme_id.hash(&mut h);
-        app.lyric_prefs.look.hash(&mut h);
-                for r in &roman {
-            match r {
-                Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(&mut h),
-                None => 0u8.hash(&mut h),
-            }
-        }
-        trans.hash(&mut h);
-        h.finish()
-    };
+    let (roman, trans) = super::lyric_prefs::decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let key = super::lyric_prefs::view_key(id, lyrics, &app.theme_id, app.lyric_prefs.look.as_deref(), &roman, &trans);
     let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
@@ -2264,89 +2117,14 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
             super::pace::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
         }
     }
-    // The extension's `.autoscroll-resume-button` (YouTube Music's rem is 10 px): a frosted
-    // pill under the top edge in the lyrics font at 600, 1.75rem; padding .5rem 1rem;
-    // white 5% fill, 1px white 10% border, radius 1rem, over a 5px backdrop blur (which
-    // reads as about twice those on screen). It slides down from -3em to 2em as it fades
-    // in, and its text glows on hover.
-    let shown = theme::anim_bool(ui.ctx(), "lyr-resume", out.user_scrolling, 0.2);
-    if shown > 0.0 {
-        let font = theme::lyric_font(&style.font, crate::preset::Weight::Semibold, style.resume_text_px.unwrap_or(17.5));
-        let g = widgets::galley(ui, crate::tr!("player-resume-autoscroll"), font, Color32::WHITE, rect.width() - 40.0);
-        let size = g.size() + vec2(20.0, 10.0) + Vec2::splat(2.0);
-        let em = 17.5;
-        let y = rect.top() + 8.0 + egui::lerp(-3.0 * em..=0.5 * em, theme::ease_out(shown));
-        let size = vec2(size.x, style.resume_height.unwrap_or(size.y));
-        let r = match style.resume_fullscreen.filter(|_| fullscreen) {
-            Some([left, down]) => {
-                let y = egui::lerp(rect.top() - 3.0 * em..=rect.top() + down * rect.height(), theme::ease_out(shown));
-                Rect::from_min_size(pos2((rect.left() + left).min(rect.right() - size.x), y), size)
-            }
-            None => Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, y), size),
-        };
-        let resp = ui.interact(r, ui.scope_id().with("lyr-resume-btn"), if out.user_scrolling { Sense::click() } else { Sense::hover() });
-        let resp = named(resp, crate::tr!("player-resume-autoscroll")).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let hover = theme::anim_bool(ui.ctx(), "lyr-resume-h", resp.hovered() && out.user_scrolling, 0.25);
-        let p = ui.painter().with_clip_rect(rect.expand2(vec2(0.0, 4.0)));
-        if let Some([sy, blur, a]) = style.resume_shadow {
-            p.add(egui::epaint::Shadow { offset: [0, sy as i8], blur: blur as u8, spread: 0, color: theme::shade(a * shown) }.as_shape(r, egui::CornerRadius::same(style.resume_look[0].min(255.0) as u8)));
-        }
-        if let Some(g) = app.look().app.glass.resume {
-            crate::shader::frost(&p, r, crate::shader::Frost { look: g, radius: style.resume_look[0], opacity: shown, fade: 0.0 });
-        }
-        let [res_r, res_fill, res_line] = style.resume_look;
-        p.rect_filled(r, res_r, theme::with_alpha(if style.resume_black { Color32::BLACK } else { Color32::WHITE }, res_fill * shown));
-        p.rect_stroke(r, res_r, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, res_line * shown)), egui::StrokeKind::Inside);
-        let at = r.center() - g.size() / 2.0;
-        if hover > 0.0
-            && let Some((tex, glow_rect, uv)) = app.lyric_view.text_glow(ui.ctx(), g.clone(), at, 15.0)
-        {
-            // `text-shadow: 0 0 1.5rem var(--blyrics-glow-color)`: a real blur of the letters.
-            let glow = crate::preset::paint(&style.glow_color, accent);
-            p.image(tex, glow_rect, uv, theme::with_alpha(glow, hover * shown));
-        }
-        p.galley_with_override_text_color(at, g, theme::with_alpha(Color32::WHITE, shown));
-        if shown < 1.0 {
-            ui.ctx().request_repaint();
-        }
-        if resp.clicked() {
-            app.lyric_view.resume();
-        }
-    }
+    let mut view = std::mem::take(&mut app.lyric_view);
+    karaoke::resume_button(&mut view, ui, rect, style, accent, fullscreen, out.user_scrolling, widgets::galley);
+    app.lyric_view = view;
 }
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    let mut copied = None;
-    egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
-        ui.label(egui::RichText::new(crate::tr!("player-lyrics-unsynced")).font(theme::regular(13.0)).color(theme::text_faint()));
-        ui.add_space(14.0);
-        let style = app.lyric_prefs.style(app.look());
-        let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
-        for (i, l) in lyrics.lines.iter().enumerate() {
-            let font = theme::lyric_font_for(&style.font, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
-            let color = theme::with_alpha(Color32::WHITE, 0.85);
-            let resp = if crate::bidi::has_rtl(&l.text) {
-                // Wrapped in reading order, each row in display order; RTL lines start on the right.
-                let width = ui.available_width();
-                let g = super::widgets::galley_wrapped(ui, &l.text, font, color, width, usize::MAX);
-                // Right-click only: no Tab stop, as there's nothing for a key to do.
-                let (r, resp) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::CLICK);
-                let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
-                ui.painter().galley(pos2(x, r.top()), g, color);
-                resp
-            } else {
-                ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(Sense::CLICK))
-            };
-            copied = karaoke::copy_menu(&resp, lyrics, i).or(copied);
-            ui.add_space(size * 0.25);
-        }
-        if let Some(c) = &lyrics.unison {
-            ui.add_space(14.0);
-            unison_credit(ui, c);
-        }
-        ui.add_space(80.0);
-    });
+    let style = app.lyric_prefs.style(app.look());
+    let copied = karaoke::plain(ui, rect, lyrics, style, app.lyric_prefs.weight, widgets::galley_wrapped);
     copied_toast(app, copied);
 }
 
@@ -2356,21 +2134,6 @@ fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
         Some(karaoke::Copied::Lyrics) => app.toast(crate::tr!("player-lyrics-copied")),
         None => {}
     }
-}
-
-/// Unison's credit under its unsynced lyrics, as the synced view has it: "Lyrics from
-/// Unison" linked to the song there, and who submitted them linked to their page.
-fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
-    let text = |t: String| egui::RichText::new(t).font(theme::regular(11.5)).color(theme::text_faint());
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for (part, url) in karaoke::unison_parts(c) {
-            match url {
-                Some(url) => ui.add(egui::Hyperlink::from_label_and_url(text(part), url)),
-                None => ui.label(text(part)),
-            };
-        }
-    });
 }
 
 /// Sync-type colours from the extension's dock (syllable, word, line, unsynced).

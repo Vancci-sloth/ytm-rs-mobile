@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use crate::lyrics::{Line, LyricsSet, Provider, SyncKind};
+use super::karaoke::Roman;
+use crate::lyrics::{Line, Lyrics, LyricsSet, Provider, SyncKind};
 use crate::preset::{LyricStyle, Preset, Weight};
 
 /// Offsets are seconds taken off the lyrics clock: positive shows lyrics later.
@@ -74,7 +75,7 @@ impl Prefs {
             line_trim: num("lyric_trim_line"),
             text_scale: get("lyric_scale").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0).clamp(TEXT_SCALE.0, TEXT_SCALE.1),
             weight: get("lyric_weight").and_then(|v| Weight::from_key(&v)),
-            deco_scale: super::shell::load_factor(get("lyric_deco_scale"), DECO_SCALE),
+            deco_scale: crate::scene::load_factor(get("lyric_deco_scale"), DECO_SCALE),
             // A theme since removed: the one in use.
             look: get("lyric_look").filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
             song_offsets: get("lyric_song_offsets")
@@ -201,6 +202,92 @@ impl Clock {
         self.playing = playing;
         self.shown
     }
+}
+
+/// Romanization and translation for each line, the way the extension picks them: what
+/// the lyrics ship (Apple-style TTML) first, then Unison/Google (`extras`, for the song,
+/// source and language they were asked for).
+pub fn decorations<'a>(
+    show_roman: bool,
+    show_trans: bool,
+    target: &'a str,
+    extras: Option<&'a (String, String, String, crate::translate::Extras)>,
+    id: &str,
+    lyrics: &'a Lyrics,
+) -> (Vec<Option<Roman<'a>>>, Vec<Option<&'a str>>) {
+    let extras = extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == target).map(|(_, _, _, e)| e);
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let roman = lyrics
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            if !show_roman || l.instrumental {
+                return None;
+            }
+            if let Some(r) = l.romanization.as_deref().filter(|r| !same(r, &l.text)) {
+                return Some(if l.timed_roman.is_empty() { Roman::Text(r) } else { Roman::Timed(&l.timed_roman, r) });
+            }
+            let r = extras?.roman.get(i)?.as_deref()?;
+            (!same(r, &l.text)).then_some(Roman::Text(r))
+        })
+        .collect();
+    let trans = lyrics
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            if !show_trans || l.instrumental {
+                return None;
+            }
+            let t = shipped_translation(l, target).or_else(|| extras?.trans.get(i)?.as_deref())?;
+            (!same(t, &l.text)).then_some(t)
+        })
+        .collect();
+    (roman, trans)
+}
+
+/// What the lyrics view's layout depends on (`karaoke::Frame::key`): the song, its
+/// source, its credits, the theme and lyrics look (`look`), and the decorations.
+pub fn view_key(id: &str, lyrics: &Lyrics, theme_id: &str, look: Option<&str>, roman: &[Option<Roman>], trans: &[Option<&str>]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    lyrics.provider.key().hash(&mut h);
+    lyrics.unison.hash(&mut h);
+    theme_id.hash(&mut h);
+    look.hash(&mut h);
+    for r in roman {
+        match r {
+            Some(Roman::Timed(_, s)) | Some(Roman::Text(s)) => s.hash(&mut h),
+            None => 0u8.hash(&mut h),
+        }
+    }
+    trans.hash(&mut h);
+    h.finish()
+}
+
+/// Romanization and translation of the source `lyrics` (of song `id`) to ask for, once
+/// they're switched on and some line needs one the lyrics don't ship. With it, what it's
+/// asked for: asked again only when that changes.
+pub fn extras_request(show_roman: bool, show_trans: bool, target: &str, id: &str, lyrics: &Lyrics) -> Option<((String, String, String), Option<crate::backend::Req>)> {
+    if !(show_roman || show_trans) {
+        return None;
+    }
+    let want = (id.to_owned(), lyrics.provider.key().to_owned(), target.to_owned());
+    let needs = lyrics.lines.iter().any(|x| {
+        !x.instrumental
+            && !x.text.trim().is_empty()
+            && ((show_roman && x.romanization.is_none() && crate::translate::non_latin(&x.text)) || (show_trans && shipped_translation(x, target).is_none()))
+    });
+    let req = needs.then(|| crate::backend::Req::LyricsExtras {
+        video_id: id.to_owned(),
+        source: lyrics.provider.key().to_owned(),
+        lines: lyrics.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
+        lang: lyrics.language.clone(),
+        target: target.to_owned(),
+    });
+    Some((want, req))
 }
 
 /// A song's timing for Musixmatch lyrics, set when they were a source, kept for the

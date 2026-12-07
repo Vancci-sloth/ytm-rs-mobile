@@ -1319,6 +1319,7 @@ pub enum Copied {
 
 /// A lyric line's right-click menu: copy the line, or all the lyrics, as plain text
 /// without times. A translation or romanization under the line isn't copied.
+#[cfg(not(ytm_mobile))]
 pub fn copy_menu(resp: &egui::Response, lyrics: &Lyrics, li: usize) -> Option<Copied> {
     let mut copied = None;
     super::widgets::context_popup(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -1336,6 +1337,154 @@ pub fn copy_menu(resp: &egui::Response, lyrics: &Lyrics, li: usize) -> Option<Co
         }
     });
     copied
+}
+
+/// On a phone the menus are the app's own: a long press on a line asks for it, and the
+/// view says which line (`menu_asked`).
+#[cfg(ytm_mobile)]
+pub fn copy_menu(resp: &egui::Response, _lyrics: &Lyrics, li: usize) -> Option<Copied> {
+    if resp.long_touched() || resp.secondary_clicked() {
+        resp.ctx.data_mut(|d| d.insert_temp(menu_asked_id(), li));
+    }
+    None
+}
+
+#[cfg(ytm_mobile)]
+fn menu_asked_id() -> egui::Id {
+    egui::Id::unique("lyric-menu-asked")
+}
+
+/// The line whose menu a long press asked for this frame, once.
+#[cfg(ytm_mobile)]
+pub fn menu_asked(ctx: &egui::Context) -> Option<usize> {
+    ctx.data_mut(|d| d.remove_temp::<usize>(menu_asked_id()))
+}
+
+/// Lyrics without timing, in a scroll area over `rect`: a note that they aren't synced,
+/// then the lines (each with its copy menu), then the Unison credit. `galley_wrapped`
+/// lays a right-to-left line out. Says what a line's menu copied.
+pub fn plain(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    lyrics: &Lyrics,
+    style: &'static LyricStyle,
+    weight: Option<Weight>,
+    galley_wrapped: impl Fn(&egui::Ui, &str, FontId, Color32, f32, usize) -> Arc<Galley>,
+) -> Option<Copied> {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let mut copied = None;
+    egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
+        ui.label(egui::RichText::new(crate::tr!("player-lyrics-unsynced")).font(theme::regular(13.0)).color(theme::text_faint()));
+        ui.add_space(14.0);
+        let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
+        for (i, l) in lyrics.lines.iter().enumerate() {
+            let font = theme::lyric_font_for(&style.font, weight.unwrap_or(style.weight), size, &l.text);
+            let color = theme::with_alpha(Color32::WHITE, 0.85);
+            let resp = if crate::bidi::has_rtl(&l.text) {
+                // Wrapped in reading order, each row in display order; RTL lines start on the right.
+                let width = ui.available_width();
+                let g = galley_wrapped(ui, &l.text, font, color, width, usize::MAX);
+                // Right-click only: no Tab stop, as there's nothing for a key to do.
+                let (r, resp) = ui.allocate_exact_size(vec2(width, g.size().y), egui::Sense::CLICK);
+                let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
+                ui.painter().galley(pos2(x, r.top()), g, color);
+                resp
+            } else {
+                ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(egui::Sense::CLICK))
+            };
+            copied = copy_menu(&resp, lyrics, i).or(copied);
+            ui.add_space(size * 0.25);
+        }
+        if let Some(c) = &lyrics.unison {
+            ui.add_space(14.0);
+            credit_line(ui, c);
+        }
+        ui.add_space(80.0);
+    });
+    copied
+}
+
+/// Unison's credit under its unsynced lyrics, as the synced view has it: "Lyrics from
+/// Unison" linked to the song there, and who submitted them linked to their page.
+fn credit_line(ui: &mut egui::Ui, c: &UnisonCredit) {
+    let text = |t: String| egui::RichText::new(t).font(theme::regular(11.5)).color(theme::text_faint());
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (part, url) in unison_parts(c) {
+            match url {
+                Some(url) => ui.add(egui::Hyperlink::from_label_and_url(text(part), url)),
+                None => ui.label(text(part)),
+            };
+        }
+    });
+}
+
+/// The extension's `.autoscroll-resume-button` over the lyrics while the reader has
+/// scrolled them away: true when it's clicked. `galley` lays its label out in a font.
+#[allow(clippy::too_many_arguments)]
+pub fn resume_button(
+    view: &mut View,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    style: &'static LyricStyle,
+    accent: Color32,
+    fullscreen: bool,
+    user_scrolling: bool,
+    galley: impl FnOnce(&egui::Ui, &str, FontId, Color32, f32) -> Arc<Galley>,
+) -> bool {
+    // YouTube Music's rem is 10 px: a frosted pill under the top edge in the lyrics font
+    // at 600, 1.75rem; padding .5rem 1rem; white 5% fill, 1px white 10% border, radius
+    // 1rem, over a 5px backdrop blur (which reads as about twice those on screen). It
+    // slides down from -3em to 2em as it fades in, and its text glows on hover.
+    let shown = theme::anim_bool(ui.ctx(), "lyr-resume", user_scrolling, 0.2);
+    if shown <= 0.0 {
+        return false;
+    }
+    let label = crate::tr!("player-resume-autoscroll");
+    let font = theme::lyric_font(&style.font, Weight::Semibold, style.resume_text_px.unwrap_or(17.5));
+    let g = galley(ui, label, font, Color32::WHITE, rect.width() - 40.0);
+    let size = g.size() + vec2(20.0, 10.0) + Vec2::splat(2.0);
+    let em = 17.5;
+    let y = rect.top() + 8.0 + egui::lerp(-3.0 * em..=0.5 * em, theme::ease_out(shown));
+    let size = vec2(size.x, style.resume_height.unwrap_or(size.y));
+    let r = match style.resume_fullscreen.filter(|_| fullscreen) {
+        Some([left, down]) => {
+            let y = egui::lerp(rect.top() - 3.0 * em..=rect.top() + down * rect.height(), theme::ease_out(shown));
+            Rect::from_min_size(pos2((rect.left() + left).min(rect.right() - size.x), y), size)
+        }
+        None => Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, y), size),
+    };
+    let resp = ui.interact(r, ui.scope_id().with("lyr-resume-btn"), if user_scrolling { egui::Sense::click() } else { egui::Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = theme::anim_bool(ui.ctx(), "lyr-resume-h", resp.hovered() && user_scrolling, 0.25);
+    let p = ui.painter().with_clip_rect(rect.expand2(vec2(0.0, 4.0)));
+    if let Some([sy, blur, a]) = style.resume_shadow {
+        p.add(egui::epaint::Shadow { offset: [0, sy as i8], blur: blur as u8, spread: 0, color: theme::shade(a * shown) }.as_shape(r, egui::CornerRadius::same(style.resume_look[0].min(255.0) as u8)));
+    }
+    if let Some(g) = crate::preset::active().app.glass.resume {
+        crate::shader::frost(&p, r, crate::shader::Frost { look: g, radius: style.resume_look[0], opacity: shown, fade: 0.0 });
+    }
+    let [res_r, res_fill, res_line] = style.resume_look;
+    p.rect_filled(r, res_r, theme::with_alpha(if style.resume_black { Color32::BLACK } else { Color32::WHITE }, res_fill * shown));
+    p.rect_stroke(r, res_r, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, res_line * shown)), egui::StrokeKind::Inside);
+    let at = r.center() - g.size() / 2.0;
+    if hover > 0.0
+        && let Some((tex, glow_rect, uv)) = view.text_glow(ui.ctx(), g.clone(), at, 15.0)
+    {
+        // `text-shadow: 0 0 1.5rem var(--blyrics-glow-color)`: a real blur of the letters.
+        let glow = crate::preset::paint(&style.glow_color, accent);
+        p.image(tex, glow_rect, uv, theme::with_alpha(glow, hover * shown));
+    }
+    p.galley_with_override_text_color(at, g, theme::with_alpha(Color32::WHITE, shown));
+    if shown < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let clicked = resp.clicked();
+    if clicked {
+        view.resume();
+    }
+    clicked
 }
 
 impl View {
@@ -1661,7 +1810,7 @@ impl View {
         let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
 
         for o in &f.style.column_overlays {
-            super::shell::overlay_light(&painter, rect, o, f.accent);
+            crate::scene::overlay_light(&painter, rect, o, f.accent);
         }
         // From here on, what `fade_edges` dims: the lines, not the overlays under them.
         let first_shape = ctx.graphics(|g| g.get(painter.layer_id()).map_or(ShapeIdx(0), |l| l.next_idx()));
@@ -2541,7 +2690,7 @@ fn paint_marker(painter: &egui::Painter, cfg: &Cfg, center: Pos2, size: Vec2, al
     for i in 0..n {
         let top = bar.top() + bar.height() * i as f32 / n as f32;
         let bottom = bar.top() + bar.height() * (i + 1) as f32 / n as f32;
-        super::shell::vgradient(painter, Rect::from_x_y_ranges(bar.x_range(), top..=bottom), theme::with_alpha(colors[i], alpha), theme::with_alpha(colors[i + 1], alpha));
+        crate::scene::vgradient(painter, Rect::from_x_y_ranges(bar.x_range(), top..=bottom), theme::with_alpha(colors[i], alpha), theme::with_alpha(colors[i + 1], alpha));
     }
 }
 

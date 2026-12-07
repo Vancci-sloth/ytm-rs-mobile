@@ -34,6 +34,9 @@ Run lint and typecheck before declaring any task done.
 - What a page shows is the core's too (`mobile/rust/src/content.rs`): a screen reads it
   with `useContent(page)` and sends what's tapped with `act({ type: ... })`, shaped like
   the desktop's `ui::Action`; menus are `menuOf(...)`. Don't load or decide things here.
+- What the desktop draws with its own renderer (the backgrounds, the karaoke lyrics) the
+  core draws itself on a `Stage` (`modules/ytm-core`, `mobile/rust/src/stage.rs`): don't
+  redraw it in React Native.
 - Layout: `core/` (the core's state for React), `ui/` (the frame and shared widgets),
   `screens/` (pages), `theme/` (the look).
 

@@ -39,6 +39,7 @@ export const I = {
   CHECK: '\u{e06c}',
   UPLOAD: '\u{e19e}',
   LINK: '\u{e102}',
+  COPY: '\u{e09e}',
   DOWNLOAD: '\u{e0b2}',
   FOLDER_OPEN: '\u{e247}',
   PIN: '\u{e259}',

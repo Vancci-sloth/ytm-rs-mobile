@@ -8,17 +8,13 @@ use super::widgets::{self, icon_at, icon_button, named, paint_cover, text_at};
 use super::{Action, App, LibTab, NpTab, Page, Repeat, fmt_time, row_drag};
 use crate::link::{self, Link};
 use crate::model::{Card, Target};
-use crate::shader::Params;
 use crate::theme::{self, icon};
 
 // ------------------------------------------------------------------ background
 
-/// Vertical gradient (top colour → bottom colour) over `rect`.
 use egui::lerp;
 
-pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
-    gradient(painter, rect, [top, top, bottom, bottom]);
-}
+pub use crate::scene::{BG_BRIGHTNESS, BG_SPEED, hgradient, load_factor, vgradient};
 
 /// `vgradient` along a smoothstep, so it has no visible start or end.
 pub fn smooth_vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
@@ -106,51 +102,6 @@ fn ramp_texture(ctx: &egui::Context) -> egui::TextureHandle {
     t
 }
 
-/// Horizontal gradient (left colour → right colour) over `rect`.
-pub fn hgradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
-    gradient(painter, rect, [left, right, left, right]);
-}
-
-/// Corner colours: left top, right top, left bottom, right bottom.
-fn gradient(painter: &egui::Painter, rect: Rect, c: [Color32; 4]) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), c[0]);
-    mesh.colored_vertex(rect.right_top(), c[1]);
-    mesh.colored_vertex(rect.left_bottom(), c[2]);
-    mesh.colored_vertex(rect.right_bottom(), c[3]);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    painter.add(egui::Shape::mesh(mesh));
-}
-
-/// The background mode browse pages use: the theme's own choice, else whatever now
-/// playing uses.
-fn page_mode(look: &crate::preset::Preset) -> crate::preset::BgMode {
-    use crate::preset::{BgMode, PageBg};
-    // A theme file's background is the page. A flat colour returns before this.
-    if theme::file_background().is_some() {
-        return BgMode::Solid;
-    }
-    match look.app.page_bg {
-        PageBg::Same => look.background.mode,
-        PageBg::Static => BgMode::CoverStatic,
-        PageBg::Accent => BgMode::AccentGradient,
-        PageBg::Solid => BgMode::Solid,
-    }
-}
-
-/// Range and step of Settings › Appearance › Background speed and brightness, as
-/// multiples of the theme's own (1: the theme's).
-pub const BG_SPEED: (f32, f32, f32) = (0.25, 3.0, 0.25);
-pub const BG_BRIGHTNESS: (f32, f32, f32) = (0.5, 2.0, 0.1);
-
-/// A saved factor: the theme's own (1) unless one in range was saved, on its steps so
-/// stepping can come back to exactly 100%.
-pub fn load_factor(saved: Option<String>, (min, max, step): (f32, f32, f32)) -> f32 {
-    let v = saved.and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0);
-    (((v / step).round() * step * 100.0).round() / 100.0).clamp(min, max)
-}
-
 /// Settings › Appearance › Animation speed as saved: a factor in its range, or "off" for
 /// [`crate::theme::ANIM_OFF`].
 pub fn load_anim_speed(saved: Option<String>) -> f32 {
@@ -165,34 +116,35 @@ pub fn save_anim_speed(v: f32) -> String {
     if v >= crate::theme::ANIM_OFF { "off".to_owned() } else { format!("{v:.2}") }
 }
 
+/// What the background is drawn from this frame (`crate::scene`).
+pub fn scene(app: &App) -> crate::scene::Scene {
+    crate::scene::Scene {
+        look: app.look(),
+        flat_bg: app.flat_bg,
+        flat_color: app.flat_color,
+        bg_brightness: app.bg_brightness,
+        bg_speed: app.bg_speed,
+        anim_bg: app.anim_bg,
+        reactive_bg: app.reactive_bg,
+        dim_bright: app.dim_bright,
+        art_brightness: app.art_brightness,
+        art_changed: app.art_changed,
+        accent: app.accent_color(),
+        playing: app.player.playing(),
+        level: app.audio.status.level(),
+    }
+}
+
 /// Moves the animated background's clock on by a frame. Now playing's backdrop runs on
 /// it too, also where the pages' background isn't drawn (full screen).
 pub fn background_clock(app: &mut App, now: f64) {
-    use crate::preset::BgMode;
-    let elapsed = (now - app.last_frame).max(0.0);
-    let dt = elapsed.min(0.1);
-    app.last_frame = now;
-    // A theme's turning or pulsing cover keeps the wall clock's pace (paused too), times Background speed.
-    app.layer_time += elapsed * app.bg_speed as f64;
-    let b = &app.look().background;
-    let animated = matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0;
-    if app.anim_bg && animated && app.player.playing() {
-        // `audioSpeedMultiplier`: louder music moves it faster.
-        let boost = if app.reactive_bg { 1.0 + app.audio.status.level().min(1.0) * b.audio_speed } else { 1.0 };
-        app.bg_time += dt * (b.speed * app.bg_speed) as f64 * boost as f64;
-    }
+    let scene = scene(app);
+    app.clock.tick(&scene, now);
 }
 
 /// The background's flat colour, under its art and gradients.
 pub fn base_color(app: &App) -> Color32 {
-    // The listener's colour, else a theme file's background, else the theme's own.
-    if app.flat_bg {
-        app.flat_color.unwrap_or_else(|| app.look().solid())
-    } else if theme::file_background().is_some() {
-        theme::bg()
-    } else {
-        app.look().solid()
-    }
+    crate::scene::base_color(&scene(app))
 }
 
 /// The page's colour when it's a flat one (the listener's, or a theme file's): the top and
@@ -213,101 +165,16 @@ pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32)
 }
 
 pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
-    use crate::preset::BgMode;
     background_clock(app, now);
-    let look = app.look();
-    let b = &look.background;
     let painter = ui.painter().clone();
-    // One colour, even where Windows' material would otherwise show through.
-    if app.flat_bg {
-        painter.rect_filled(screen, 0.0, base_color(app));
-        return;
-    }
-    let mode = page_mode(look);
-    // Light pages are the art at full strength under a white wash, a pale tint of the cover.
-    let light = theme::light();
-    let dim = if light { 1.0 } else { (look.app.page_dim.unwrap_or(b.page_dim) * app.bg_brightness).clamp(0.02, 1.0) };
-    // Darker still where bright art would show through too bright for white text (the
-    // shade drawn over it below takes about a third off).
-    let dim = if light || !app.dim_bright { dim } else { dim * crate::art::readable_dim(app.art_brightness * dim * (1.0 - 0.335)) };
     // Windows' material shows through instead of the theme's colour, lightly tinted.
-    if crate::backdrop::shows() {
-        painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
+    if !app.flat_bg && crate::backdrop::shows() {
+        painter.rect_filled(screen, 0.0, if theme::light() { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
         return;
     }
-    painter.rect_filled(screen, 0.0, base_color(app));
-    let art = matches!(mode, BgMode::Kawarp | BgMode::CoverStatic | BgMode::CoverFullbleed);
-    if let Some(bg) = app.bg.as_ref().filter(|_| art) {
-        let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
-        if blend < 1.0 {
-            // The crossfade to new art finishes even while paused.
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-        }
-        let level = if app.reactive_bg && app.player.playing() { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
-        let still = mode == BgMode::CoverStatic;
-        bg.paint(
-            &painter,
-            screen,
-            Params {
-                time: app.bg_time as f32,
-                blend,
-                intensity: if still { 0.0 } else { b.intensity * 0.9 },
-                saturation: look.app.page_saturation.unwrap_or(b.saturation * 0.9),
-                dim,
-                scale: look.app.page_scale.unwrap_or((b.scale - 0.08).max(1.0)) + if still { 0.0 } else { level.min(0.5) * 0.08 },
-                contrast: look.app.page_contrast,
-                dither: b.dither,
-                rotate: 0.0,
-                alpha: 1.0,
-            },
-        );
-    } else if mode == BgMode::Solid {
-        // Plain colour: nothing over it.
-    } else {
-        vgradient(&painter, screen, theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid());
+    if crate::scene::page(&painter, screen, now, &scene(app), &app.clock, app.bg.as_ref()) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
-    if light {
-        // A solid theme's light colour needs no wash.
-        if mode != BgMode::Solid {
-            // Background brightness thins or thickens it (212 at 100%).
-            let wash = 1.0 - (1.0 - 212.0 / 255.0) / app.bg_brightness;
-            painter.rect_filled(screen, 0.0, Color32::from_white_alpha((wash * 255.0).round() as u8));
-        }
-    } else if mode != BgMode::Solid {
-        // Keep text readable: darken toward the bottom and under the sidebar.
-        vgradient(&painter, screen, theme::shade(0.12), theme::shade(0.55));
-    }
-    // A theme's own gradients over the pages.
-    // A wash meant for dark pages would only dirty light ones.
-    if let Some([a, px]) = look.app.page_wash.filter(|_| !light) {
-        let c = crate::preset::paint(&look.app.page_wash_color, app.accent_color());
-        vgradient(&painter, Rect::from_min_size(screen.min, vec2(screen.width(), px)), theme::with_alpha(c, a), Color32::TRANSPARENT);
-    }
-}
-
-/// A theme's soft light: an ellipse of colour fading out. Six triangles' worth of rings,
-/// so it costs next to nothing to draw.
-pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, accent: Color32) {
-    const STEPS: usize = 40;
-    const RINGS: [(f32, f32); 4] = [(0.0, 1.0), (0.4, 0.55), (0.72, 0.18), (1.0, 0.0)];
-    let color = theme::with_alpha(crate::preset::paint(&o.color, accent), o.alpha);
-    let c = area.min + vec2(area.width() * o.x, area.height() * o.y);
-    let (rx, ry) = (area.width() * o.rx, area.height() * o.ry);
-    let mut m = egui::Mesh::default();
-    for &(t, a) in &RINGS {
-        for i in 0..STEPS {
-            let (sin, cos) = (i as f32 / STEPS as f32 * std::f32::consts::TAU).sin_cos();
-            m.colored_vertex(c + vec2(cos * rx, sin * ry) * t, color.gamma_multiply(a));
-        }
-    }
-    let at = |ring: usize, i: usize| (ring * STEPS + i % STEPS) as u32;
-    for ring in 0..RINGS.len() - 1 {
-        for i in 0..STEPS {
-            m.add_triangle(at(ring, i), at(ring, i + 1), at(ring + 1, i));
-            m.add_triangle(at(ring, i + 1), at(ring + 1, i + 1), at(ring + 1, i));
-        }
-    }
-    painter.add(m);
 }
 
 // ------------------------------------------------------------------ sidebar

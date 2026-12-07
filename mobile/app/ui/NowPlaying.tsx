@@ -6,13 +6,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { go, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
+import { go, onLyricMenu, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
+import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
 import { BAR_H } from './Bar';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
+import { openItems } from './Menu';
 import { tap, useSwipe } from './swipe';
 import { fmtTime } from './time';
 
@@ -142,6 +144,24 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   );
 }
 
+/** The lyrics (`nowplaying::lyrics_panel`), drawn and scrolled by the core with the
+ * desktop's karaoke renderer; a long press on a line pops its menu up where it was. */
+function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
+  const at = useRef({ x: 0, y: 0 });
+  useEffect(() => onLyricMenu((items) => openItems(items, at.current.x, at.current.y)), []);
+  return (
+    <Stage
+      kind="lyrics"
+      style={{ flex: 1 }}
+      onTouchStart={(e) => {
+        at.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+      }}
+      // The lyrics scroll under the finger: it's not a swipe closing Now playing.
+      onTouchMove={swipeTake}
+    />
+  );
+}
+
 function Sheet({ swipeTake }: { swipeTake(): void }) {
   const t = useTheme();
   const frame = useShell();
@@ -153,10 +173,9 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   const np = look.now_playing ?? {};
 
   const tab: NpTab = frame.npTab;
-  // The panel: Up next is the one there is so far. Lyrics come with the karaoke renderer
-  // (milestone 7) and Related with the content screens; till then their chips are off,
-  // as Lyrics' is for a song without any, and the artwork shows alone.
-  const want = tab === 'UpNext';
+  // The panel: Up next, or the lyrics (drawn by the core: `LyricsPanel`). Related comes
+  // later; till then its chip is off, and the artwork shows alone.
+  const want = tab === 'UpNext' || tab === 'Lyrics';
   const p = useLinear(want, t.durTimed(0.6));
   const glide = useMemo(() => curve(p, smoothstep), [p]);
   const panelVis = useMemo(
@@ -206,7 +225,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
         </Pressable>
         <View style={{ flex: 1 }} />
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Chip label={tr('settings-lyrics')} on={false} disabled onPress={() => pick('Lyrics')} />
+          <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics'} onPress={() => pick('Lyrics')} />
           <Chip label={tr('ui-up-next')} on={tab === 'UpNext'} onPress={() => pick('UpNext')} />
           <Chip label={tr('player-related')} on={false} disabled onPress={() => pick('Related')} />
         </View>
@@ -249,7 +268,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
       {/* The panel, rising 72 points as it fades in, clipped at its top. */}
       <View pointerEvents={want ? 'auto' : 'none'} style={{ position: 'absolute', left: content.x - 8, right: content.x - 8, top: g.panelTop, bottom: insets.bottom + BAR_H + PAD[1], overflow: 'hidden' }}>
         <Animated.View style={{ flex: 1, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}>
-          <UpNext onScroll={swipeTake} />
+          {tab === 'Lyrics' ? <LyricsPanel swipeTake={swipeTake} /> : <UpNext onScroll={swipeTake} />}
         </Animated.View>
       </View>
     </View>
@@ -284,7 +303,7 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)']} style={{ position: 'absolute', top: -28, left: 0, right: 0, height: 28 }} />
       {shown || open ? (
         <ForceDark>
-          <Backdrop light={false} />
+          <Backdrop nowPlaying />
           <Sheet swipeTake={swipe.take} />
         </ForceDark>
       ) : null}

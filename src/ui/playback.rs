@@ -76,29 +76,12 @@ impl App {
     /// Ask for romanization/translation of the shown source once, when they're switched on
     /// and some line needs one the lyrics don't ship.
     pub(super) fn request_lyric_extras(&mut self) {
-        if !(self.show_roman || self.show_trans) {
-            return;
-        }
-        let Some(l) = self.lyric_choice() else { return };
-        let Some((id, _)) = &self.lyrics else { return };
-        let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
+        let Some((id, set)) = &self.lyrics else { return };
+        let Some(l) = self.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
+        let Some((want, req)) = lyric_prefs::extras_request(self.show_roman, self.show_trans, &self.lyric_prefs.target, id, l) else { return };
         if self.extras_asked.as_ref() == Some(&want) {
             return;
         }
-        let needs = l.lines.iter().any(|x| {
-            !x.instrumental
-                && !x.text.trim().is_empty()
-                && ((self.show_roman && x.romanization.is_none() && crate::translate::non_latin(&x.text))
-                    || (self.show_trans && lyric_prefs::shipped_translation(x, &target).is_none()))
-        });
-        let req = needs.then(|| Req::LyricsExtras {
-            video_id: id.clone(),
-            source: l.provider.key().to_owned(),
-            lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
-            lang: l.language.clone(),
-            target,
-        });
         self.extras_asked = Some(want);
         if let Some(r) = req {
             self.backend.request(r);

@@ -1,0 +1,429 @@
+//! What the core draws itself, with the desktop's own code, on a surface the app hands it
+//! (`StageView` in the Kotlin module): the pages' background and Now playing's
+//! (`crate::scene`, through the Kawarp shader of `crate::shader`), and Now playing's
+//! lyrics (`ui::karaoke`, the desktop's Better Lyrics renderer, with touch). Each surface
+//! gets a thread with its own OpenGL ES context, egui and `egui_glow` as the desktop
+//! window has them. It draws at the screen's rate while something moves (music playing,
+//! a crossfade, the lyrics, a finger) and otherwise only when what it shows changes.
+
+use std::num::NonZeroU32;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use eframe::egui_glow;
+use eframe::glow::{self, HasContext};
+use egui::{Color32, Rect};
+use glutin::api::egl;
+use glutin::config::{Api, ConfigSurfaceTypes, ConfigTemplateBuilder};
+use glutin::context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext, Version};
+use glutin::display::GlDisplay;
+use glutin::surface::{GlSurface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
+use jni::JNIEnv;
+use jni::objects::{JClass, JObject};
+use jni::sys::{jboolean, jfloat, jint, jlong};
+use ndk::native_window::NativeWindow;
+use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
+
+use crate::lyrics::Sync;
+use crate::play::{SHOW_ROMAN, SHOW_TRANS};
+use crate::scene::{self, Clock, NpDim};
+use crate::shader::Background;
+use crate::ui::{karaoke, lyric_prefs};
+
+/// What a surface shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    /// The background behind the pages (`shell::background`).
+    Page,
+    /// Now playing's (`nowplaying::backdrop`), dark whatever the pages are.
+    NowPlaying,
+    /// Now playing's lyrics (`nowplaying::lyrics_panel`), over its background: the
+    /// surface is see-through.
+    Lyrics,
+}
+
+/// What the app asks of a surface, as it changes.
+#[derive(Clone, Copy, PartialEq)]
+struct Wanted {
+    /// In physical pixels, and how many to a point (the app's dp).
+    size: (u32, u32),
+    density: f32,
+    /// The pages draw light.
+    light: bool,
+    /// On screen: hidden, it isn't drawn.
+    shown: bool,
+    /// Kept drawing; false once the surface goes.
+    alive: bool,
+}
+
+/// What the app hands the drawing thread.
+struct Asked {
+    wanted: Wanted,
+    /// Touches since the last frame, as egui takes them.
+    input: Vec<egui::Event>,
+    /// A finger is down: frames go on, for egui to see a long press.
+    touching: bool,
+}
+
+type Shared = Arc<(Mutex<Asked>, Condvar)>;
+
+/// A surface being drawn on: what the app holds (as a `long`) between attaching it and
+/// letting it go.
+struct Stage {
+    shared: Shared,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// While nothing moves, how often it looks whether what it shows changed.
+const IDLE: Duration = Duration::from_millis(100);
+
+/// Starts drawing on `surface` (an `android.view.Surface`), `width`×`height` pixels with
+/// `density` to a point; `kind` 0 for the pages' background, 1 for Now playing's, 2 for
+/// its lyrics. A handle for the calls below, or 0 when it can't.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNIEnv, _class: JClass, surface: JObject, kind: jint, width: jint, height: jint, density: jfloat, light: jboolean) -> jlong {
+    // SAFETY: a live JNI environment and a Surface object from the caller.
+    let Some(window) = (unsafe { NativeWindow::from_surface(env.get_raw(), surface.as_raw()) }) else {
+        log::error!("stage: no window for the surface");
+        return 0;
+    };
+    let kind = match kind {
+        1 => Kind::NowPlaying,
+        2 => Kind::Lyrics,
+        _ => Kind::Page,
+    };
+    let wanted = Wanted { size: (width.max(1) as u32, height.max(1) as u32), density: density.max(0.5), light: light != 0, shown: true, alive: true };
+    let shared: Shared = Arc::new((Mutex::new(Asked { wanted, input: Vec::new(), touching: false }), Condvar::new()));
+    let theirs = shared.clone();
+    let thread = std::thread::Builder::new().name(format!("stage-{kind:?}")).spawn(move || {
+        if let Err(e) = run(&window, kind, &theirs) {
+            log::error!("stage {kind:?}: {e:#}");
+        }
+    });
+    match thread {
+        Ok(t) => Box::into_raw(Box::new(Stage { shared, thread: Some(t) })) as jlong,
+        Err(e) => {
+            log::error!("stage: {e}");
+            0
+        }
+    }
+}
+
+/// The surface is now `width`×`height` pixels.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageResize(_env: JNIEnv, _class: JClass, handle: jlong, width: jint, height: jint) {
+    with(handle, |a| a.wanted.size = (width.max(1) as u32, height.max(1) as u32));
+}
+
+/// The pages draw light, or dark.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetLight(_env: JNIEnv, _class: JClass, handle: jlong, light: jboolean) {
+    with(handle, |a| a.wanted.light = light != 0);
+}
+
+/// The surface shows, or is hidden (and isn't drawn).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetShown(_env: JNIEnv, _class: JClass, handle: jlong, shown: jboolean) {
+    with(handle, |a| a.wanted.shown = shown != 0);
+}
+
+/// A finger on the surface, at `x`, `y` pixels: `action` 0 down, 1 moved, 2 up, 3 the
+/// gesture was taken away (by a scroll around it); `pointer` which finger, `first` the
+/// gesture's first one (egui's pointer follows it, as egui-winit has it).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageTouch(_env: JNIEnv, _class: JClass, handle: jlong, action: jint, pointer: jint, first: jboolean, x: jfloat, y: jfloat) {
+    use egui::{Event, PointerButton, TouchDeviceId, TouchId, TouchPhase};
+    with(handle, |a| {
+        let pos = egui::pos2(x, y) / a.wanted.density;
+        let phase = match action {
+            0 => TouchPhase::Start,
+            1 => TouchPhase::Move,
+            2 => TouchPhase::End,
+            _ => TouchPhase::Cancel,
+        };
+        a.input.push(Event::Touch { device_id: TouchDeviceId(0), id: TouchId(pointer as u64), phase, pos, force: None });
+        if first == 0 {
+            return;
+        }
+        let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        match phase {
+            TouchPhase::Start => {
+                a.touching = true;
+                a.input.extend([Event::PointerMoved(pos), button(true)]);
+            }
+            TouchPhase::Move => a.input.push(Event::PointerMoved(pos)),
+            TouchPhase::End => {
+                a.touching = false;
+                a.input.extend([button(false), Event::PointerGone]);
+            }
+            TouchPhase::Cancel => {
+                a.touching = false;
+                a.input.push(Event::PointerGone);
+            }
+        }
+    });
+}
+
+/// Stops drawing and lets the surface go: back once nothing draws on it any more.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageDetach(_env: JNIEnv, _class: JClass, handle: jlong) {
+    if handle == 0 {
+        return;
+    }
+    // SAFETY: a handle from `stageAttach`, detached once (the view forgets it).
+    let mut stage = unsafe { Box::from_raw(handle as *mut Stage) };
+    {
+        let (m, cv) = &*stage.shared;
+        m.lock().unwrap().wanted.alive = false;
+        cv.notify_all();
+    }
+    if let Some(t) = stage.thread.take() {
+        let _ = t.join();
+    }
+}
+
+fn with(handle: jlong, f: impl FnOnce(&mut Asked)) {
+    if handle == 0 {
+        return;
+    }
+    // SAFETY: a handle from `stageAttach` not yet detached.
+    let stage = unsafe { &*(handle as *const Stage) };
+    let (m, cv) = &*stage.shared;
+    f(&mut m.lock().unwrap());
+    cv.notify_all();
+}
+
+/// OpenGL ES on the surface.
+struct Gl {
+    surface: egl::surface::Surface<WindowSurface>,
+    context: egl::context::PossiblyCurrentContext,
+    gl: Arc<glow::Context>,
+}
+
+impl Gl {
+    fn new(window: &NativeWindow, (w, h): (u32, u32)) -> anyhow::Result<Self> {
+        let raw = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.ptr().cast()));
+        // SAFETY: Android's one display, and a window kept alive by the caller while this lives.
+        let display = unsafe { egl::display::Display::new(RawDisplayHandle::Android(AndroidDisplayHandle::new()))? };
+        let template = ConfigTemplateBuilder::new().with_api(Api::GLES3).with_alpha_size(8).with_surface_type(ConfigSurfaceTypes::WINDOW).compatible_with_native_window(raw).build();
+        let config = unsafe { display.find_configs(template)? }.next().ok_or_else(|| anyhow::anyhow!("no EGL config"))?;
+        let attrs = ContextAttributesBuilder::new().with_context_api(ContextApi::Gles(Some(Version::new(3, 0)))).build(Some(raw));
+        let context = unsafe { display.create_context(&config, &attrs)? };
+        let size = |v: u32| NonZeroU32::new(v.max(1)).unwrap_or(NonZeroU32::MIN);
+        let attrs = SurfaceAttributesBuilder::<WindowSurface>::new().build(raw, size(w), size(h));
+        let surface = unsafe { display.create_window_surface(&config, &attrs)? };
+        let context = context.make_current(&surface)?;
+        // Each frame waits for the screen's next refresh.
+        if let Err(e) = surface.set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::MIN)) {
+            log::warn!("stage: no vsync: {e}");
+        }
+        let gl = Arc::new(unsafe { glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) });
+        Ok(Gl { surface, context, gl })
+    }
+
+    fn resize(&self, (w, h): (u32, u32)) {
+        if let (Some(w), Some(h)) = (NonZeroU32::new(w), NonZeroU32::new(h)) {
+            self.surface.resize(&self.context, w, h);
+        }
+    }
+}
+
+/// What was last drawn from: drawn again when it changes, or while it moves.
+#[derive(PartialEq, Clone, Copy)]
+struct Drawn {
+    art: u64,
+    playing: bool,
+    look: u64,
+    lyrics: u64,
+    wanted: Wanted,
+}
+
+/// The lyrics view as the desktop window keeps it (`lyric_view`, `lyric_clock`), for the
+/// song `song` (`Sung::revision`).
+#[derive(Default)]
+struct LyricView {
+    view: karaoke::View,
+    clock: lyric_prefs::Clock,
+    song: u64,
+}
+
+fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()> {
+    let mut wanted = shared.0.lock().unwrap().wanted;
+    let gl = Gl::new(window, wanted.size)?;
+    let mut painter = egui_glow::Painter::new(gl.gl.clone(), "", None, false).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let bg = Background::new(&gl.gl)?;
+    let ctx = egui::Context::default();
+    let mut clock = Clock::default();
+    let mut lyric = LyricView::default();
+    let mut drawn: Option<Drawn> = None;
+    let mut art = None;
+    let mut chrome = None;
+    let mut moving = true;
+    let mut size = wanted.size;
+    loop {
+        let (input, touching) = {
+            let (m, cv) = &**shared;
+            let mut a = m.lock().unwrap();
+            if a.wanted.alive && !a.wanted.shown {
+                a = cv.wait_while(a, |a| a.wanted.alive && !a.wanted.shown).unwrap();
+            } else if !moving && a.wanted.alive && a.input.is_empty() && Some(a.wanted) == drawn.map(|d| d.wanted) {
+                a = cv.wait_timeout(a, IDLE).unwrap().0;
+            }
+            wanted = a.wanted;
+            (std::mem::take(&mut a.input), a.touching)
+        };
+        if !wanted.alive {
+            break;
+        }
+        if wanted.size != size {
+            gl.resize(wanted.size);
+            size = wanted.size;
+        }
+        let Some(play) = crate::api::play() else {
+            std::thread::sleep(IDLE);
+            continue;
+        };
+        let state = play.scene();
+        let sung = (kind == Kind::Lyrics).then(|| play.sung());
+        let now = play.now();
+        let this = Drawn { art: state.revision, playing: state.playing, look: crate::look::revision(), lyrics: sung.as_ref().map_or(0, |s| s.revision * 2 + s.lyrics.is_some() as u64), wanted };
+        if !moving && input.is_empty() && drawn == Some(this) {
+            continue;
+        }
+        drawn = Some(this);
+        if art != Some(state.revision) {
+            bg.set_art(state.art.clone());
+            art = Some(state.revision);
+        }
+        let points = egui::vec2(size.0 as f32, size.1 as f32) / wanted.density;
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, points)),
+            time: Some(now),
+            max_texture_side: Some(painter.max_texture_side()),
+            focused: true,
+            events: input,
+            ..Default::default()
+        };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(wanted.density);
+        let light = kind == Kind::Page && wanted.light;
+        let mut fading = false;
+        let mut animated = false;
+        let out = crate::look::drawing(light, |choices, look| {
+            let s = crate::look::scene(choices, look, &state);
+            clock.tick(&s, now);
+            animated = s.anim_bg && scene::animated(look) && s.playing;
+            if kind == Kind::Lyrics && chrome != Some(this.look) {
+                // The theme's fonts (and the lyrics look's) and widgets, as the desktop's `apply_chrome`.
+                let style = play.lyric_prefs(|p| p.style(look));
+                crate::theme::apply_chrome(&ctx, look, style);
+                chrome = Some(this.look);
+            }
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), s.accent));
+            ctx.run_ui(raw, |ui| {
+                let p = ui.painter().clone();
+                let screen = ui.max_rect();
+                fading = match kind {
+                    Kind::Page => scene::page(&p, screen, now, &s, &clock, Some(&bg)),
+                    Kind::NowPlaying => {
+                        // Never full screen, and no music video yet (docs/mobile/PLAN.md, 10).
+                        let d = NpDim::new(&s, false, false);
+                        let moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
+                        scene::np_over(&p, screen, &s);
+                        moves
+                    }
+                    Kind::Lyrics => {
+                        if let Some(sung) = &sung {
+                            lyrics(ui, play, &mut lyric, sung, look, s.accent, screen, now);
+                        }
+                        false
+                    }
+                };
+            })
+        });
+        moving = fading || animated;
+        if kind == Kind::Lyrics {
+            // The view asks for frames while it moves (the song, a scroll, the resume pill).
+            let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+            moving = touching || delay < IDLE;
+            if let Some(line) = karaoke::menu_asked(&ctx) {
+                let items = crate::content::lyric_menu(play, line);
+                crate::api::emit(crate::api::Event::Player { json: serde_json::json!({ "type": "LyricMenu", "items": items }).to_string() });
+            }
+        }
+        let mut textures = out.textures_delta;
+        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let px = [size.0, size.1];
+        // The lyrics are drawn over Now playing's background: what they don't cover shows it.
+        let clear = if kind == Kind::Lyrics { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] };
+        egui_glow::painter::clear(&gl.gl, px, clear);
+        painter.paint_and_update_textures(px, out.pixels_per_point, &prims, &mut textures);
+        if let Err(e) = gl.surface.swap_buffers(&gl.context) {
+            log::warn!("stage {kind:?}: {e}");
+            std::thread::sleep(IDLE);
+        }
+    }
+    bg.destroy(&gl.gl);
+    painter.destroy();
+    // Done with the surface before the app lets it go.
+    unsafe { gl.gl.finish() };
+    Ok(())
+}
+
+/// Now playing's lyrics panel over `rect`, as the desktop's `lyrics_panel`: loading,
+/// the synced view, the plain lyrics, or none.
+#[allow(clippy::too_many_arguments)]
+fn lyrics(ui: &mut egui::Ui, play: &crate::play::Play, lv: &mut LyricView, sung: &crate::play::Sung, look: &'static crate::preset::Preset, accent: Color32, rect: Rect, now: f64) {
+    use crate::theme;
+    if sung.revision != lv.song {
+        lv.view.reset();
+        lv.song = sung.revision;
+    }
+    let Some(lyrics) = sung.lyrics.as_deref() else {
+        ui.add_space(rect.height() * 0.35);
+        ui.vertical_centered(|ui| {
+            crate::ui::loader::loader(ui);
+            ui.label(egui::RichText::new(crate::tr!("player-loading-lyrics")).color(theme::text_dim()));
+        });
+        return;
+    };
+    let (id, set) = lyrics;
+    // What the listener's settings make of them, read once.
+    let (style, chosen, target, own, lyric_look) = play.lyric_prefs(|p| {
+        let own = karaoke::Own { scale: p.text_scale, weight: p.weight, deco_scale: p.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+        (p.style(look), p.choose(id, set), p.target.clone(), own, p.look.clone())
+    });
+    let hide_break_only = style.hide_instrumental_only;
+    let Some(lyrics) = chosen.and_then(|p| set.get(p)).filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental)) else {
+        ui.add_space(rect.height() * 0.4);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new(crate::tr!("player-no-lyrics")).font(theme::semibold(20.0)).color(theme::text_dim()));
+        });
+        return;
+    };
+    let panel = Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.bottom() - 4.0));
+    let layout = |ui: &egui::Ui, text: &str, font: egui::FontId, color: Color32, width: f32| ui.painter().layout(text.to_owned(), font, color, width);
+    if lyrics.sync == Sync::None {
+        karaoke::plain(ui, panel, lyrics, style, own.weight, |ui, text, font, color, width, _rows| layout(ui, text, font, color, width));
+        return;
+    }
+    let (heard, playing, speed, latency) = play.heard();
+    let pos = lv.clock.tick(heard, playing, now, speed);
+    let offset = play.lyric_prefs(|p| p.offset(id, lyrics.provider, lyrics.sync == Sync::Word));
+    let t = pos - offset;
+    let (roman, trans) = lyric_prefs::decorations(SHOW_ROMAN, SHOW_TRANS, &target, sung.extras.as_deref(), id, lyrics);
+    let key = lyric_prefs::view_key(id, lyrics, &look.id, lyric_look.as_deref(), &roman, &trans);
+    // A phone is narrow: the lines are centred, as in the desktop's narrow window. The
+    // break's chip has nothing behind it to frost on a surface of its own.
+    let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect: panel, style, accent, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
+    let out = lv.view.show(ui, frame);
+    if let Some(s) = out.seek {
+        // The line's time on the player's clock: `t` above, the other way round.
+        let at = s + offset + latency;
+        play.media_command(crate::play::MediaCommand::SeekTo { ms: (at.max(0.0) * 1000.0) as u64 });
+    }
+    if out.animating {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
+    karaoke::resume_button(&mut lv.view, ui, panel, style, accent, false, out.user_scrolling, layout);
+}

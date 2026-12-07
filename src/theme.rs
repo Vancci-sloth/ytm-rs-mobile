@@ -1562,7 +1562,19 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+const CANDIDATES: &[(&str, u32)] = &[
+    ("/system/fonts/Roboto-Regular.ttf", 0),
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
+    ("/system/fonts/NotoNaskhArabic-Regular.ttf", 0),
+    ("/system/fonts/NotoSansHebrew-Regular.ttf", 0),
+    ("/system/fonts/NotoSansThai-Regular.ttf", 0),
+    ("/system/fonts/NotoSansDevanagari-Regular.ttf", 0),
+    ("/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf", 0),
+    ("/system/fonts/NotoSansSymbols-Regular-Subsetted2.ttf", 0),
+];
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1610,17 +1622,16 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     load_choice(ui_font, others);
     let ui_key = font_key(ui_font);
     // Installing rebuilds the font atlas; most themes share a UI font, so skip repeats.
-    static INSTALLED: std::sync::Mutex<Option<(&'static str, String, Vec<String>)>> = std::sync::Mutex::new(None);
+    // Kept with the context: each has its own fonts (the phone draws with several).
+    type Installed = (&'static str, String, Vec<String>);
     let loaded = CHOICE.read().unwrap().as_ref().map(|c| c.name.clone()).unwrap_or_default();
     let extras = EXTRAS.read().unwrap().iter().map(|c| c.name.clone()).collect();
-    let state = Some((ui_key, loaded, extras));
-    {
-        let mut installed = INSTALLED.lock().unwrap();
-        if *installed == state {
-            return;
-        }
-        *installed = state;
+    let state: Installed = (ui_key, loaded, extras);
+    let id = egui::Id::unique("theme-installed-fonts");
+    if ctx.data(|d| d.get_temp::<Installed>(id)).as_ref() == Some(&state) {
+        return;
     }
+    ctx.data_mut(|d| d.insert_temp(id, state));
     FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut defs = FontDefinitions::default();
     let egui_default = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();

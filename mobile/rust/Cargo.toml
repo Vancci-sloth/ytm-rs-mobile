@@ -98,6 +98,11 @@ android_logger = "0.15"
 # The audio engine (cpal) finds Android's audio service through the app's Context.
 jni = "0.21"
 ndk-context = "0.1"
+# The core draws the background and the lyrics itself, with the desktop's code
+# (stage.rs): OpenGL ES through EGL, on a surface the app hands it.
+glutin = { version = "0.32", default-features = false, features = ["egl"] }
+ndk = { version = "0.9", default-features = false, features = ["nativewindow"] }
+raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

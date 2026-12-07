@@ -157,6 +157,17 @@ fn item(glyph: Option<&str>, label: &str, act: Value) -> Value {
     json!({ "glyph": glyph, "label": label, "act": act })
 }
 
+/// A lyric line's menu (`karaoke::copy_menu`): copy the line, when it has words, or all
+/// the lyrics, as plain text without times.
+pub(crate) fn lyric_menu(play: &Play, line: usize) -> Value {
+    let mut items = Vec::new();
+    if play.lyric_text(Some(line)).is_some() {
+        items.push(item(Some("COPY"), crate::tr!("player-copy-lyric-line"), json!({ "type": "CopyLyricLine", "line": line })));
+    }
+    items.push(item(Some("COPY"), crate::tr!("player-copy-lyrics"), json!({ "type": "CopyLyrics" })));
+    Value::Array(items)
+}
+
 fn divider() -> Value {
     json!({ "divider": true })
 }
@@ -804,6 +815,14 @@ impl Content {
                     if start {
                         play.with(|p| p.play_current());
                     }
+                }
+            }
+            // A lyric line's menu (`karaoke::copy_menu`).
+            kind @ ("CopyLyricLine" | "CopyLyrics") => {
+                let line = (kind == "CopyLyricLine").then(|| v.get("line").and_then(Value::as_u64).unwrap_or(0) as usize);
+                if let Some(text) = play.lyric_text(line) {
+                    out.copy = Some(text);
+                    toast(if line.is_some() { crate::tr!("player-lyric-line-copied") } else { crate::tr!("player-lyrics-copied") });
                 }
             }
             "Share" => {

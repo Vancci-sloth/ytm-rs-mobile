@@ -13,6 +13,26 @@ object CoreNative {
   /** Hands the app's Context to the core, for Android's Java APIs (the audio output). */
   @JvmStatic
   external fun initAndroidContext(context: android.content.Context)
+
+  /** Draws on `surface` (mobile/rust/src/stage.rs): a handle for the calls below, or 0. */
+  @JvmStatic
+  external fun stageAttach(surface: android.view.Surface, kind: Int, width: Int, height: Int, density: Float, light: Boolean): Long
+
+  @JvmStatic
+  external fun stageResize(handle: Long, width: Int, height: Int)
+
+  @JvmStatic
+  external fun stageSetLight(handle: Long, light: Boolean)
+
+  @JvmStatic
+  external fun stageSetShown(handle: Long, shown: Boolean)
+
+  @JvmStatic
+  external fun stageTouch(handle: Long, action: Int, pointer: Int, first: Boolean, x: Float, y: Float)
+
+  /** Stops drawing; back once nothing draws on the surface any more. */
+  @JvmStatic
+  external fun stageDetach(handle: Long)
 }
 
 /**
@@ -24,6 +44,20 @@ class YtmCoreModule : Module() {
     Name("YtmCore")
 
     Events("onCoreEvent")
+
+    // What the core draws itself: the background (StageView).
+    View(StageView::class) {
+      Prop("kind") { view: StageView, kind: String ->
+        view.kind = when (kind) {
+          "nowPlaying" -> 1
+          "lyrics" -> 2
+          else -> 0
+        }
+      }
+      Prop("light") { view: StageView, light: Boolean ->
+        view.light = light
+      }
+    }
 
     OnCreate {
       CoreHost.js = { body -> sendEvent("onCoreEvent", body) }
@@ -107,10 +141,6 @@ class YtmCoreModule : Module() {
 
     Function("position") {
       uniffi.ytm_mobile.position()
-    }
-
-    Function("backdrop") {
-      uniffi.ytm_mobile.backdrop()
     }
 
     Function("coverImage") { thumbs: String, px: Int ->

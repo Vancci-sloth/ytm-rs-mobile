@@ -21,6 +21,7 @@ mod integrations;
 mod jam;
 mod karaoke;
 use crate::lists;
+mod loader;
 mod lyric_prefs;
 mod mini;
 mod notes;
@@ -663,12 +664,8 @@ pub struct App {
     loop_sought: Option<std::time::Instant>,
     /// The system-wide media shortcuts.
     hotkeys: hotkeys::State,
-    /// Background animation clock: advances only while music plays, so pausing
-    /// freezes the motion instead of jumping when resumed.
-    bg_time: f64,
-    /// Clock of a theme's turning or pulsing cover, at Background speed.
-    layer_time: f64,
-    last_frame: f64,
+    /// The animated background's clocks.
+    clock: crate::scene::Clock,
     search_rect: Option<egui::Rect>,
     search_focused: bool,
     /// Give the search box its focus back (removing a past search takes it away).
@@ -1168,9 +1165,7 @@ impl App {
             ab_loop: None,
             loop_sought: None,
             hotkeys,
-            bg_time: 0.0,
-            layer_time: 0.0,
-            last_frame: 0.0,
+            clock: crate::scene::Clock::default(),
             search_rect: None,
             search_focused: false,
             search_refocus: false,

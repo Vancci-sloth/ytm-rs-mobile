@@ -24,6 +24,9 @@ mobile/
 │   │                     theme.rs into colours, corners, faces and timings
 │   ├── src/shell.rs      the app's frame: the page, the way back (src/nav.rs),
 │   │                     Settings and Now playing over it
+│   ├── src/stage.rs      what the core draws itself with the desktop's code, on a
+│   │                     surface the app hands it: the backgrounds (src/scene.rs, the
+│   │                     Kawarp shader) and the karaoke lyrics (src/ui/karaoke.rs)
 │   ├── src/cast_tls.rs   rustls for Cast (the desktop uses the platform's TLS)
 │   ├── vendor/           rquickjs-sys with Android bindings
 │   ├── bindgen/          writes the Kotlin bindings from the built library
@@ -34,9 +37,10 @@ mobile/
     ├── screens/          the pages
     ├── theme/            the look for screens (ThemeProvider, ForceDark) and the
     │                     desktop's colour arithmetic (egui's Color32, theme.rs)
-    └── modules/ytm-core/ the native module: Kotlin around the UniFFI bindings, and
-                          the playback service with its media session (CoreHost,
-                          PlaybackService, CorePlayer)
+    └── modules/ytm-core/ the native module: Kotlin around the UniFFI bindings, the
+                          playback service with its media session (CoreHost,
+                          PlaybackService, CorePlayer), and the surfaces the core
+                          draws on (StageView)
 ```
 
 - **One source of truth.** The core compiles the desktop's files directly. A fix in
@@ -81,8 +85,8 @@ mobile/
    desktop's `go` and `nav_back` do. The app draws the phone shell of ui-spec §1.13: top
    bar, tabs, the player bar with its seekable line and transport, the snackbar, Now
    playing sliding up behind the bar in the stacked layout with its Up next panel. The
-   panel keeps 55% of the height where the desktop keeps 600 points. The background is
-   the cover's colours until the Kawarp shader (7); Lyrics comes with 7)*
+   panel keeps 55% of the height where the desktop keeps 600 points. The background and
+   Lyrics came with 7)*
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,
    queue, with every menu action. *(done for what works signed out:
    `mobile/rust/src/content.rs` keeps what the pages load, page in and play as the
@@ -96,6 +100,20 @@ mobile/
    selecting and dragging rows, Song info, search's scope tabs and Now playing's Related
    panel)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
+   *(done: the core draws them itself, with the desktop's code, through OpenGL ES on a
+   surface the app hands it (`mobile/rust/src/stage.rs`, `StageView`): a thread per
+   surface with its own egui and `egui_glow`, drawing at the screen's rate while
+   something moves and not otherwise. The pages' and Now playing's backgrounds are
+   `src/scene.rs`, moved out of `src/ui/shell.rs` and `nowplaying.rs` and drawn by both
+   apps, with Settings › Appearance's background choices kept in look.json. The Lyrics
+   tab is `src/ui/karaoke.rs` as it is, with `lyric_prefs.rs` (now also the decorations
+   and what extras to ask for) and the core asking for the song's lyrics as the
+   desktop's `refresh_lyrics` does; touches reach egui (a tap seeks, a drag scrolls and
+   coasts, a long press asks for the line's menu, which the app pops up with the core's
+   rows). Still to come: a theme's full-screen cover and the visualizer (they need
+   Settings, 9, and covers on the core's surface), the break chip's frost (it has nothing
+   behind it on a surface of its own), Settings › Lyrics (9), and the Lyrics chip off
+   for a song without any)*
 8. **Sign-in** — Google and Spotify through an Android WebView, cookies to the core.
 9. **Settings** — every section.
 10. **The rest** — Listen together, Spotify transfer, downloads, comments, Last.fm and

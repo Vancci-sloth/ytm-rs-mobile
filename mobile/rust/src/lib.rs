@@ -19,6 +19,7 @@ mod shared {
     pub mod i18n;
     pub mod airplay;
     pub mod art;
+    pub mod bidi;
     pub mod audio;
     pub mod autostart;
     pub mod backend;
@@ -51,6 +52,7 @@ mod shared {
     pub mod scrobble_store;
     #[cfg(test)]
     pub mod scrobble_tests;
+    pub mod scene;
     pub mod shader;
     pub mod sponsorblock;
     pub mod stream;
@@ -63,6 +65,18 @@ mod shared {
     pub mod webmusic;
     pub mod ytm;
     pub mod ytmapi;
+    // The desktop window's lyrics, drawn on a surface of the core's (stage.rs).
+    pub mod ui {
+        pub mod karaoke;
+        pub mod loader;
+        pub mod lyric_prefs;
+        /// The desktop's middle-click autoscroll, which a phone hasn't: no scroll is its probe.
+        pub mod autoscroll {
+            pub(super) fn probing(_: &egui::Context) -> bool {
+                false
+            }
+        }
+    }
     pub mod ytdlp;
     pub mod node;
 
@@ -89,6 +103,8 @@ mod content;
 mod look;
 mod play;
 mod shell;
+#[cfg(target_os = "android")]
+mod stage;
 mod wire;
 
 use std::path::PathBuf;

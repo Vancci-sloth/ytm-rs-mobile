@@ -104,6 +104,7 @@ export function startCore() {
         // No song any more: Now playing has nothing to show (`OpenNowPlaying` needs one).
         if (p.index == null && shells.get().npOpen) shell({ type: 'OpenNowPlaying', open: false });
       } else if (p.type === 'Toast') toasts.set({ text: p.text, at: Date.now() });
+      else if (p.type === 'LyricMenu') lyricMenus.forEach((f) => f(p.items));
     } else if (e.kind === 'content') {
       revisions.set(e.revision);
     } else if (e.kind === 'response') {
@@ -135,6 +136,17 @@ export function act(a: object) {
   if (out.copy) YtmCore.copy(out.copy);
   // It may have gone to a page.
   shells.set(readShell());
+}
+
+const lyricMenus = new Set<(items: MenuItem[]) => void>();
+
+/** A long press on a lyric line asked for its menu (copy the line, or the lyrics): `f`
+ * gets its rows, as the core lists them. */
+export function onLyricMenu(f: (items: MenuItem[]) => void) {
+  lyricMenus.add(f);
+  return () => {
+    lyricMenus.delete(f);
+  };
 }
 
 /** A menu row: its glyph's name, label and act; `choice` rows (a sort's) show a tick or nothing. */

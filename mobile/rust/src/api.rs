@@ -144,6 +144,11 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     Ok(())
 }
 
+/// The player, once the core has started (for what draws on its own thread: `stage.rs`).
+pub(crate) fn play() -> Option<&'static crate::play::Play> {
+    CORE.get().map(|c| &c.play)
+}
+
 fn core() -> Result<&'static Core, CoreError> {
     CORE.get().ok_or_else(|| CoreError::Failed("the core isn't started".into()))
 }
@@ -252,6 +257,7 @@ pub fn theme_cover(id: String) -> Option<Vec<u8>> {
 pub fn set_system_accent(dark: Option<String>, light: Option<String>) {
     let shades = dark.zip(light).and_then(|(d, l)| Some([crate::preset::hex(&d)?, crate::preset::hex(&l)?]));
     crate::theme::set_phone_accent(shades);
+    crate::look::changed();
 }
 
 /// The app's frame: the page shown, Settings, Now playing and its tab, as JSON
@@ -341,12 +347,6 @@ pub fn menu(json: String) -> Result<String, CoreError> {
 #[uniffi::export]
 pub fn position() -> Result<String, CoreError> {
     Ok(core()?.play.position_json())
-}
-
-/// The cover's backdrop (art.rs's, 64×64), as a PNG `data:` URI.
-#[uniffi::export]
-pub fn backdrop() -> Result<Option<String>, CoreError> {
-    Ok(core()?.play.backdrop())
 }
 
 /// A cover to draw `px` physical pixels wide, from a list's thumbnails (JSON, as

@@ -6,7 +6,7 @@
 //! `media_command`, as the desktop's `media.rs` and `ui::responses::pump` have it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,26 @@ pub(crate) struct Play {
     /// Counts the player's `DropPendingPlay`s: a play waiting for its list since an
     /// earlier count doesn't start any more.
     drops: AtomicU64,
+    /// The playing song's lyrics, and the listener's lyrics settings.
+    sung: Mutex<Sung>,
+    lyric_prefs: Mutex<crate::ui::lyric_prefs::Prefs>,
 }
+
+/// The playing song's lyrics as the desktop window keeps them (`lyrics`, `lyrics_extras`,
+/// `extras_asked`): asked for as a song starts (`Effect::RefreshLyrics`).
+#[derive(Default, Clone)]
+pub(crate) struct Sung {
+    /// Counts the songs they're asked for: the lyrics view starts over for each.
+    pub revision: u64,
+    pub lyrics: Option<Arc<(String, crate::lyrics::LyricsSet)>>,
+    pub extras: Option<Arc<(String, String, String, crate::translate::Extras)>>,
+    asked: Option<(String, String, String)>,
+}
+
+/// Settings › Lyrics › Romanization and Translation, on as on the desktop until Settings
+/// comes to the phone (docs/mobile/PLAN.md, milestone 9).
+pub(crate) const SHOW_ROMAN: bool = true;
+pub(crate) const SHOW_TRANS: bool = true;
 
 /// The playing song's cover colours, as the desktop keeps them (`track_art`, `art_key`,
 /// `accent`): asked for as a song starts (`Effect::RequestArt`), sampled by `art.rs`.
@@ -47,6 +66,10 @@ struct Cover {
     uncovered: bool,
     /// The cover colours showing: the last song's until the next one's come.
     art: crate::art::Art,
+    /// Counts the colours shown, and when (`Play::now`) they last changed: the background
+    /// crossfades to them from then (the desktop's `art_changed`).
+    revision: u64,
+    changed: f64,
 }
 
 impl Cover {
@@ -57,6 +80,15 @@ impl Cover {
             "brightness": self.art.brightness,
         })
     }
+}
+
+/// See [`Play::scene`].
+pub(crate) struct SceneState {
+    pub revision: u64,
+    pub art: crate::art::Art,
+    pub changed: f64,
+    pub playing: bool,
+    pub level: f32,
 }
 
 /// What's kept across launches: the desktop keeps the same in app.ron.
@@ -176,9 +208,11 @@ impl Play {
             told: Mutex::new(String::new()),
             saved_at: Mutex::new(Instant::now()),
             // The desktop's colours before any cover: red, over the idle backdrop.
-            cover: Mutex::new(Cover { key: None, uncovered: false, art: crate::art::idle() }),
+            cover: Mutex::new(Cover { key: None, uncovered: false, art: crate::art::idle(), revision: 0, changed: -10.0 }),
             source: Mutex::new(None),
             drops: AtomicU64::new(0),
+            sung: Mutex::new(Sung::default()),
+            lyric_prefs: Mutex::new(crate::ui::lyric_prefs::Prefs::load(&|_| None)),
         }
     }
 
@@ -197,6 +231,7 @@ impl Play {
                     Effect::DropPendingPlay => {
                         self.drops.fetch_add(1, Ordering::Relaxed);
                     }
+                    Effect::RefreshLyrics(playing) => self.refresh_lyrics(playing),
                     _ => {}
                 }
             }
@@ -375,6 +410,19 @@ impl Play {
                 self.with(|p| p.on_play_error(generation, msg, offer_backup_at, logged_in));
             }
             Resp::ServerQueue(q) => self.with(|p| p.adopt_server_queue(q)),
+            Resp::Lyrics { video_id, lyrics } => {
+                if self.player.lock().unwrap().playing_id() == Some(video_id.as_str()) {
+                    let shown = self.lyric_prefs.lock().unwrap().choose(&video_id, &lyrics);
+                    log::info!("lyrics: showing {}", shown.map_or("nothing", |p| p.key()));
+                    self.sung.lock().unwrap().lyrics = Some(Arc::new((video_id, lyrics)));
+                    self.request_lyric_extras();
+                }
+            }
+            Resp::LyricsExtras { video_id, source, target, extras } => {
+                if self.player.lock().unwrap().playing_id() == Some(video_id.as_str()) {
+                    self.sung.lock().unwrap().extras = Some(Arc::new((video_id, source, target, extras)));
+                }
+            }
             Resp::Art { key, art } => {
                 let current = self.player.lock().unwrap().current_id().map(str::to_owned);
                 {
@@ -388,6 +436,8 @@ impl Play {
                         crate::art::soften(&mut art, crate::preset::active().background.blur_passes.saturating_sub(6));
                         c.art = art;
                         c.key = Some(key);
+                        c.revision += 1;
+                        c.changed = self.now();
                     }
                 }
                 self.with(|_| ());
@@ -395,6 +445,64 @@ impl Play {
             other => return Some(other),
         }
         None
+    }
+
+    /// A song starts: its lyrics are asked for, the last one's gone (the desktop's
+    /// `refresh_lyrics`).
+    fn refresh_lyrics(&self, playing: &Track) {
+        {
+            let mut s = self.sung.lock().unwrap();
+            *s = Sung { revision: s.revision + 1, ..Sung::default() };
+        }
+        self.backend.request(Req::Lyrics(playing.clone()));
+    }
+
+    /// Romanization and translation of the lyrics shown, once (`request_lyric_extras`).
+    fn request_lyric_extras(&self) {
+        let prefs = self.lyric_prefs.lock().unwrap();
+        let mut s = self.sung.lock().unwrap();
+        let Some(sung) = s.lyrics.clone() else { return };
+        let (id, set) = &*sung;
+        let Some(l) = prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
+        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(SHOW_ROMAN, SHOW_TRANS, &prefs.target, id, l) else { return };
+        if s.asked.as_ref() == Some(&want) {
+            return;
+        }
+        s.asked = Some(want);
+        if let Some(r) = req {
+            self.backend.request(r);
+        }
+    }
+
+    /// The playing song's lyrics.
+    pub(crate) fn sung(&self) -> Sung {
+        self.sung.lock().unwrap().clone()
+    }
+
+    /// `f` with the listener's lyrics settings.
+    pub(crate) fn lyric_prefs<R>(&self, f: impl FnOnce(&crate::ui::lyric_prefs::Prefs) -> R) -> R {
+        f(&self.lyric_prefs.lock().unwrap())
+    }
+
+    /// Where the song audibly is (the device plays what it's handed a buffer later),
+    /// whether it plays, and how fast; and how late the device plays.
+    pub(crate) fn heard(&self) -> (f64, bool, f64, f64) {
+        let playing = self.player.lock().unwrap().playing();
+        let s = &self.audio.status;
+        let latency = s.lyric_latency().as_secs_f64();
+        (s.position_smooth().as_secs_f64() - latency, playing, s.speed() as f64, latency)
+    }
+
+    /// A line of the lyrics shown, or all of them (`line` none), as text to copy: the
+    /// desktop's Copy lyric line and Copy lyrics.
+    pub(crate) fn lyric_text(&self, line: Option<usize>) -> Option<String> {
+        let sung = self.sung.lock().unwrap().lyrics.clone()?;
+        let (id, set) = &*sung;
+        let lyrics = self.lyric_prefs(|p| p.choose(id, set)).and_then(|p| set.get(p))?;
+        match line {
+            Some(i) => lyrics.lines.get(i).filter(|l| !l.instrumental).map(crate::lyrics::line_words).filter(|w| !w.is_empty()),
+            None => Some(crate::lyrics::copy_text(lyrics)),
+        }
     }
 
     /// The playing song's cover colours, as the desktop's `request_art`: once a song, again
@@ -413,16 +521,18 @@ impl Play {
         self.cover.lock().unwrap().art.accent
     }
 
-    /// The cover's backdrop as `art.rs` makes it (64×64, tinted and blurred), as a PNG
-    /// `data:` URI, for what's drawn behind the pages.
-    pub(crate) fn backdrop(&self) -> Option<String> {
-        use base64::Engine;
-        let art = self.cover.lock().unwrap().art.clone();
-        let side = crate::art::SIZE;
-        let img = image::RgbaImage::from_raw(side, side, art.rgba)?;
-        let mut png = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
-        Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+    /// Seconds since the core started: the clock the background is drawn on.
+    pub(crate) fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// What the background is drawn from: the cover's colours (with their count and when
+    /// they changed, on [`Self::now`]'s clock), whether music plays and how loud it is now.
+    pub(crate) fn scene(&self) -> SceneState {
+        // One lock at a time: the player's is taken before the cover's elsewhere.
+        let playing = self.player.lock().unwrap().playing();
+        let c = self.cover.lock().unwrap();
+        SceneState { revision: c.revision, art: c.art.clone(), changed: c.changed, playing, level: self.audio.status.level() }
     }
 
     /// The queue now plays from `source` (an album, playlist or artist), or nothing in
