@@ -21,4 +21,6 @@ dependencies {
   // UniFFI's Kotlin bindings (src/main/java/uniffi, written by mobile/rust/build.sh) call
   // the Rust library (src/main/jniLibs) through JNA.
   implementation "net.java.dev.jna:jna:5.17.0@aar"
+  // The media session: notification, lock screen, headphone and Bluetooth buttons.
+  implementation "androidx.media3:media3-session:1.9.1"
 }

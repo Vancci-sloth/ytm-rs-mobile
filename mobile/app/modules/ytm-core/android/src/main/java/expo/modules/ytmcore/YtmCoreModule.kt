@@ -2,13 +2,7 @@ package expo.modules.ytmcore
 
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import uniffi.ytm_mobile.Event
-import uniffi.ytm_mobile.Listener
 
-/**
- * The Rust core (mobile/rust), for JavaScript. Requests go in as JSON; everything the
- * core says comes back through the `onCoreEvent` event.
- */
 /** The core's own JNI entry points (mobile/rust/src/android_context.rs). */
 object CoreNative {
   init {
@@ -20,29 +14,27 @@ object CoreNative {
   external fun initAndroidContext(context: android.content.Context)
 }
 
+/**
+ * The Rust core (mobile/rust), for JavaScript. Requests go in as JSON; everything the
+ * core says comes back through the `onCoreEvent` event (see CoreHost).
+ */
 class YtmCoreModule : Module() {
-  private val listener = object : Listener {
-    override fun onEvent(event: Event) {
-      val body: Map<String, Any?> = when (event) {
-        is Event.OpenUrl -> mapOf("kind" to "openUrl", "url" to event.url)
-        is Event.TurnstileNeeded -> mapOf("kind" to "turnstileNeeded")
-        is Event.Response -> mapOf("kind" to "response", "json" to event.json)
-        is Event.Audio -> mapOf("kind" to "audio", "json" to event.json)
-        is Event.Player -> mapOf("kind" to "player", "json" to event.json)
-      }
-      sendEvent("onCoreEvent", body)
-    }
-  }
-
   override fun definition() = ModuleDefinition {
     Name("YtmCore")
 
     Events("onCoreEvent")
 
+    OnCreate {
+      CoreHost.js = { body -> sendEvent("onCoreEvent", body) }
+    }
+
+    OnDestroy {
+      CoreHost.js = null
+    }
+
     Function("start") { language: String ->
       val context = appContext.reactContext ?: throw IllegalStateException("no React context")
-      CoreNative.initAndroidContext(context.applicationContext)
-      uniffi.ytm_mobile.start(context.filesDir.absolutePath, language, listener)
+      CoreHost.start(context, language)
     }
 
     Function("request") { json: String ->

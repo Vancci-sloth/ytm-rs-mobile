@@ -5,6 +5,7 @@
 //! the same; what it needs of the interface around it (a toast, the system's media
 //! controls, lyrics for the song now playing) it asks for as [`Effect`]s.
 
+pub mod media;
 mod playback;
 pub mod queue;
 pub mod resume;

@@ -25,7 +25,9 @@ mobile/
 │   ├── bindgen/          writes the Kotlin bindings from the built library
 │   └── build.sh          builds the core into the Expo module
 └── app/                  the Expo app (React Native)
-    └── modules/ytm-core/ the native module: Kotlin around the UniFFI bindings
+    └── modules/ytm-core/ the native module: Kotlin around the UniFFI bindings, and
+                          the playback service with its media session (CoreHost,
+                          PlaybackService, CorePlayer)
 ```
 
 - **One source of truth.** The core compiles the desktop's files directly. A fix in
@@ -55,7 +57,9 @@ mobile/
    and settings out of `src/ui/` into shared modules; desktop keeps passing its tests.
    *(done: `src/player/`; the phone plays through it)*
 3. **Playback on a phone** — foreground service, MediaSession, notification and lock
-   screen controls, audio focus, headphones unplugged, Bluetooth buttons.
+   screen controls, audio focus, headphones unplugged, Bluetooth buttons. *(done: what
+   the controls are told, and when, is the desktop's `player::media`; what they ask for
+   goes through the core as the desktop's media keys do)*
 4. **Theme engine and fonts** — presets resolved to tokens over FFI; fonts loaded.
 5. **Shell and navigation** — the app's frame on a phone, player bar, Now playing.
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,

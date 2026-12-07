@@ -18,6 +18,8 @@ pub enum Event {
     /// The player: how it stands (`{"type": "State", …}`, when that changes) or what it
     /// asks of the app (`Toast`, `ShowInMedia`…). See `play.rs`.
     Player { json: String },
+    /// What the system's media controls show (the notification, the lock screen…).
+    Media { state: crate::play::MediaState },
 }
 
 /// The app's side of the event stream.
@@ -32,6 +34,7 @@ pub(crate) fn emit(event: Event) {
     log::info!("event: {}", match &event {
         Event::Response { json } | Event::Audio { json } | Event::Player { json } => &json[..json.floor_char_boundary(120)],
         Event::OpenUrl { .. } => "open url",
+        Event::Media { .. } => "media",
         Event::TurnstileNeeded => "turnstile",
     });
     let listener = LISTENER.lock().unwrap().clone();
@@ -147,6 +150,15 @@ pub fn player(json: String) -> Result<(), CoreError> {
     log::info!("player: {}", &json[..json.floor_char_boundary(80)]);
     core()?.play.command(&json)?;
     Ok(())
+}
+
+/// What the system's media controls asked for.
+#[uniffi::export]
+pub fn media_command(cmd: crate::play::MediaCommand) {
+    log::info!("media: {cmd:?}");
+    if let Ok(core) = core() {
+        core.play.media_command(cmd);
+    }
 }
 
 /// Keep the player's session now: the app is going to the background, where Android

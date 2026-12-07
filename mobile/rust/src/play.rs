@@ -1,7 +1,9 @@
 //! The desktop's player (`crate::player`) as the app drives it: commands in, what it
 //! asks for and how it stands out (`Event::Player`), and what the desktop window does
 //! around it every frame (`tick`), the answers it waits for (`on_resp`, `on_audio`) and
-//! its session, kept across launches in a file of the app's.
+//! its session, kept across launches in a file of the app's. What the system's media
+//! controls show goes out as `Event::Media`, and what they ask for comes back through
+//! `media_command`, as the desktop's `media.rs` and `ui::responses::pump` have it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -10,14 +12,17 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::api::{Event, emit};
-use crate::audio::AudioEvent;
+use crate::audio::{AudioCmd, AudioEvent, AudioHandle};
 use crate::backend::{Backend, Resp};
 use crate::model::Track;
+use crate::player::media::{MediaSync, Shown};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
 
 pub(crate) struct Play {
     player: Mutex<Player>,
+    media: Mutex<MediaSide>,
     backend: Backend,
+    audio: AudioHandle,
     file: PathBuf,
     started: Instant,
     /// The last state the app was told, so it's told again only when it changed.
@@ -125,22 +130,37 @@ impl Play {
         backend.set_hide_explicit(settings.hide_explicit, false);
         let repeat = kept.repeat.as_deref().map_or(Repeat::Off, repeat_of);
         let resume = kept.resume_points.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
-        let mut player = Player::new(backend.clone(), audio, settings, repeat, resume);
+        let mut player = Player::new(backend.clone(), audio.clone(), settings, repeat, resume);
         player.set_gapless();
         player.set_crossfade();
         if let Some(s) = &kept.session {
             player.restore_session(s);
         }
-        Self { player: Mutex::new(player), backend, file, started: Instant::now(), told: Mutex::new(String::new()), saved_at: Mutex::new(Instant::now()) }
+        Self {
+            player: Mutex::new(player),
+            // MediaSession's controllers count the position on while playing, as Windows does.
+            media: Mutex::new(MediaSide { sync: MediaSync::new(true), told: None }),
+            backend,
+            audio,
+            file,
+            started: Instant::now(),
+            told: Mutex::new(String::new()),
+            saved_at: Mutex::new(Instant::now()),
+        }
     }
 
     /// Do `f` with the player, then tell the app what it asked for and how it stands now.
     fn with<R>(&self, f: impl FnOnce(&mut Player) -> R) -> R {
-        let (r, effects, state) = {
+        let (r, effects, state, media) = {
             let mut p = self.player.lock().unwrap();
             let r = f(&mut p);
-            (r, p.take_effects(), state_json(&p))
+            let effects = p.take_effects();
+            let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects);
+            (r, effects, state_json(&p), media)
         };
+        if let Some(state) = media {
+            emit(Event::Media { state });
+        }
         for e in effects {
             if let Some(json) = effect_json(e) {
                 emit(Event::Player { json });
@@ -246,6 +266,44 @@ impl Play {
             other => anyhow::bail!("unknown player command {other}"),
         }
         Ok(())
+    }
+
+    /// What the system's media controls asked for (the notification, the lock screen,
+    /// headphones, a car), as the desktop takes it from its own (`ui::responses::pump`).
+    pub(crate) fn media_command(&self, cmd: MediaCommand) {
+        let audio = &self.audio;
+        self.with(|p| match cmd {
+            MediaCommand::Play | MediaCommand::Pause if p.jam.guest() => p.toggle(),
+            MediaCommand::Play if p.resume_at.is_some() => p.toggle(),
+            MediaCommand::Play => audio.send(AudioCmd::Resume),
+            MediaCommand::Pause | MediaCommand::Stop => audio.send(AudioCmd::Pause),
+            MediaCommand::Toggle => p.toggle(),
+            MediaCommand::Next => p.next(),
+            MediaCommand::Previous => p.prev(),
+            // Seeks go the way the seek bar's do, and none without a length to keep them in.
+            MediaCommand::SeekTo { ms } => {
+                let len = audio.status.duration().or(p.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
+                if let Some(len) = len {
+                    p.seek_to(Duration::from_millis(ms).min(len));
+                }
+            }
+            // A song picked from the queue a car or watch shows, as a queue row does.
+            MediaCommand::Jump { index } => {
+                let i = index as usize;
+                if i < p.queue.entries.len() {
+                    p.queue.index = Some(i);
+                    p.queue.drop_explicit();
+                    p.picked = true;
+                    p.play_current();
+                }
+            }
+            MediaCommand::SetShuffle { on } => {
+                if on != p.queue.shuffled() {
+                    p.toggle_shuffle();
+                }
+            }
+            MediaCommand::SetRepeat { mode } => p.queue.repeat = repeat_of(&mode),
+        });
     }
 
     /// A backend answer: the player takes the ones about what it plays, and the rest go
@@ -361,4 +419,137 @@ fn effect_json(e: Effect) -> Option<String> {
         | Effect::LoopedBack => return None,
     };
     Some(v.to_string())
+}
+
+/// What the system's media controls are asked to do, as the desktop's `MediaControlEvent`s.
+#[derive(uniffi::Enum, Debug)]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Toggle,
+    Stop,
+    Next,
+    Previous,
+    SeekTo { ms: u64 },
+    Jump { index: u32 },
+    SetShuffle { on: bool },
+    /// `off`, `all` or `one`.
+    SetRepeat { mode: String },
+}
+
+/// What the system's media controls show: the song, playing or paused and where, and
+/// the queue (for Next and Back, and a car's or a watch's list).
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct MediaState {
+    /// Nothing to show: no song yet.
+    pub empty: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub art: Option<String>,
+    pub duration_ms: Option<u64>,
+    /// Playing (or a song starting, which counts), and the position the controls count
+    /// on from while it does.
+    pub playing: bool,
+    pub loading: bool,
+    pub position_ms: u64,
+    pub shuffle: bool,
+    pub repeat: String,
+    pub queue: Vec<MediaItem>,
+    pub index: Option<u32>,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct MediaItem {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub art: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+/// The media controls' side: what they were told, to tell them again only what changed.
+struct MediaSide {
+    sync: MediaSync,
+    /// The queue, Shuffle, Repeat and loading as last told.
+    told: Option<u64>,
+}
+
+impl MediaSide {
+    /// What the player asked for (`effects`), then what the desktop window does for the
+    /// media controls every frame. The state to send, when they need telling.
+    fn follow(&mut self, p: &Player, audio: &AudioHandle, effects: &[Effect]) -> Option<MediaState> {
+        let now = Instant::now();
+        let mut changed = false;
+        for e in effects {
+            match e {
+                // ui::playback::show_in_media: the song playing, with the listed track's art.
+                Effect::ShowInMedia(shown) => {
+                    let Some(listed) = p.current() else { continue };
+                    let art = crate::backend::art_url(listed);
+                    self.sync.set_track(Shown::new(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref(), shown.duration));
+                    changed = true;
+                }
+                Effect::MediaStart(from) => {
+                    self.sync.sent(true, *from, now);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        // Not for a song shown without loading, while the last one may still be stopping.
+        if p.resume_at.is_none() && self.sync.sync_length(audio.status.stream_duration(p.generation)) {
+            changed = true;
+        }
+        // A song not loaded yet is at its start point; the player may still be stopping.
+        let playing = p.playing() || p.buffering;
+        if let Some((pos, _)) = self.sync.due(playing, p.buffering, p.resume_at.unwrap_or_else(|| audio.status.position()), now, false) {
+            self.sync.sent(playing, pos, now);
+            changed = true;
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            for e in &p.queue.entries {
+                e.track.id.hash(&mut h);
+            }
+            (p.queue.index, p.queue.shuffled(), repeat_name(p.queue.repeat), p.buffering).hash(&mut h);
+            h.finish()
+        };
+        if self.told.replace(key) != Some(key) {
+            changed = true;
+        }
+        if !changed {
+            return None;
+        }
+        let (playing, pos) = self.sync.shown_at(now).unwrap_or((false, Duration::ZERO));
+        let ms = |d: Duration| d.as_millis() as u64;
+        let track = self.sync.track();
+        Some(MediaState {
+            empty: track.is_none(),
+            title: track.map(|t| t.title.clone()).unwrap_or_default(),
+            artist: track.map(|t| t.artist.clone()).unwrap_or_default(),
+            album: track.and_then(|t| t.album.clone()),
+            art: track.and_then(|t| t.cover.clone()),
+            duration_ms: track.and_then(|t| t.len).map(ms),
+            playing,
+            loading: p.buffering,
+            position_ms: ms(pos),
+            shuffle: p.queue.shuffled(),
+            repeat: repeat_name(p.queue.repeat).to_owned(),
+            queue: p
+                .queue
+                .entries
+                .iter()
+                .map(|e| MediaItem {
+                    id: e.track.id.clone(),
+                    title: e.track.title.clone(),
+                    artist: e.track.artist_line(),
+                    art: crate::backend::art_url(&e.track),
+                    duration_ms: e.track.duration.map(|d| d as u64 * 1000),
+                })
+                .collect(),
+            index: p.queue.index.map(|i| i as u32),
+        })
+    }
 }
