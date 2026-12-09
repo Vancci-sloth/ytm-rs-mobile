@@ -42,6 +42,8 @@ transfer-creating-playlist = جارٍ إنشاء قائمة التشغيل
 transfer-copying-name = جارٍ نسخ { $name }
 transfer-review-ready = تم البحث عن جميع الأغاني. راجع المطابقات أدناه، ثم افحص الأغاني التي تحتاج إلى مراجعة.
 transfer-progress-background = واصل الاستماع أو التصفح في أي مكان. ستستمر العملية في العمل، ويعرض الشريط الجانبي مدى تقدّمها.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = واصل الاستماع أو التصفح في أي مكان. ستستمر العملية في العمل، وتعرض بطاقة فوق المشغّل مدى تقدّمها.
 transfer-check-count = مراجعة المقاطع ({ $count })
 transfer-rate-limited = يقيّد YouTube Music الطلبات حالياً؛ ستُستكمل العملية بعد لحظات
 transfer-read-from-spotify = القراءة من Spotify

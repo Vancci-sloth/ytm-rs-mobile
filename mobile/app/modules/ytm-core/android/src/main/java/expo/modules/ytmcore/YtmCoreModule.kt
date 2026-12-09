@@ -120,6 +120,27 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.commentsAct(json)
     }
 
+    Function("transfer") {
+      uniffi.ytm_mobile.transfer()
+    }
+
+    Function("transferAct") { json: String ->
+      uniffi.ytm_mobile.transferAct(json)
+    }
+
+    Function("transferCard") {
+      uniffi.ytm_mobile.transferCard()
+    }
+
+    Function("transferPick") {
+      uniffi.ytm_mobile.transferPick()
+    }
+
+    Function("transferUsePick") { json: String ->
+      uniffi.ytm_mobile.transferUsePick(json)
+      null
+    }
+
     Function("setNpBottom") { points: Double ->
       uniffi.ytm_mobile.setNpBottom(points.toFloat())
     }

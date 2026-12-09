@@ -42,6 +42,8 @@ transfer-creating-playlist = 재생목록 만들기
 transfer-copying-name = { $name } 복사 중
 transfer-review-ready = 모든 노래가 검색되었습니다. 아래에서 일치하는 항목을 살펴보고, 살펴봐야 할 항목을 확인하세요.
 transfer-progress-background = 어디에서나 계속 듣거나 찾아보세요. 이 작업은 계속 실행되며 사이드바에 진행 상황이 표시됩니다.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = 어디에서나 계속 듣거나 찾아보세요. 이 작업은 계속 실행되며 플레이어 위의 카드에 진행 상황이 표시됩니다.
 transfer-check-count = 트랙 확인({ $count })
 transfer-rate-limited = YouTube Music가 요청을 제한하고 있습니다. 잠시 후 계속
 transfer-read-from-spotify = Spotify에서 읽기

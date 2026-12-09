@@ -42,6 +42,8 @@ transfer-creating-playlist = Afspeellijst maken
 transfer-copying-name = { $name } kopiëren
 transfer-review-ready = Alle nummers zijn gezocht. Bekijk de resultaten en controleer twijfelgevallen.
 transfer-progress-background = Blijf luisteren of blader verder. De overdracht loopt door en de voortgang staat in de zijbalk.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = Blijf luisteren of blader verder. De overdracht loopt door en de voortgang staat in een kaart boven de speler.
 transfer-check-count = Nummers controleren ({ $count })
 transfer-rate-limited = YouTube Music beperkt verzoeken. Het gaat zo verder.
 transfer-read-from-spotify = Lezen van Spotify

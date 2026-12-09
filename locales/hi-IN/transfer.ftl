@@ -42,6 +42,8 @@ transfer-creating-playlist = प्लेलिस्ट बनाना
 transfer-copying-name = { $name } की प्रतिलिपि बनाई जा रही है
 transfer-review-ready = हर गीत खोजा गया है। नीचे दिए गए मैचों को देखें, फिर उन मैचों की जांच करें जिन पर ध्यान देने की आवश्यकता है।
 transfer-progress-background = सुनते रहें या कहीं भी ब्राउज़ करें। यह चलता रहता है, और साइडबार इसकी प्रगति दिखाता है।
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = सुनते रहें या कहीं भी ब्राउज़ करें। यह चलता रहता है, और प्लेयर के ऊपर एक कार्ड इसकी प्रगति दिखाता है।
 transfer-check-count = ट्रैक जांचें ({ $count })
 transfer-rate-limited = YouTube Music अनुरोधों को सीमित कर रहा है; एक क्षण में आगे बढ़ना
 transfer-read-from-spotify = Spotify से पढ़ें

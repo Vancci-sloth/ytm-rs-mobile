@@ -289,6 +289,45 @@ export const useComments = () => useSyncExternalStore(subscribeComments, readCom
 /** Something tapped or typed on the Comments panel. */
 export const commentsAct = (a: object) => YtmCore.commentsAct(JSON.stringify(a));
 
+/** The Spotify transfer's page (mobile/rust/src/transfer_view.rs), read again as the pages change. */
+let transferView: { revision: number; view: any } | null = null;
+function readTransfer(): any {
+  const revision = revisions.get();
+  if (transferView?.revision !== revision) transferView = { revision, view: JSON.parse(YtmCore.transfer()) };
+  return transferView.view;
+}
+export const useTransfer = () => useSyncExternalStore(revisions.subscribe, readTransfer);
+/** Something tapped or typed on the transfer's page. */
+export function transferAct(a: object) {
+  const out = JSON.parse(YtmCore.transferAct(JSON.stringify(a)));
+  if (out.copy) YtmCore.copy(out.copy);
+  // It may have gone to a page, or to Settings.
+  shells.set(readShell());
+}
+/** The card that follows the transfer above the player (`transfer::sidebar_card`), or null. */
+export type TransferCard = { title: string; status: string; frac: number; review: boolean };
+let cardView: { revision: number; view: TransferCard | null } | null = null;
+function readCard(): TransferCard | null {
+  const revision = revisions.get();
+  if (cardView?.revision !== revision) cardView = { revision, view: JSON.parse(YtmCore.transferCard()) };
+  return cardView.view;
+}
+export const useTransferCard = () => useSyncExternalStore(revisions.subscribe, readCard);
+/** The banner over the search page while a transfer's match is chosen there, or null. */
+export type TransferPick = { heading: string; song: string; thumbs: Thumb[]; hint: string; back: string };
+let pickView: { revision: number; view: TransferPick | null } | null = null;
+function readPick(): TransferPick | null {
+  const revision = revisions.get();
+  if (pickView?.revision !== revision) pickView = { revision, view: JSON.parse(YtmCore.transferPick()) };
+  return pickView.view;
+}
+export const useTransferPick = () => useSyncExternalStore(revisions.subscribe, readPick);
+/** A song tapped on the search page while choosing a match: it becomes the match. */
+export function transferUsePick(t: Track) {
+  YtmCore.transferUsePick(JSON.stringify(t));
+  shells.set(readShell());
+}
+
 /** Settings as the core lays it out (mobile/rust/src/settings.rs). */
 /** A colour beside a control, its own setting (`key`). */
 export type Swatch = { color: string; key: string; name: string };
@@ -318,7 +357,7 @@ export type SettingControl =
   | { kind: 'appicons'; tiles: { id: string; name: string; selected: boolean }[] }
   | { kind: 'busy' }
   | { kind: 'none' };
-export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl };
+export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl; badge?: 'spotify' | null };
 export type SettingSection = { title: string; heading: boolean; value: string | null; note: string | null; rows: SettingRow[]; below: string | null };
 export type SettingsTabRow = { id: string; label: string; icon: { glyph: string } | { path: string } };
 export type SettingsView =

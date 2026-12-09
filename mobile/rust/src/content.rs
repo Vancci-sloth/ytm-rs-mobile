@@ -41,7 +41,7 @@ const ACCOUNT_CACHE: &str = "account.json";
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// Tell the app its page may have changed.
-fn changed() {
+pub(crate) fn changed() {
     let revision = REVISION.fetch_add(1, Ordering::Relaxed) + 1;
     emit(Event::Content { revision });
 }
@@ -54,6 +54,8 @@ enum Undo {
     Unlike { targets: Vec<String>, liked: Vec<String>, was: Unliked, send: Box<Req> },
     /// Rows taken out of a playlist.
     Removal { id: String, rows: Vec<Taken> },
+    /// A playlist deleted, and its card in the library with its place.
+    Delete { id: String, card: Option<Box<(usize, Card)>> },
 }
 
 /// Which playlists the Add to playlist dialog ticks (`dialogs::Ticks`): the ones the songs
@@ -98,6 +100,8 @@ enum Dialog {
     NewPlaylist { tracks: Vec<Track> },
     /// Settings › Storage › Clear cache, asked first (`Dialog::ConfirmClearCache`).
     ConfirmClearCache,
+    /// Delete one of your playlists, asked first (`Dialog::ConfirmDelete`).
+    ConfirmDelete { id: String, title: String },
 }
 
 /// The signed-in account as the app shows it: its name and picture, and its playlists
@@ -203,6 +207,11 @@ fn str_of<'a>(v: &'a Value, key: &str) -> anyhow::Result<&'a str> {
 
 fn of<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> anyhow::Result<T> {
     Ok(serde_json::from_value(v.get(key).cloned().ok_or_else(|| anyhow::anyhow!("`{key}` missing"))?)?)
+}
+
+/// A search: signed out for one a transfer's Search button opened (`App::search_req`).
+fn search_req(q: &str) -> Req {
+    if crate::transfer_view::signed_out(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }
 }
 
 fn toast(text: impl Into<String>) {
@@ -355,6 +364,14 @@ impl Content {
         changed();
     }
 
+    /// A transfer finished: Liked Music and the library's playlists changed.
+    pub(crate) fn transfer_done(&mut self) {
+        if self.logged_in {
+            self.backend.request(Req::Library);
+        }
+        self.request_liked(true);
+    }
+
     /// Liked songs, for the hearts: loaded whenever signed in (`request_liked`).
     pub(crate) fn request_liked(&mut self, changed: bool) {
         if self.logged_in {
@@ -480,6 +497,11 @@ impl Content {
                     "ok": crate::tr!("settings-clear"), "name": crate::tr!("settings-clear-cache"), "act": { "type": "ClearCache" },
                 })
             }
+            Some(Dialog::ConfirmDelete { title, .. }) => json!({
+                "kind": "Confirm", "title": crate::tr!("dialog-delete-playlist-title"),
+                "body": crate::tr!("dialog-delete-playlist-body", title = title.as_str()),
+                "ok": crate::tr!("ui-delete"), "name": crate::tr!("dialog-delete-playlist"), "act": { "type": "DeleteConfirmed" },
+            }),
             Some(Dialog::PickPlaylist { ticks, .. }) => {
                 let rows: Vec<Value> = self
                     .playlists_to_add_to(query)
@@ -521,6 +543,7 @@ impl Content {
         Some(match self.undo.take()? {
             Undo::Unlike { send, .. } => *send,
             Undo::Removal { id, rows } => Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id },
+            Undo::Delete { id, .. } => Req::DeletePlaylist(id),
         })
     }
 
@@ -552,7 +575,31 @@ impl Content {
                 }
                 self.lists.put_back(&id, rows);
             }
+            Undo::Delete { card, .. } => match (self.library.as_mut(), card) {
+                (Some(l), Some(c)) => {
+                    let (i, card) = *c;
+                    l.playlists.insert(i.min(l.playlists.len()), card);
+                }
+                // Not among the cards shown: it comes back with the library.
+                _ => {
+                    if self.logged_in {
+                        self.backend.request(Req::Library);
+                    }
+                }
+            },
         }
+    }
+
+    /// One of your playlists deleted, with an Undo while its toast shows (`delete_soon`):
+    /// out of the library at once, and off its page.
+    fn delete_soon(&mut self, id: String) -> Option<Page> {
+        let card = self.library.as_mut().and_then(|l| {
+            let i = l.playlists.iter().position(|c| matches!(&c.target, Target::Playlist(p) if *p == id))?;
+            Some(Box::new((i, l.playlists.remove(i))))
+        });
+        let leave = (self.page == Page::Playlist(id.clone())).then_some(Page::Library(LibTab::Playlists));
+        self.toast_undo(crate::tr!("status-playlist-deleted"), Undo::Delete { id, card });
+        leave
     }
 
     /// Unliked elsewhere too (the other of a song and its music video): out of the hearts
@@ -710,6 +757,11 @@ impl Content {
         if l.artists_failed {
             l.artists = self.library.as_ref().map(|o| o.artists.clone()).unwrap_or_default();
         }
+        // A playlist waiting to be deleted is left out, though the load still lists it
+        // (`deleting_soon`).
+        if let Some(Undo::Delete { id, .. }) = &self.undo {
+            l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if p == id));
+        }
         crate::ui::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
             Target::Album(id) => Some(id.as_str()),
             _ => None,
@@ -745,6 +797,10 @@ impl Content {
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
         }
+        // Choosing a transfer match lasts while searching; any other page ends it.
+        if !matches!(self.page, Page::Search(_)) {
+            crate::transfer_view::left_search();
+        }
         let req = match &self.page.clone() {
             Page::Home if !self.home_loading => {
                 self.home_loading = true;
@@ -753,7 +809,7 @@ impl Content {
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(Req::Search(q.clone())),
+            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -816,7 +872,7 @@ impl Content {
         if let Page::Search(q) = &self.page
             && self.search.as_ref().is_some_and(|s| &s.query == q)
         {
-            self.backend.request(Req::Search(q.clone()));
+            self.backend.request(search_req(q));
         }
         self.page_loaded(self.page.clone());
     }
@@ -1769,6 +1825,23 @@ impl Content {
                 }
             }
             "CloseDialog" => self.dialog = None,
+            // A playlist page's Delete: only your own (`pages.rs`, `own`).
+            "DeletePlaylist" => {
+                if let Page::Playlist(id) = self.page.clone()
+                    && !matches!(id.as_str(), "LM" | "SE")
+                    && let Some(o) = self.lists.get(&id)
+                    && self.logged_in
+                    && o.c.owned
+                    && !o.c.is_album
+                {
+                    self.dialog = Some(Dialog::ConfirmDelete { id, title: o.c.title.clone() });
+                }
+            }
+            "DeleteConfirmed" => {
+                if let Some(Dialog::ConfirmDelete { id, .. }) = self.dialog.take() {
+                    out.go = self.delete_soon(id);
+                }
+            }
             "ClearCache" => {
                 self.dialog = None;
                 crate::settings::clear_cache(&self.backend);
@@ -2197,6 +2270,8 @@ impl Content {
         json!({
             "id": c.id,
             "isAlbum": c.is_album,
+            // Your own playlist: it can be deleted (mixes and others' playlists can't).
+            "own": self.logged_in && !c.is_album && !matches!(id, "LM" | "SE") && c.owned,
             "kind": kind.to_uppercase(),
             "title": c.title,
             "byline": c.byline(),

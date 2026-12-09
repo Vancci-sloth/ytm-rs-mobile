@@ -78,6 +78,16 @@ declare class YtmCoreModule extends NativeModule<Events> {
   comments(): string;
   /** Something tapped or typed on the Comments panel, as JSON (`{ type: 'Toggle', id, token }`…). */
   commentsAct(json: string): void;
+  /** The Spotify transfer's page, as JSON (mobile/rust/src/transfer_view.rs). */
+  transfer(): string;
+  /** Something tapped or typed on the transfer's page, as JSON; `{copy}` comes back. */
+  transferAct(json: string): string;
+  /** The card that follows the transfer above the player, as JSON, or null. */
+  transferCard(): string;
+  /** The banner over the search page while a transfer's match is chosen there, as JSON, or null. */
+  transferPick(): string;
+  /** A song tapped on the search page while choosing a match, as JSON. */
+  transferUsePick(json: string): void;
   /** How far up from the bottom Now playing's content ends, in points (the player bar's over the rest). */
   setNpBottom(points: number): void;
   /** Keeps the screen on, or lets it go off again. */

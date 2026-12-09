@@ -19,6 +19,7 @@ import { Snackbar } from './ui/Snackbar';
 import { useSwipe } from './ui/swipe';
 import { TAB_H, TabBar } from './ui/TabBar';
 import { TopBar } from './ui/TopBar';
+import { TransferCard } from './ui/TransferCard';
 
 // The core first: the look and the frame come from it.
 startCore();
@@ -98,6 +99,8 @@ function Frame() {
           <Animated.View style={[{ flex: 1 }, pageIn]}>
             <PageView key={JSON.stringify(frame.page) + frame.settingsOpen} />
           </Animated.View>
+          {/* A Spotify transfer's progress, above the player while browsing. */}
+          <TransferCard />
         </View>
         <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
           <TabBar inset={insets.bottom} />

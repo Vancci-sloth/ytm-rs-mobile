@@ -10,6 +10,7 @@ import YtmCore from '../modules/ytm-core';
 import { APP_ICONS } from '../ui/appIcons';
 import { ColorSwatch } from '../ui/colorPick';
 import { useTheme } from '../theme';
+import { SpotifyBadge } from '../ui/SpotifyBadge';
 import { Pill } from '../ui/controls';
 import { I, Icon, glyphOf } from '../ui/icon';
 import { Dropdown, EqBands, PathIcon, SourceRow, StepSlider, Toggle } from '../ui/settingControls';
@@ -46,13 +47,16 @@ export function SettingsSection({ title, heading = true, value, note, below, fir
 
 /** A row (`setting_row`): its title and what it does on the left, its control on the
  * right; on a phone a control too wide to sit beside the text goes under it. */
-export function SettingRow({ title, desc, enabled = true, children }: { title: string; desc?: string | null; enabled?: boolean; children?: ReactNode }) {
+export function SettingRow({ title, desc, enabled = true, lead, children }: { title: string; desc?: string | null; enabled?: boolean; lead?: ReactNode; children?: ReactNode }) {
   const t = useTheme();
   return (
     <View style={{ minHeight: 58, paddingVertical: 13, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 20, rowGap: 10 }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 190, opacity: enabled ? 1 : 0.45 }}>
-        <Text style={[t.font('semibold', 14.5), { color: t.color.text }]}>{title}</Text>
-        {desc ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: 3 }]}>{desc}</Text> : null}
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 190, opacity: enabled ? 1 : 0.45, flexDirection: 'row', alignItems: 'center', columnGap: 16 }}>
+        {lead}
+        <View style={{ flex: 1 }}>
+          <Text style={[t.font('semibold', 14.5), { color: t.color.text }]}>{title}</Text>
+          {desc ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: 3 }]}>{desc}</Text> : null}
+        </View>
       </View>
       {children}
     </View>
@@ -306,7 +310,7 @@ function Rows({ rows, hold }: { rows: Row[]; hold(held: boolean): void }) {
           ) : r.control.kind === 'error' ? (
             <Text style={[t.font('regular', 12.5), { color: '#ff3048', marginBottom: 8 }]}>{r.title}</Text>
           ) : (
-            <SettingRow title={r.title} desc={r.desc} enabled={r.enabled}>
+            <SettingRow title={r.title} desc={r.desc} enabled={r.enabled} lead={r.badge === 'spotify' ? <SpotifyBadge size={44} /> : null}>
               <Control row={r} hold={hold} />
             </SettingRow>
           )}

@@ -150,6 +150,15 @@ mobile/
    About's sign-off)*
 10. **The rest** — Listen together, Spotify transfer, downloads, comments, Last.fm and
     ListenBrainz, Recognize song, music videos, AirPlay and Cast.
+    *(so far: Now playing's Comments with Settings › Show comments; Settings ›
+    Connections with Last.fm and ListenBrainz, scrobbling as the desktop does; and the
+    Spotify transfer (`mobile/rust/src/transfer_view.rs` over the desktop's
+    `src/transfer`), from Connections › Import: picking or pasting what to copy, the
+    Spotify account, the new playlist or Liked, the running page with its steps, stats
+    and tabs, Check tracks with its candidates and a pick made from Search, the done
+    and failed pages, and a card above the player while it runs elsewhere. With it
+    came a playlist's own Delete, with its confirm and Undo; its Edit and Collaborate
+    are still to come. Still to come: downloads, music videos, AirPlay and Cast)*
 
 ## Building
 

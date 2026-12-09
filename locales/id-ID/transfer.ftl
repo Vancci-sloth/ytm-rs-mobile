@@ -49,6 +49,8 @@ transfer-creating-playlist = Membuat playlist
 transfer-copying-name = Menyalin { $name }
 transfer-review-ready = Semua lagu telah dicari. Periksa kecocokan di bawah, lalu tinjau lagu yang memerlukan perhatian.
 transfer-progress-background = Anda dapat melanjutkan mendengarkan musik atau membuka halaman lain. Transfer tetap berjalan dan progresnya ditampilkan pada bilah samping.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = Anda dapat melanjutkan mendengarkan musik atau membuka halaman lain. Transfer tetap berjalan dan progresnya ditampilkan pada kartu di atas pemutar.
 transfer-check-count = Cek lagu ({ $count })
 transfer-rate-limited = YouTube Music sedang membatasi permintaan; akan dilanjutkan sebentar lagi
 transfer-read-from-spotify = Baca dari Spotify

@@ -115,6 +115,7 @@ mod settings;
 mod shell;
 #[cfg(target_os = "android")]
 mod stage;
+mod transfer_view;
 mod wire;
 
 use std::path::PathBuf;

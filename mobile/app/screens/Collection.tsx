@@ -20,6 +20,7 @@ import { Note, Placeholder } from './common';
 export type ListData = {
   id: string;
   isAlbum: boolean;
+  own: boolean;
   kind: string;
   title: string;
   byline: string;
@@ -169,6 +170,8 @@ function Header({ d }: { d: ListData }) {
             ]
           : []),
         { glyph: 'LINK', label: tr('ui-share'), act: { type: 'Share', target: d.target } },
+        // Only your own playlists can be deleted (`pages.rs`, `own`).
+        ...(d.own ? [{ glyph: 'TRASH_2', label: tr('ui-delete'), act: { type: 'DeletePlaylist' } }] : []),
       ],
       x,
       y,

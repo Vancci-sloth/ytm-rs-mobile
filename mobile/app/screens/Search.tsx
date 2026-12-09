@@ -3,8 +3,8 @@
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { act, go, tr, usePlayer, useContent, type Card, type PlayerState, type Track } from '../core';
-import { useTheme } from '../theme';
+import { act, go, tr, transferUsePick, usePlayer, useContent, useTransferPick, type Card, type PlayerState, type Track, type TransferPick } from '../core';
+import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState, playTarget } from '../ui/Card';
 import { Cover } from '../ui/Cover';
@@ -36,10 +36,49 @@ type Results = {
 };
 type All = { all: 'Songs' | 'Videos'; title: string; tracks: Track[]; more: boolean; loadingMore: boolean };
 
-/** A search's song: the one playing pauses or goes on; another starts its radio (`search_play`). */
-function searchPlay(p: PlayerState | null, t: Track) {
-  if (activeState(p, { Song: t }) != null) act({ type: 'TogglePlay' });
+/** A search's song: choosing a transfer match picks it; the one playing pauses or goes on;
+ * another starts its radio (`search_play`). */
+function searchPlay(p: PlayerState | null, t: Track, pick: boolean) {
+  if (pick) transferUsePick(t);
+  else if (activeState(p, { Song: t }) != null) act({ type: 'TogglePlay' });
   else act({ type: 'Open', target: { Song: t } });
+}
+
+/** While choosing a transfer match (`transfer::pick_banner`): which Spotify song it's for,
+ * and the way back. */
+function PickBanner({ b }: { b: TransferPick }) {
+  const t = useTheme();
+  return (
+    <View
+      style={{
+        marginHorizontal: GUTTER,
+        marginTop: 8,
+        marginBottom: 6,
+        padding: 14,
+        borderRadius: t.tokens.radius.panel,
+        backgroundColor: css(withAlpha(colorOf(t.color.accent), 0.12)),
+        borderWidth: 1,
+        borderColor: css(withAlpha(colorOf(t.color.accent), 0.35)),
+        rowGap: 12,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 12 }}>
+        <Cover thumbs={b.thumbs} side={52} radius={6} />
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={[t.font('bold', 11.5), { color: t.color.textFaint }]}>
+            {b.heading}
+          </Text>
+          <Text numberOfLines={1} style={[t.font('semibold', 15), { color: t.color.text, marginTop: 2 }]}>
+            {b.song}
+          </Text>
+          <Text style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>{b.hint}</Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row' }}>
+        <Pill label={b.back} glyph={I.CHEVRON_LEFT} onPress={() => go({ kind: 'Transfer' })} />
+      </View>
+    </View>
+  );
 }
 
 function Heading({ text, showAll, onShowAll }: { text: string; showAll?: boolean; onShowAll?(): void }) {
@@ -65,7 +104,7 @@ function Rows({ tracks, onPress, rise = 10 }: { tracks: Track[]; onPress(i: numb
 }
 
 /** The top result's card: 236 tall, its picture, big title, and a floating play button. */
-function TopResult({ card }: { card: Card }) {
+function TopResult({ card, pick }: { card: Card; pick: boolean }) {
   const t = useTheme();
   const p = usePlayer();
   const room = useRoom();
@@ -74,7 +113,7 @@ function TopResult({ card }: { card: Card }) {
   const round = card.round;
   return (
     <Pressable
-      onPress={() => act({ type: 'Open', target: card.target })}
+      onPress={() => (pick && 'Song' in card.target ? transferUsePick(card.target.Song) : act({ type: 'Open', target: card.target }))}
       onLongPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
       delayLongPress={400}
     >
@@ -100,12 +139,13 @@ function TopResult({ card }: { card: Card }) {
   );
 }
 
-function ShowAll({ a }: { a: All }) {
+function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   const t = useTheme();
   const p = usePlayer();
   const room = useRoom();
   return (
     <PageScroll onNearEnd={() => a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
+      {pick ? <View style={{ marginHorizontal: -GUTTER }}><PickBanner b={pick} /></View> : null}
       <View style={{ height: 8 }} />
       <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center' }}>
         <IconButton glyph={I.CHEVRON_LEFT} size={20} label={tr('nav-back')} onPress={() => act({ type: 'SearchAll', section: null })} />
@@ -113,7 +153,7 @@ function ShowAll({ a }: { a: All }) {
         {a.all === 'Songs' && a.tracks.length ? <Pill label={tr('ui-play')} glyph={I.PLAY} primary onPress={() => act({ type: 'PlayFound', tracks: a.tracks, index: 0 })} /> : null}
       </View>
       <View style={{ height: 10 }} />
-      <Rows tracks={a.tracks} onPress={(i) => searchPlay(p, a.tracks[i])} />
+      <Rows tracks={a.tracks} onPress={(i) => searchPlay(p, a.tracks[i], !!pick)} />
       {a.more ? <SkeletonRows n={2} width={room} /> : null}
     </PageScroll>
   );
@@ -155,11 +195,13 @@ export function Search({ query }: { query: string }) {
   const view = useContent<Results | All>({ kind: 'Search', id: query });
   const p = usePlayer();
   const card = useCardWidth();
+  const pick = useTransferPick();
   const data = view.data;
-  if (data && 'all' in data) return <ShowAll a={data} />;
+  if (data && 'all' in data) return <ShowAll a={data} pick={pick} />;
   const r = data as Results | null;
   return (
     <View style={{ flex: 1 }}>
+      {pick ? <PickBanner b={pick} /> : null}
       <SearchBox query={query} />
       {!query ? null : (
         <PageScroll>
@@ -174,7 +216,7 @@ export function Search({ query }: { query: string }) {
                 <ArriveGroup>
                   <Heading text={tr('nav-top-result')} />
                   <View style={{ height: 8 }} />
-                  <TopResult card={r.top} />
+                  <TopResult card={r.top} pick={!!pick} />
                 </ArriveGroup>
               ) : null}
               {r.songs.length ? (
@@ -187,7 +229,7 @@ export function Search({ query }: { query: string }) {
                     {r.songsShowAll ? <Pill label={tr('nav-show-all')} onPress={() => act({ type: 'SearchAll', section: 'Songs' })} /> : null}
                   </View>
                   <View style={{ height: 8 }} />
-                  <Rows tracks={r.songs} onPress={(i) => searchPlay(p, r.songs[i])} />
+                  <Rows tracks={r.songs} onPress={(i) => searchPlay(p, r.songs[i], !!pick)} />
                 </>
               ) : null}
               <CardsShelf title={tr('nav-artists')} cards={r.artists} />
@@ -198,7 +240,7 @@ export function Search({ query }: { query: string }) {
                   <Heading text={tr('nav-videos')} showAll={r.videosShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Videos' })} />
                   <View style={{ height: 10 }} />
                   {r.videos.map((v) => (
-                    <SongRow key={v.id} track={v} onPress={() => searchPlay(p, v)} />
+                    <SongRow key={v.id} track={v} onPress={() => searchPlay(p, v, !!pick)} />
                   ))}
                 </>
               ) : null}
@@ -207,7 +249,7 @@ export function Search({ query }: { query: string }) {
                   <View style={{ height: 26 }} />
                   <Heading text={tr('nav-more-songs')} showAll={r.moreSongsShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Songs' })} />
                   <View style={{ height: 10 }} />
-                  <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(p, r.moreSongs[i])} />
+                  <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(p, r.moreSongs[i], !!pick)} />
                 </>
               ) : null}
               <CardsShelf title={tr('nav-playlists')} cards={r.playlists} />

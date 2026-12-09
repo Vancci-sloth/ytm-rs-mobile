@@ -110,6 +110,7 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     if crate::settings::flag("resume_on_open", false) {
         play.with(crate::player::Player::resume_on_open);
     }
+    crate::transfer_view::init(&data_dir);
     let shell = crate::shell::Shell::new(&data_dir, backend.is_logged_in());
     let content = Mutex::new(crate::content::Content::new(backend.clone(), shell.page().clone()));
     let first = shell.page().clone();
@@ -163,8 +164,13 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
                     default(crate::play::TICK) => {}
                 }
                 core.play.tick();
+                let on_transfer = *core.shell.lock().unwrap().page() == crate::nav::Page::Transfer;
+                let transfer_done = crate::transfer_view::poll(on_transfer);
                 {
                     let mut content = core.content.lock().unwrap();
+                    if transfer_done {
+                        content.transfer_done();
+                    }
                     content.tick();
                     content.sync_ratings(&core.play);
                 }
@@ -309,6 +315,19 @@ pub fn shape_png(kind: String, px: u32, density: f32) -> Option<Vec<u8>> {
         "heartFill" => heart_image(px, true, 0.0),
         "dislike" => rasterize(&icon(format!("{DISLIKE_CUFF}{DISLIKE_HAND}"), 2.0), px),
         "dislikeFill" => rasterize(&icon(DISLIKE_HAND.to_owned(), 0.0), px),
+        // The Spotify logo's three arcs, without its green square (`transfer::badge`).
+        "spotify" => {
+            let mut out: Option<egui::ColorImage> = None;
+            for (i, (w, y, curve)) in [(14.0f32, -3.2f32, 2.0f32), (11.6, 0.6, 1.6), (9.0, 4.0, 1.2)].into_iter().enumerate() {
+                let d = format!("M{} {}Q12 {} {} {}", 12.0 - w / 2.0, 12.0 + y, 12.0 + y - curve, 12.0 + w / 2.0, 12.0 + y + 1.2);
+                let arc = rasterize(&icon(d, 2.3 - 0.25 * i as f32), px);
+                match &mut out {
+                    Some(o) => o.pixels.iter_mut().zip(&arc.pixels).for_each(|(a, b)| *a = if b.a() > a.a() { *b } else { *a }),
+                    None => out = Some(arc),
+                }
+            }
+            out?
+        }
         _ => return None,
     })
 }
@@ -452,6 +471,13 @@ pub fn settings_set(key: String, value: String) -> Result<String, CoreError> {
         let mut s = crate::settings::Sources { play: &core.play, audio: &core.audio, backend: &core.backend, content: &mut content };
         crate::settings::set(&key, &value, &mut s)?
     };
+    // Settings › Import › Open: the transfer's page.
+    if let Some(page) = out.get("go").and_then(|p| serde_json::from_value::<crate::nav::Page>(p.clone()).ok()) {
+        navigate(core, |s| {
+            s.go_to(page);
+            Ok(())
+        })?;
+    }
     Ok(out.to_string())
 }
 
@@ -484,6 +510,68 @@ pub fn comments_act(json: String) -> Result<(), CoreError> {
     }
     // The panel's drawn again.
     core.content.lock().unwrap().touch();
+    Ok(())
+}
+
+/// The Spotify transfer's page, as JSON (`transfer_view::view`). Read again on
+/// `Event::Content`.
+#[uniffi::export]
+pub fn transfer() -> Result<String, CoreError> {
+    let core = core()?;
+    Ok(crate::transfer_view::view(&core.backend, core.backend.is_logged_in()).to_string())
+}
+
+/// Something tapped or typed on the transfer's page, as JSON (`transfer_view::act`).
+/// What's left for the app comes back: `{"copy": …}` to put on the clipboard.
+#[uniffi::export]
+pub fn transfer_act(json: String) -> Result<String, CoreError> {
+    let core = core()?;
+    log::info!("transfer: {}", &json[..json.floor_char_boundary(80)]);
+    let out = crate::transfer_view::act(&json, &core.backend)?;
+    if let Some(t) = out.play {
+        core.content.lock().unwrap().act(&serde_json::json!({ "type": "Play", "tracks": [t], "index": 0 }).to_string(), &core.play)?;
+    }
+    if let Some(text) = &out.toast {
+        emit(Event::Player { json: serde_json::json!({ "type": "Toast", "text": text }).to_string() });
+    }
+    if let Some(tab) = out.settings {
+        navigate(core, |s| s.command(&serde_json::json!({ "type": "SettingsTab", "tab": tab, "open": true }).to_string(), false))?;
+    }
+    if let Some(page) = out.go {
+        navigate(core, |s| {
+            s.go_to(page);
+            Ok(())
+        })?;
+    }
+    Ok(serde_json::json!({ "copy": out.copy }).to_string())
+}
+
+/// The card that follows the Spotify transfer while browsing, above the player, as JSON
+/// (`transfer_view::card`), or null. Read again on `Event::Content`.
+#[uniffi::export]
+pub fn transfer_card() -> String {
+    crate::transfer_view::card().to_string()
+}
+
+/// While a transfer's match is chosen on the search page: the banner over it, as JSON
+/// (`transfer_view::pick_banner`), or null. Read again on `Event::Content`.
+#[uniffi::export]
+pub fn transfer_pick() -> String {
+    crate::transfer_view::pick_banner().to_string()
+}
+
+/// A song tapped on the search page while choosing a match (`transfer_pick`), as JSON:
+/// it becomes the match, and the transfer's page opens again.
+#[uniffi::export]
+pub fn transfer_use_pick(track: String) -> Result<(), CoreError> {
+    let core = core()?;
+    let t: crate::model::Track = serde_json::from_str(&track).map_err(anyhow::Error::from)?;
+    if let Some(page) = crate::transfer_view::use_pick(t) {
+        navigate(core, |s| {
+            s.go_to(page);
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 

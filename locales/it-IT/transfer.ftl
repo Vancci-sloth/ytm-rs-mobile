@@ -42,6 +42,8 @@ transfer-creating-playlist = Creazione della playlist
 transfer-copying-name = Copia di { $name }
 transfer-review-ready = Tutti i brani sono stati cercati. Guarda i risultati e controlla le corrispondenze dubbie.
 transfer-progress-background = Continua ad ascoltare o a navigare. Il trasferimento prosegue e la barra laterale mostra lo stato.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = Continua ad ascoltare o a navigare. Il trasferimento prosegue e una scheda sopra il lettore mostra lo stato.
 transfer-check-count = Controlla brani ({ $count })
 transfer-rate-limited = YouTube Music limita le richieste. Ripresa tra poco.
 transfer-read-from-spotify = Leggi da Spotify

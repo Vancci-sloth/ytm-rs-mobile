@@ -343,10 +343,12 @@ struct Row {
     desc: Option<String>,
     enabled: bool,
     control: Value,
+    /// A logo before the title ("spotify").
+    badge: Option<&'static str>,
 }
 
 fn row(key: &str, title: &str, desc: Option<&str>, control: Value) -> Row {
-    Row { key: key.to_owned(), title: title.to_owned(), desc: desc.map(str::to_owned), enabled: true, control }
+    Row { key: key.to_owned(), title: title.to_owned(), desc: desc.map(str::to_owned), enabled: true, control, badge: None }
 }
 
 impl Row {
@@ -357,7 +359,7 @@ impl Row {
     }
 
     fn json(&self) -> Value {
-        json!({ "key": self.key, "title": self.title, "desc": self.desc, "enabled": self.enabled, "control": self.control })
+        json!({ "key": self.key, "title": self.title, "desc": self.desc, "enabled": self.enabled, "control": self.control, "badge": self.badge })
     }
 }
 
@@ -440,7 +442,7 @@ fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
         Tab::Appearance => vec![appearance()],
         Tab::AppIcon => vec![app_icon()],
         Tab::Account => vec![account(s)],
-        Tab::Connections => vec![connections()],
+        Tab::Connections => vec![connections(), import(s.backend)],
         Tab::General => general(),
         Tab::Advanced => advanced(s),
         Tab::About => vec![about(), sign_off()],
@@ -989,6 +991,22 @@ fn connections() -> Section {
     section(tr!("settings-connections"), rows)
 }
 
+/// Settings › Connections › Import (`transfer::settings_section`): the Spotify transfer
+/// and its account.
+fn import(backend: &crate::backend::Backend) -> Section {
+    let (rows, below) = crate::transfer_view::settings_rows(backend);
+    let rows = rows
+        .into_iter()
+        .map(|r| {
+            let control = if r.busy { busy() } else { pills(r.pills.iter().map(|(label, primary, act)| pill(label, None, *primary, act)).collect()) };
+            let mut row = row(r.key, &r.title, Some(&r.desc), control);
+            row.badge = (r.key == "transfer").then_some("spotify");
+            row
+        })
+        .collect();
+    Section { below, ..section(tr!("transfer-import"), rows) }
+}
+
 /// Where Settings › General › Open on leads (`start_page_label`).
 fn start_page_label(page: &Page) -> String {
     match page {
@@ -1361,6 +1379,11 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "proxy_test" => test_proxy(s.backend),
         "cache" => s.content.ask_clear_cache(),
         "channel" => s.content.switch_channel(text),
+        "transfer" | "spotify" => {
+            if let Some(page) = crate::transfer_view::settings_set(key, text, s.backend) {
+                out["go"] = json!(page);
+            }
+        }
         "lastfm" if text == "disconnect" => {
             crate::lastfm::sign_out();
             s.play.reset_scrobbling();

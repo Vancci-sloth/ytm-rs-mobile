@@ -1,6 +1,6 @@
 // The page shown, by the frame's page (mobile/rust/src/shell.rs). What each shows is the
 // core's (mobile/rust/src/content.rs); Listen together comes with its milestone
-// (docs/mobile/PLAN.md), and is its frame until then. Settings is its own screen (screens/Settings.tsx).
+// (docs/mobile/PLAN.md), and is its frame until then. Settings is its own screen (screens/Settings.tsx), the Spotify transfer too (screens/Transfer.tsx).
 import { Fragment } from 'react';
 import { RefreshControl, ScrollView } from 'react-native';
 import { go, useShell, type Page } from '../core';
@@ -11,6 +11,7 @@ import { Explore, Home, Mood } from './Home';
 import { Library } from './Library';
 import { Search } from './Search';
 import { Settings } from './Settings';
+import { Transfer } from './Transfer';
 
 /** A page still to come: its frame, and pulling it down reloads it as the tab tapped again does. */
 function Empty({ page }: { page: Page }) {
@@ -48,6 +49,8 @@ function pageOf(page: Page) {
       return <Artist id={page.id} />;
     case 'Library':
       return <Library tab={page.id} />;
+    case 'Transfer':
+      return <Transfer />;
     default:
       return <Empty page={page} />;
   }

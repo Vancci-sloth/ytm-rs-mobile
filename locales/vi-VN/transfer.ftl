@@ -42,6 +42,8 @@ transfer-creating-playlist = Tạo danh sách phát
 transfer-copying-name = Sao chép { $name }
 transfer-review-ready = Mọi bài hát đều đã được tìm kiếm. Nhìn qua các kết quả phù hợp bên dưới, sau đó kiểm tra những kết quả cần xem.
 transfer-progress-background = Tiếp tục nghe hoặc duyệt ở mọi nơi. Quá trình này tiếp tục chạy và thanh bên hiển thị tiến trình của nó.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = Tiếp tục nghe hoặc duyệt ở mọi nơi. Quá trình này tiếp tục chạy và một thẻ phía trên trình phát hiển thị tiến trình của nó.
 transfer-check-count = Kiểm tra bản nhạc ({ $count })
 transfer-rate-limited = YouTube Music đang giới hạn các yêu cầu; tiếp tục trong giây lát
 transfer-read-from-spotify = Đọc từ Spotify

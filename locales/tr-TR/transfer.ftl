@@ -42,6 +42,8 @@ transfer-creating-playlist = Çalma listesi oluşturuluyor
 transfer-copying-name = { $name } kopyalanıyor
 transfer-review-ready = Her şarkı arandı. Aşağıdaki eşleşmelere göz atın ve ardından bakılması gerekenleri işaretleyin.
 transfer-progress-background = Dinlemeye devam edin veya istediğiniz yere göz atın. Bu çalışmaya devam eder ve kenar çubuğu ilerleme durumunu gösterir.
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = Dinlemeye devam edin veya istediğiniz yere göz atın. Bu çalışmaya devam eder ve oynatıcının üstündeki kart ilerleme durumunu gösterir.
 transfer-check-count = Parçaları kontrol et ({ $count })
 transfer-rate-limited = YouTube Music istekleri sınırlıyor; bir an önce devam ediyorum
 transfer-read-from-spotify = Spotify'den okuyun

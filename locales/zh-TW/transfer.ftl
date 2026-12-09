@@ -48,6 +48,8 @@ transfer-creating-playlist = 正在建立播放清單
 transfer-copying-name = 正在複製 { $name }
 transfer-review-ready = 每一首歌都搜尋完了。看看下面的比對，再檢查標了要看的那些。
 transfer-progress-background = 可以繼續聽或到處逛。這裡會繼續跑，側邊欄會顯示進度。
+# Android: the phone has no sidebar; the card sits above the player.
+transfer-progress-background-android = 可以繼續聽或到處逛。這裡會繼續跑，播放器上方的卡片會顯示進度。
 transfer-check-count = 檢查曲目（{ $count }）
 transfer-rate-limited = YouTube Music 在限制請求；等一下會繼續
 transfer-read-from-spotify = 從 Spotify 讀取

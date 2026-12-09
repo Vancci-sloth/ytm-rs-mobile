@@ -12,8 +12,8 @@ const RED = '#ff3048';
 const shapes = new Map<string, string | null>();
 
 /** One of the desktop's drawn shapes, `size` points, in `color`: "heart" (its outline),
- * "heartFill", "dislike", "dislikeFill". The heart's square is a quarter bigger than it. */
-export function Shape({ kind, size, color, style }: { kind: 'heart' | 'heartFill' | 'dislike' | 'dislikeFill'; size: number; color: string; style?: object }) {
+ * "heartFill", "dislike", "dislikeFill", and "spotify" (the logo's arcs). The heart's square is a quarter bigger than it. */
+export function Shape({ kind, size, color, style }: { kind: 'heart' | 'heartFill' | 'dislike' | 'dislikeFill' | 'spotify'; size: number; color: string; style?: object }) {
   const ratio = PixelRatio.get();
   const box = kind.startsWith('heart') ? size * 1.25 : size;
   const px = Math.max(8, Math.round(box * ratio) & ~1);
