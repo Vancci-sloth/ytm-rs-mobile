@@ -345,6 +345,11 @@ impl Content {
         }
     }
 
+    /// Something the pages show changed outside them (the Comments panel): read again.
+    pub(crate) fn touch(&mut self) {
+        self.changed();
+    }
+
     /// Tell the app its page may have changed.
     fn changed(&mut self) {
         changed();
@@ -1150,6 +1155,10 @@ impl Content {
             Resp::LoggedIn(v) => self.on_logged_in(v, play),
             Resp::SongRating { video_id, round, rating } => {
                 self.song_ratings.finish(video_id, round, rating, self.clock());
+                self.changed();
+            }
+            Resp::CommentsPage { token, page } => {
+                crate::comments::on_page(&token, page);
                 self.changed();
             }
             Resp::Channels(c) => {

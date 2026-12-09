@@ -66,6 +66,8 @@ export type Shell = {
   npOpen: boolean;
   npTab: NpTab;
   timeLeft: boolean;
+  /** Settings › Content › Show comments: Now playing has its Comments tab. */
+  showComments: boolean;
   /** Counts: a new one starts the page's transition, or reloads it in place. */
   visits: number;
   refreshes: number;
@@ -229,6 +231,63 @@ export type MenuItem = { divider: true } | { glyph: string | null; label: string
 
 /** A song's or a card's menu, as the core lists it. */
 export const menuOf = (of: { track: Track; album?: string | null } | { card: Card }): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+
+/** Now playing's Comments panel (mobile/rust/src/comments_view.rs). */
+export type CommentRow =
+  | {
+      kind: 'comment';
+      id: string;
+      thread: string;
+      depth: number;
+      author: string;
+      avatar: string;
+      published: string;
+      lead: string;
+      text: string;
+      creator: boolean;
+      hearted: boolean;
+      liked: boolean;
+      likes: string;
+      likeAction: string | null;
+      replyParams: string | null;
+      prefill: string;
+      toggle: { open: boolean; label: string; token: string | null } | null;
+      replying: boolean;
+    }
+  | { kind: 'more'; token: string; depth: number; state: 'pending' | 'failed' | 'idle'; label: string };
+export type Comments = {
+  load: 'loading' | 'off' | 'failed' | 'ready';
+  count: string;
+  sortable: boolean;
+  newest: boolean;
+  sorting: boolean;
+  signedIn: boolean;
+  canCompose: boolean;
+  draft: string;
+  replyDraft: string;
+  sending: boolean;
+  note: string | null;
+  rows: CommentRow[];
+  texts: Record<string, string>;
+};
+let commentsView: { key: string; view: Comments | null } | null = null;
+function readComments(): Comments | null {
+  const key = `${revisions.get()}/${players.get()?.generation ?? ''}`;
+  if (commentsView?.key !== key) commentsView = { key, view: JSON.parse(YtmCore.comments()) };
+  return commentsView.view;
+}
+const subscribeComments = (f: () => void) => {
+  const a = revisions.subscribe(f);
+  const b = players.subscribe(f);
+  return () => {
+    a();
+    b();
+  };
+};
+/** The Comments panel, read again as the pages change. */
+export const useComments = () => useSyncExternalStore(subscribeComments, readComments);
+/** Something tapped or typed on the Comments panel. */
+export const commentsAct = (a: object) => YtmCore.commentsAct(JSON.stringify(a));
 
 /** Settings as the core lays it out (mobile/rust/src/settings.rs). */
 /** A colour beside a control, its own setting (`key`). */

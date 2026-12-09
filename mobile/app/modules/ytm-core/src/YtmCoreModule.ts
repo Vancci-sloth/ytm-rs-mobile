@@ -74,6 +74,10 @@ declare class YtmCoreModule extends NativeModule<Events> {
   settingsSet(key: string, value: string): string;
   /** Switches the launcher's icon to alias `id` of `ids` (Settings › App icon). */
   setAppIcon(id: string, ids: string[]): void;
+  /** Now playing's Comments panel for the song playing, as JSON, or null (mobile/rust/src/comments_view.rs). */
+  comments(): string;
+  /** Something tapped or typed on the Comments panel, as JSON (`{ type: 'Toggle', id, token }`…). */
+  commentsAct(json: string): void;
   /** How far up from the bottom Now playing's content ends, in points (the player bar's over the rest). */
   setNpBottom(points: number): void;
   /** Keeps the screen on, or lets it go off again. */

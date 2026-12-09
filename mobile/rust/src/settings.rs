@@ -709,8 +709,7 @@ fn videos(s: &Sources) -> Section {
     )
 }
 
-/// Settings › Content & ratings (`settings_content`). Show comments comes with comments
-/// (milestone 10).
+/// Settings › Content & ratings (`settings_content`).
 fn content(s: &Sources) -> Vec<Section> {
     let p = player_settings(s);
     let hold = get("ratings_unlike_hold_ms").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(600.0, |v| v.round().clamp(200.0, 3000.0));
@@ -732,6 +731,7 @@ fn content(s: &Sources) -> Vec<Section> {
             vec![
                 row("hide_explicit", tr!("settings-hide-explicit-songs"), Some(tr!("settings-hide-explicit-songs-desc")), toggle(p.hide_explicit)),
                 row("podcasts", tr!("settings-show-podcasts"), Some(tr!("settings-show-podcasts-desc")), toggle(podcasts())),
+                row("comments", tr!("settings-show-comments"), Some(tr!("settings-show-comments-desc")), toggle(flag("comments", false))),
                 // Only with hiding on: it's off (and shown off) until then.
                 row("restricted_mode", tr!("settings-use-youtubes-restricted-mode"), Some(tr!("settings-use-youtubes-restricted-mode-desc")), toggle(p.hide_explicit && restricted_mode()))
                     .enabled(p.hide_explicit),
@@ -1282,6 +1282,11 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "restricted_mode" => {
             put_flag(key, on);
             s.backend.set_hide_explicit(player_settings(s).hide_explicit, on);
+        }
+        "comments" => {
+            put_flag(key, on);
+            // The frame says whether Now playing has the Comments tab.
+            emit(Event::Player { json: json!({ "type": "Frame" }).to_string() });
         }
         "resume_on_open" | "hide_search_videos" | "ratings_skip_disliked" | "ratings_dislike_notices" | "ratings_unlike_notices" | "ratings_player_button" | "ratings_list_icons" | "ratings_dim_disliked" | "ratings_confirm_unlike" => put_flag(key, on),
         "ratings_unlike_hold_ms" => put(key, ((value.as_f64().unwrap_or(600.0) / 50.0).round() * 50.0).clamp(200.0, 3000.0).to_string()),

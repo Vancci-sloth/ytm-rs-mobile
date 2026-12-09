@@ -464,6 +464,29 @@ pub fn ratings(rows: Vec<String>) -> Result<String, CoreError> {
     Ok(core.content.lock().unwrap().ratings_view(rows, &core.play).to_string())
 }
 
+/// Now playing's Comments panel for the song playing, as JSON (`comments_view::view`);
+/// null with nothing playing. Read again on `Event::Content`.
+#[uniffi::export]
+pub fn comments() -> Result<String, CoreError> {
+    let core = core()?;
+    let Some(video) = core.play.with(|p| p.playing_id().map(str::to_owned)) else { return Ok("null".into()) };
+    let signed_in = core.backend.is_logged_in();
+    Ok(crate::comments_view::view(&video, &core.backend, signed_in).to_string())
+}
+
+/// Something tapped or typed on the Comments panel, as JSON (`comments_view::act`).
+#[uniffi::export]
+pub fn comments_act(json: String) -> Result<(), CoreError> {
+    let core = core()?;
+    let sign_in = crate::comments_view::act(&json, &core.backend, core.backend.is_logged_in())?;
+    if sign_in {
+        core.content.lock().unwrap().act(&serde_json::json!({ "type": "SignIn" }).to_string(), &core.play)?;
+    }
+    // The panel's drawn again.
+    core.content.lock().unwrap().touch();
+    Ok(())
+}
+
 /// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from
 /// `{"track": …, "album": …}` or `{"card": …}`. Each row's `act` goes to `content_act`.
 #[uniffi::export]

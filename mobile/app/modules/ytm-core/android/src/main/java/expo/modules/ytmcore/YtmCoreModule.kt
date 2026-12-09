@@ -112,6 +112,14 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.shapePng(kind, px.toUInt(), density.toFloat())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
     }
 
+    Function("comments") {
+      uniffi.ytm_mobile.comments()
+    }
+
+    Function("commentsAct") { json: String ->
+      uniffi.ytm_mobile.commentsAct(json)
+    }
+
     Function("setNpBottom") { points: Double ->
       uniffi.ytm_mobile.setNpBottom(points.toFloat())
     }

@@ -31,6 +31,7 @@ export const I = {
   MUSIC: '\u{e122}',
   ELLIPSIS_VERTICAL: '\u{e0b7}',
   THUMBS_DOWN: '\u{e189}',
+  THUMBS_UP: '\u{e18a}',
   TRASH_2: '\u{e18e}',
   LIST_PLUS: '\u{e23f}',
   LIST_MINUS: '\u{e23e}',

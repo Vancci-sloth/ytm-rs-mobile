@@ -88,7 +88,10 @@ impl Shell {
             "settingsTab": self.settings_tab,
             "settingsTitle": crate::settings::title(self.settings_tab.as_deref()),
             "npOpen": self.np_open,
-            "npTab": self.np_tab,
+            // Comments shows only with Settings › Content › Show comments on: off, Now
+            // playing shows the artwork in its place.
+            "npTab": if self.np_tab == NpTab::Comments && !crate::settings::flag("comments", false) { NpTab::Art } else { self.np_tab },
+            "showComments": crate::settings::flag("comments", false),
             "timeLeft": self.kept.time_left,
             "visits": self.visits,
             "refreshes": self.refreshes,

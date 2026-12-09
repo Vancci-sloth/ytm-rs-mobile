@@ -4,7 +4,7 @@
 // next) that comes up from below as the cover glides up and shrinks. A chip picks the
 // panel; the one showing, picked again, leaves the artwork alone. Swiping down closes it.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { go, onLyricMenu, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
@@ -12,6 +12,7 @@ import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
 import { BAR_H } from './Bar';
+import { CommentsPanel } from './Comments';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openItems } from './Menu';
@@ -175,7 +176,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   const tab: NpTab = frame.npTab;
   // The panel: Up next, or the lyrics (drawn by the core: `LyricsPanel`). Related comes
   // later; till then its chip is off, and the artwork shows alone.
-  const want = tab === 'UpNext' || tab === 'Lyrics';
+  const want = tab === 'UpNext' || tab === 'Lyrics' || tab === 'Comments';
   const p = useLinear(want, t.durTimed(0.6));
   const glide = useMemo(() => curve(p, smoothstep), [p]);
   const panelVis = useMemo(
@@ -224,11 +225,14 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
           <Icon glyph={I.CHEVRON_DOWN} size={22} />
         </Pressable>
         <View style={{ flex: 1 }} />
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        {/* Four chips may not fit beside the close button: they scroll then. */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ flexDirection: 'row', gap: 8 }}>
           <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics'} onPress={() => pick('Lyrics')} />
           <Chip label={tr('ui-up-next')} on={tab === 'UpNext'} onPress={() => pick('UpNext')} />
           <Chip label={tr('player-related')} on={false} disabled onPress={() => pick('Related')} />
-        </View>
+          {/* Only with Settings › Content › Show comments on. */}
+          {frame.showComments ? <Chip label={tr('player-comments')} on={tab === 'Comments'} onPress={() => pick('Comments')} /> : null}
+        </ScrollView>
       </View>
 
       <Animated.View
@@ -268,7 +272,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
       {/* The panel, rising 72 points as it fades in, clipped at its top. */}
       <View pointerEvents={want ? 'auto' : 'none'} style={{ position: 'absolute', left: content.x - 8, right: content.x - 8, top: g.panelTop, bottom: insets.bottom + BAR_H + PAD[1], overflow: 'hidden' }}>
         <Animated.View style={{ flex: 1, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}>
-          {tab === 'Lyrics' ? <LyricsPanel swipeTake={swipeTake} /> : <UpNext onScroll={swipeTake} />}
+          {tab === 'Lyrics' ? <LyricsPanel swipeTake={swipeTake} /> : tab === 'Comments' ? <CommentsPanel onScroll={swipeTake} /> : <UpNext onScroll={swipeTake} />}
         </Animated.View>
       </View>
     </View>

@@ -23,6 +23,7 @@ mod shared {
     pub mod audio;
     pub mod autostart;
     pub mod cache;
+    pub mod comments;
     pub mod backend;
     pub mod canvas;
     pub mod chromecast;
@@ -106,6 +107,7 @@ pub mod api;
 #[cfg(target_os = "android")]
 mod android_context;
 mod cast_tls;
+mod comments_view;
 mod content;
 mod look;
 mod play;
