@@ -39,6 +39,10 @@ pub(crate) struct Choices {
     pub flat_color: String,
     pub bg_speed: Option<f32>,
     pub bg_brightness: Option<f32>,
+    /// Settings › Themes › Accent-colored controls: the play button in the accent.
+    pub accent_controls: bool,
+    /// Settings › Appearance › Always show the seek knob.
+    pub seek_knob: bool,
 }
 
 /// The desktop's colours are global, so one look is worked out at a time.
@@ -53,6 +57,12 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 /// The look changed (a choice, the phone's accent).
 pub(crate) fn changed() {
     REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The look changed with a choice the app didn't make itself (Settings): it reads the
+/// look again.
+pub(crate) fn tell_app() {
+    crate::api::emit(crate::api::Event::Player { json: json!({ "type": "Look" }).to_string() });
 }
 
 pub(crate) fn revision() -> u64 {

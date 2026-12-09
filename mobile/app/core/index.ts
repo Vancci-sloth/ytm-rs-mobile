@@ -180,9 +180,14 @@ export type MenuItem = { divider: true } | { glyph: string | null; label: string
 export const menuOf = (of: { track: Track; album?: string | null } | { card: Card }): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
 
 /** Settings as the core lays it out (mobile/rust/src/settings.rs). */
+/** A colour beside a control, its own setting (`key`). */
+export type Swatch = { color: string; key: string; name: string };
+export type ThemeCard = { id: string; name: string; byline: string; cover: boolean; selected: boolean };
 export type SettingControl =
-  | { kind: 'toggle'; on: boolean }
-  | { kind: 'choice'; value: string; label: string; options: { value: string; label: string }[]; width: number }
+  | { kind: 'toggle'; on: boolean; swatch?: Swatch }
+  | { kind: 'choice'; value: string; label: string; options: { value: string; label: string }[]; width: number; swatch?: Swatch }
+  | { kind: 'stepper'; label: string; more: boolean; less: boolean; moreTip: string; lessTip: string }
+  | { kind: 'themes'; cards: ThemeCard[] }
   | { kind: 'slider'; value: number; min: number; max: number; step: number; fillFrom: number | null; home: number | null; label: string; lo: string; hi: string; labels: string[] }
   | { kind: 'pills'; pills: { label: string; glyph: string | null; primary: boolean; act: string }[] }
   | { kind: 'field'; label: string; value: string; hint: string; save: { label: string; primary: boolean }; note: string }

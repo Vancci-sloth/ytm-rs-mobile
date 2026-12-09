@@ -156,6 +156,8 @@ pub(crate) enum Tab {
     Sound,
     Videos,
     Content,
+    Themes,
+    Appearance,
     Account,
     General,
     Advanced,
@@ -163,12 +165,24 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 8] = [Self::Playback, Self::Sound, Self::Videos, Self::Content, Self::Account, Self::General, Self::Advanced, Self::About];
+    const ALL: [Self; 10] = [
+        Self::Playback,
+        Self::Sound,
+        Self::Videos,
+        Self::Content,
+        Self::Themes,
+        Self::Appearance,
+        Self::Account,
+        Self::General,
+        Self::Advanced,
+        Self::About,
+    ];
 
-    fn groups() -> [(&'static str, &'static [Self]); 3] {
+    fn groups() -> [(&'static str, &'static [Self]); 4] {
         use Tab::*;
         [
             (tr!("settings-group-listening"), &[Playback, Sound, Videos, Content]),
+            (tr!("settings-group-look"), &[Themes, Appearance]),
             (tr!("settings-group-accounts"), &[Account]),
             (tr!("settings-group-app"), &[General, Advanced, About]),
         ]
@@ -180,6 +194,8 @@ impl Tab {
             Self::Sound => "Sound",
             Self::Videos => "Videos",
             Self::Content => "Content",
+            Self::Themes => "Themes",
+            Self::Appearance => "Appearance",
             Self::Account => "Account",
             Self::General => "General",
             Self::Advanced => "Advanced",
@@ -197,6 +213,8 @@ impl Tab {
             Self::Sound => tr!("settings-sound"),
             Self::Videos => tr!("settings-music-videos"),
             Self::Content => tr!("settings-content-and-ratings"),
+            Self::Themes => tr!("settings-themes"),
+            Self::Appearance => tr!("settings-appearance"),
             Self::Account => tr!("settings-account"),
             Self::General => tr!("settings-general"),
             Self::Advanced => tr!("settings-advanced"),
@@ -212,6 +230,8 @@ impl Tab {
             Self::Sound => json!({ "glyph": "VOLUME_2" }),
             Self::Videos => json!({ "path": lucide::CLAPPERBOARD }),
             Self::Content => json!({ "path": lucide::SHIELD }),
+            Self::Themes => json!({ "path": lucide::PALETTE }),
+            Self::Appearance => json!({ "path": lucide::PAINTBRUSH }),
             Self::Account => json!({ "glyph": "CIRCLE_USER" }),
             Self::General => json!({ "glyph": "SETTINGS" }),
             Self::Advanced => json!({ "path": lucide::WRENCH }),
@@ -295,13 +315,15 @@ fn busy() -> Value {
 /// maybe a line under the card.
 struct Section {
     title: String,
+    /// What the heading shows on its right (the theme picked).
+    value: Option<String>,
     note: Option<String>,
     rows: Vec<Row>,
     below: Option<String>,
 }
 
 fn section(title: &str, rows: Vec<Row>) -> Section {
-    Section { title: title.to_owned(), note: None, rows, below: None }
+    Section { title: title.to_owned(), note: None, rows, value: None, below: None }
 }
 
 /// What the rows read besides what's kept.
@@ -318,6 +340,8 @@ fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
         Tab::Sound => vec![sound(s)],
         Tab::Videos => vec![videos(s)],
         Tab::Content => content(s),
+        Tab::Themes => themes(),
+        Tab::Appearance => vec![appearance()],
         Tab::Account => vec![account(s)],
         Tab::General => general(),
         Tab::Advanced => advanced(s),
@@ -430,6 +454,127 @@ fn content(s: &Sources) -> Vec<Section> {
         ),
         section(tr!("settings-song-ratings"), ratings),
     ]
+}
+
+/// A step's worth of a percentage (`percent_stepper`): its value as "N%", and whether it
+/// can go up or down.
+fn stepper(v: f32, (min, max, _): (f32, f32, f32), more: &str, less: &str) -> Value {
+    json!({ "kind": "stepper", "label": format!("{:.0}%", v * 100.0), "more": v < max - 0.001, "less": v > min + 0.001, "moreTip": more, "lessTip": less })
+}
+
+/// A percentage stepped up or down, in hundredths so steps land on exact values.
+fn step(v: f32, (min, max, step): (f32, f32, f32), up: bool) -> f32 {
+    let snap = |x: f32| (x * 100.0).round() / 100.0;
+    if up { snap(v + step).min(max) } else { snap(v - step).max(min) }
+}
+
+/// A colour to pick (`colorpick::button`): the swatch beside a control.
+fn swatch(color: &str, key: &str, name: &str) -> Value {
+    json!({ "color": color, "key": key, "name": name })
+}
+
+/// The look changed: kept, and the app reads it again.
+fn choose_look(changes: Value) -> anyhow::Result<()> {
+    crate::look::choose(&changes.to_string())?;
+    crate::look::tell_app();
+    Ok(())
+}
+
+/// Settings › Themes (`settings_themes`): light or dark, the accent colour, and the
+/// themes to pick from. There's no colour file on a phone.
+fn themes() -> Vec<Section> {
+    use crate::theme::Appearance;
+    let c = crate::look::choices();
+    let mode = match c.mode.as_str() {
+        "light" => Appearance::Light,
+        "dark" => Appearance::Dark,
+        _ => Appearance::System,
+    };
+    let modes = Appearance::ALL.iter().map(|a| (a.key().to_owned(), a.label().to_owned())).collect();
+    // System is offered where the phone has an accent to follow (Android 12 on).
+    let has_system = crate::theme::system_accent().is_some();
+    let source = match c.accent.as_str() {
+        "system" if has_system => "system",
+        a if crate::preset::hex(a).is_some() => "custom",
+        _ => "",
+    };
+    let mut sources = vec![(String::new(), tr!("ui-theme").to_owned())];
+    if has_system {
+        sources.push(("system".to_owned(), tr!("ui-system").to_owned()));
+    }
+    sources.push(("custom".to_owned(), tr!("settings-custom").to_owned()));
+    let mut accent = choice(source, sources, 120);
+    if source == "custom" {
+        accent["swatch"] = swatch(&c.accent, "accent_color", tr!("settings-custom-accent-colour"));
+    }
+    let desc = if has_system { tr!("settings-accent-desc-android") } else { tr!("settings-accent-desc-android-no-system") };
+    let current = crate::preset::get(&c.theme).name.clone();
+    let cards: Vec<Value> = crate::preset::all()
+        .iter()
+        .map(|p| {
+            let byline = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
+            json!({
+                "id": p.id, "name": p.name, "byline": byline, "cover": crate::preset::cover(&p.id).is_some(),
+                "selected": crate::preset::get(&c.theme).id == p.id,
+                "search": format!("{} {} {}", p.name, p.creators.join(" "), p.blurb),
+            })
+        })
+        .collect();
+    let mut gallery = section(tr!("settings-themes"), vec![row("theme", tr!("settings-themes"), None, json!({ "kind": "themes", "cards": cards }))]);
+    gallery.note = Some(tr!("settings-themes-note").to_owned());
+    gallery.value = Some(current);
+    vec![
+        section(
+            tr!("settings-colours"),
+            vec![
+                row("mode", tr!("settings-mode"), Some(tr!("settings-mode-desc")), choice(mode.key(), modes, 160)),
+                row("accent", tr!("settings-accent-colour"), Some(desc), accent),
+                row("accent_controls", tr!("settings-accent-coloured-controls"), Some(tr!("settings-accent-coloured-controls-desc")), toggle(c.accent_controls)),
+            ],
+        ),
+        gallery,
+    ]
+}
+
+/// Settings › Appearance (`settings_appearance`): what a phone draws of it. The window's
+/// material, title bar, centred search bar, zoom and smooth scrolling are the desktop's;
+/// Frosted glass and the visualizer come with their drawing.
+fn appearance() -> Section {
+    use crate::scene::{BG_BRIGHTNESS, BG_SPEED};
+    let c = crate::look::choices();
+    let bg_speed = c.bg_speed.unwrap_or(1.0);
+    let bg_brightness = c.bg_brightness.unwrap_or(1.0);
+    let mut flat = toggle(c.flat_bg);
+    if c.flat_bg {
+        let color = if crate::preset::hex(&c.flat_color).is_some() {
+            c.flat_color.clone()
+        } else {
+            // The theme's own colour until one's picked.
+            crate::look::hex(crate::preset::get(&c.theme).solid())
+        };
+        flat["swatch"] = swatch(&color, "flat_color", tr!("settings-flat-background-colour"));
+    }
+    let mut fonts = vec![(String::new(), tr!("settings-themes-font").to_owned())];
+    fonts.extend(crate::theme::BUNDLED_FONTS.iter().map(|f| ((*f).to_owned(), (*f).to_owned())));
+    let (min, _, _) = crate::theme::ANIM_SPEED_RANGE;
+    let anim = c.anim_speed.unwrap_or(1.0);
+    let off = anim >= crate::theme::ANIM_OFF;
+    let anim_label = if off { tr!("ui-off").to_owned() } else { format!("{:.0}%", anim * 100.0) };
+    let anim_step = json!({ "kind": "stepper", "label": anim_label, "more": !off, "less": anim > min + 0.001, "moreTip": tr!("settings-faster"), "lessTip": tr!("settings-slower") });
+    section(
+        tr!("settings-appearance"),
+        vec![
+            row("seek_knob", tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), toggle(c.seek_knob)),
+            row("anim_bg", tr!("settings-animated-background"), Some(tr!("settings-animated-background-desc")), toggle(c.anim_bg.unwrap_or(true))),
+            row("bg_speed", tr!("settings-background-speed"), Some(tr!("settings-background-speed-desc")), stepper(bg_speed, BG_SPEED, tr!("settings-faster"), tr!("settings-slower"))),
+            row("bg_brightness", tr!("settings-background-brightness"), Some(tr!("settings-background-brightness-desc")), stepper(bg_brightness, BG_BRIGHTNESS, tr!("settings-brighter"), tr!("settings-darker"))),
+            row("flat_bg", tr!("settings-flat-background"), Some(tr!("settings-flat-background-desc")), flat),
+            row("reactive_bg", tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), toggle(c.reactive_bg.unwrap_or(true))),
+            row("dim_bright", tr!("settings-dim-bright-covers"), Some(tr!("settings-dim-bright-covers-desc")), toggle(c.dim_bright.unwrap_or(true))),
+            row("font", tr!("settings-font"), Some(tr!("settings-font-desc-android")), choice(&c.font, fonts, 220)),
+            row("anim_speed", tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), anim_step),
+        ],
+    )
 }
 
 /// Settings › Account (`settings_account`). Switching channels is still to come.
@@ -637,7 +782,7 @@ fn sections_json(tab: Tab, sections: &[Section], searching: bool) -> Vec<Value> 
         .map(|(i, sec)| {
             // The tab's own first section is named by the header already (`section_label`).
             let heading = !sec.title.is_empty() && !(i == 0 && sec.title == tab.label() && !searching);
-            let value = (searching && sec.title != tab.label()).then(|| tab.label());
+            let value = if searching { (sec.title != tab.label()).then(|| tab.label().to_owned()) } else { sec.value.clone() };
             json!({
                 "title": sec.title, "heading": heading, "value": value, "note": sec.note,
                 "rows": sec.rows.iter().map(Row::json).collect::<Vec<_>>(),
@@ -658,7 +803,17 @@ pub(crate) fn view(tab: Option<&str>, query: &str, s: &mut Sources) -> Value {
             let mut sections = pages_of(tab, s);
             for sec in &mut sections {
                 let title = sec.title.clone();
-                sec.rows.retain(|r| crate::find::words_match(&words, &title, &format!("{} {}", r.title, r.desc.as_deref().unwrap_or(""))));
+                // The theme cards are narrowed to those that match, their note left out.
+                for r in sec.rows.iter_mut().filter(|r| r.control["kind"] == "themes") {
+                    if let Some(Value::Array(cards)) = r.control.get_mut("cards") {
+                        cards.retain(|c| crate::find::theme_match(&words, &title, c["search"].as_str().unwrap_or_default()));
+                    }
+                    sec.note = None;
+                }
+                sec.rows.retain(|r| match r.control["cards"].as_array() {
+                    Some(cards) => !cards.is_empty(),
+                    None => crate::find::words_match(&words, &title, &format!("{} {}", r.title, r.desc.as_deref().unwrap_or(""))),
+                });
             }
             sections.retain(|sec| !sec.rows.is_empty());
             found.extend(sections_json(tab, &sections, true));
@@ -791,6 +946,58 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "restart" => {
             s.play.save();
             out["restart"] = json!(true);
+        }
+        // Settings › Themes and Appearance, kept with the look (`look.rs`).
+        "mode" => choose_look(json!({ "mode": text }))?,
+        "accent" => {
+            let accent = match text {
+                // Custom starts from the colour showing now.
+                "custom" => {
+                    let t = crate::look::tokens(&crate::look::choices(), s.play.cover_accent());
+                    t["dark"]["accent"].as_str().unwrap_or("#ff3048").to_owned()
+                }
+                other => other.to_owned(),
+            };
+            choose_look(json!({ "accent": accent }))?;
+        }
+        "accent_color" | "flat_color" if crate::preset::hex(text).is_some() => {
+            choose_look(json!({ if key == "accent_color" { "accent" } else { "flatColor" }: text }))?;
+        }
+        "theme" => {
+            choose_look(json!({ "theme": text }))?;
+            // The blur is baked into the art as it arrives: the song playing needs it again.
+            s.play.refresh_art();
+        }
+        "font" => choose_look(json!({ "font": text }))?,
+        "accent_controls" => choose_look(json!({ "accentControls": on }))?,
+        "seek_knob" => choose_look(json!({ "seekKnob": on }))?,
+        "anim_bg" => choose_look(json!({ "animBg": on }))?,
+        "flat_bg" => choose_look(json!({ "flatBg": on }))?,
+        "reactive_bg" => choose_look(json!({ "reactiveBg": on }))?,
+        "dim_bright" => choose_look(json!({ "dimBright": on }))?,
+        "bg_speed" | "bg_brightness" => {
+            use crate::scene::{BG_BRIGHTNESS, BG_SPEED};
+            let c = crate::look::choices();
+            let up = text == "more";
+            let (field, v) = match key {
+                "bg_speed" => ("bgSpeed", step(c.bg_speed.unwrap_or(1.0), BG_SPEED, up)),
+                _ => ("bgBrightness", step(c.bg_brightness.unwrap_or(1.0), BG_BRIGHTNESS, up)),
+            };
+            choose_look(json!({ field: v }))?;
+        }
+        // Animation speed (`anim_speed_stepper`): its steps, and Off past the fastest.
+        "anim_speed" => {
+            use crate::theme::{ANIM_OFF, ANIM_SPEED_RANGE};
+            let (min, max, step) = ANIM_SPEED_RANGE;
+            let v = crate::look::choices().anim_speed.unwrap_or(1.0);
+            let snap = |x: f32| (x * 100.0).round() / 100.0;
+            let v = match text {
+                "more" if v >= max - 0.001 => ANIM_OFF,
+                "more" => snap(v + step).min(max),
+                _ if v >= ANIM_OFF => max,
+                _ => snap(v - step).max(min),
+            };
+            choose_look(json!({ "animSpeed": v }))?;
         }
         other => anyhow::bail!("unknown setting {other}"),
     }

@@ -35,7 +35,7 @@ type Face = { key: string; faces: [string, string, string, string, string, strin
 export type LookTokens = {
   id: string;
   mode: '' | 'system' | 'light' | 'dark';
-  choices: { mode: string; theme: string; accent: string; font: string; animSpeed: number | null };
+  choices: { mode: string; theme: string; accent: string; font: string; animSpeed: number | null; accentControls?: boolean; seekKnob?: boolean };
   dark: ModeColors;
   light: ModeColors;
   glass: number;
@@ -158,6 +158,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const sub = YtmCore.addListener('onCoreEvent', (e: CoreEvent) => {
       if (e.kind !== 'player') return;
       const p = JSON.parse(e.json);
+      // Settings changed the look.
+      if (p.type === 'Look') refresh();
       if (p.type === 'State' && p.cover?.accent !== cover) {
         cover = p.cover?.accent;
         refresh();

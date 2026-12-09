@@ -10,8 +10,10 @@ import { Arc, PauseBars, Triangle } from './shapes';
 export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playing: boolean; buffering: boolean; onPress(): void; radius?: number }) {
   const t = useTheme();
   // The disc is white on dark pages, the text's colour on light ones; the glyph reads on it.
-  const fill = t.light ? t.color.text : '#ffffff';
-  const glyph = t.color.onText;
+  // In the accent with Accent-colored controls, or a theme's own (`PlayButton::Accent`).
+  const accent = t.tokens.choices.accentControls || t.tokens.preset.app?.accent_controls || t.tokens.preset.chrome?.play_button === 'accent';
+  const fill = accent ? t.color.accent : t.light ? t.color.text : '#ffffff';
+  const glyph = accent ? t.color.onAccent : t.color.onText;
   const lin = useLinear(playing || buffering, t.dur(0.18));
   const m = useMemo(() => curve(lin, easeOut), [lin]);
   const press = useState(() => new Animated.Value(1))[0];

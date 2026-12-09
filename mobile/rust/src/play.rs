@@ -524,6 +524,14 @@ impl Play {
         self.backend.request(Req::Art { key: track.id.clone(), url: crate::backend::art_url(track) });
     }
 
+    /// The cover's colours again, for a theme picked (`settings_themes`: what a theme
+    /// does to the art is done as it arrives).
+    pub(crate) fn refresh_art(&self) {
+        self.cover.lock().unwrap().key = None;
+        let p = self.player.lock().unwrap();
+        self.request_art(&p);
+    }
+
     /// The accent sampled from the cover showing (the theme's accent when it's "cover").
     pub(crate) fn cover_accent(&self) -> egui::Color32 {
         self.cover.lock().unwrap().art.accent

@@ -83,7 +83,8 @@ export function SeekLine({
             backgroundColor: t.light ? '#ffffff' : t.color.accent,
             borderWidth: t.light ? 1 : 0,
             borderColor: t.shade(0.15),
-            transform: [{ scale: h }],
+            // Settings › Appearance › Always show the seek knob.
+            transform: [{ scale: t.tokens.choices.seekKnob ? 1 : h }],
           }}
         />
       ) : null}

@@ -4,8 +4,10 @@
 // (docs/mobile/ui-spec.md §4). The core lays every row out (mobile/rust/src/settings.rs);
 // this draws them.
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { openSettings, setSetting, tr, useSettings, useShell, type SettingRow as Row, type SettingSection, type SettingsTabRow } from '../core';
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { openSettings, setSetting, tr, useSettings, useShell, type SettingRow as Row, type SettingSection, type SettingsTabRow, type ThemeCard } from '../core';
+import YtmCore from '../modules/ytm-core';
+import { ColorSwatch } from '../ui/colorPick';
 import { useTheme } from '../theme';
 import { Pill } from '../ui/controls';
 import { I, Icon, glyphOf } from '../ui/icon';
@@ -14,7 +16,7 @@ import { GUTTER } from '../ui/Shelf';
 
 /** A section (`settings_section`): its heading (bold 17) unless the header names it
  * already, a note, a card of rows with lines between, and a line under it. */
-export function SettingsSection({ title, heading = true, value, note, below, first, children }: { title: string; heading?: boolean; value?: string | null; note?: string | null; below?: string | null; first?: boolean; children: ReactNode }) {
+export function SettingsSection({ title, heading = true, value, note, below, first, bare, children }: { title: string; heading?: boolean; value?: string | null; note?: string | null; below?: string | null; first?: boolean; bare?: boolean; children: ReactNode }) {
   const t = useTheme();
   return (
     <View>
@@ -29,9 +31,13 @@ export function SettingsSection({ title, heading = true, value, note, below, fir
         <View style={{ height: first ? 24 : 30 }} />
       )}
       {note ? <Text style={[t.font('regular', 13), { color: t.color.textDim, marginBottom: 12 }]}>{note}</Text> : null}
-      <View style={{ backgroundColor: t.glassPanel(0.06), borderWidth: 1, borderColor: t.glassPanel(0.05), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 20, paddingVertical: 6 }}>
-        {children}
-      </View>
+      {bare ? (
+        <View style={{ paddingTop: 6 }}>{children}</View>
+      ) : (
+        <View style={{ backgroundColor: t.glassPanel(0.06), borderWidth: 1, borderColor: t.glassPanel(0.05), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 20, paddingVertical: 6 }}>
+          {children}
+        </View>
+      )}
       {below ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: 6 }]}>{below}</Text> : null}
     </View>
   );
@@ -62,11 +68,25 @@ function Control({ row, hold }: { row: Row; hold(held: boolean): void }) {
   const t = useTheme();
   const c = row.control;
   const set = (v: unknown) => setSetting(row.key, v);
+  // A colour beside it (Custom accent, the flat background's), 8 points after.
+  const swatch = (c.kind === 'toggle' || c.kind === 'choice') && c.swatch ? <ColorSwatch color={c.swatch.color} name={c.swatch.name} onChange={(hex) => setSetting(c.swatch!.key, hex)} /> : null;
   switch (c.kind) {
     case 'toggle':
-      return <Toggle on={c.on} enabled={row.enabled} label={row.title} onChange={set} />;
+      return (
+        <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 8 }}>
+          <Toggle on={c.on} enabled={row.enabled} label={row.title} onChange={set} />
+          {swatch}
+        </View>
+      );
     case 'choice':
-      return <Dropdown value={c.value} label={c.label} options={c.options} width={c.width} name={row.title} enabled={row.enabled} onPick={set} />;
+      return (
+        <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 8 }}>
+          <Dropdown value={c.value} label={c.label} options={c.options} width={c.width} name={row.title} enabled={row.enabled} onPick={set} />
+          {swatch}
+        </View>
+      );
+    case 'stepper':
+      return <Stepper label={c.label} more={c.more} less={c.less} moreTip={c.moreTip} lessTip={c.lessTip} onStep={(up) => set(up ? 'more' : 'less')} />;
     case 'slider':
       return <StepSlider spec={c} name={row.title} enabled={row.enabled} hold={hold} onChange={set} />;
     case 'pills':
@@ -82,6 +102,98 @@ function Control({ row, hold }: { row: Row; hold(held: boolean): void }) {
     default:
       return null;
   }
+}
+
+/** A stepper (`percent_stepper`): −, the value, + (each 28×26), a press for a hint. */
+function Stepper({ label, more, less, moreTip, lessTip, onStep }: { label: string; more: boolean; less: boolean; moreTip: string; lessTip: string; onStep(up: boolean): void }) {
+  const t = useTheme();
+  const button = (up: boolean, on: boolean, tip: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tip}
+      disabled={!on}
+      onPress={() => onStep(up)}
+      hitSlop={6}
+      style={({ pressed }) => ({ minWidth: 28, height: 26, borderRadius: t.corner(6), alignItems: 'center', justifyContent: 'center', backgroundColor: t.glass(pressed ? 0.16 : 0.08), opacity: on ? 1 : 0.4 })}
+    >
+      <Text style={[t.font('regular', 15), { color: t.color.text }]}>{up ? '+' : '−'}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 8 }}>
+      {button(false, less, lessTip)}
+      <Text style={[t.font('semibold', 13), { color: t.color.text, minWidth: 40, textAlign: 'center' }]}>{label}</Text>
+      {button(true, more, moreTip)}
+    </View>
+  );
+}
+
+/** A theme's built-in look, with no cover of its own (`theme_card`'s drawing): circles in
+ * the accent and violet, a square, and three bars, on a dark violet. */
+function BuiltInCover({ w, h }: { w: number; h: number }) {
+  const t = useTheme();
+  const c = { x: w / 2, y: h / 2 };
+  const circle = (x: number, y: number, r: number, color: string) => <View style={{ position: 'absolute', left: x - r, top: y - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: color }} />;
+  const sq = 0.42 * h;
+  return (
+    <View style={{ width: w, height: h, backgroundColor: 'rgb(22,18,28)', overflow: 'hidden' }}>
+      {circle(c.x - 0.18 * w, c.y, 0.42 * h, t.color.accent + '59')}
+      {circle(c.x + 0.2 * w, c.y + 0.1 * h, 0.36 * h, 'rgba(110,80,200,0.3)')}
+      <View style={{ position: 'absolute', left: c.x - 0.22 * w - sq / 2, top: c.y - sq / 2, width: sq, height: sq, borderRadius: 6, backgroundColor: t.glassPanel(0.25) }} />
+      {[0.34, 0.42, 0.28].map((len, i) => (
+        <View key={i} style={{ position: 'absolute', left: c.x - 0.02 * w, top: c.y - 0.12 * h + i * 0.13 * h - 0.035 * h, width: len * w, height: 0.07 * h, borderRadius: 4, backgroundColor: `rgba(255,255,255,${i === 1 ? 0.9 : 0.35})` }} />
+      ))}
+    </View>
+  );
+}
+
+const covers = new Map<string, string | null>();
+
+/** The theme gallery (`themes`, `theme_card`): two cards across on a phone, each its cover
+ * (16:10), name and who made it; the theme picked ringed in white with a tick. */
+function ThemeGrid({ cards, onPick }: { cards: ThemeCard[]; onPick(id: string): void }) {
+  const t = useTheme();
+  const [avail, setAvail] = useState(0);
+  const gap = 16;
+  const cols = 2;
+  const w = Math.floor((avail + gap) / cols - gap);
+  const imgH = Math.round(w * 0.625);
+  return (
+    <View onLayout={(e) => setAvail(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: gap, rowGap: gap + 4 }}>
+      {avail
+        ? cards.map((p) => {
+            if (p.cover && !covers.has(p.id)) covers.set(p.id, YtmCore.themeCover(p.id));
+            const uri = p.cover ? covers.get(p.id) : null;
+            return (
+              <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.name} accessibilityState={{ selected: p.selected }} onPress={() => onPick(p.id)} style={{ width: w }}>
+                {({ pressed }) => (
+                  <>
+                    <View style={{ position: 'absolute', left: -6, right: -6, top: -6, bottom: -6, borderRadius: t.corner(16), backgroundColor: t.glass(0.04 * (pressed ? 1 : 0) + 0.06 * (p.selected ? 1 : 0)) }} />
+                    <View style={{ width: w, height: imgH }}>
+                      {p.selected ? <View style={{ position: 'absolute', left: -4.5, top: -4.5, right: -4.5, bottom: -4.5, borderRadius: t.corner(12) + 2.5, borderWidth: 2.5, borderColor: '#ffffff' }} /> : null}
+                      <View style={{ width: w, height: imgH, borderRadius: t.corner(10), overflow: 'hidden' }}>
+                        {uri ? <Image source={{ uri }} style={{ width: w, height: imgH }} /> : <BuiltInCover w={w} h={imgH} />}
+                      </View>
+                      {p.selected ? (
+                        <View style={{ position: 'absolute', right: 18 - 12, top: 18 - 12, width: 24, height: 24, borderRadius: 12, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center' }}>
+                          <Icon glyph={I.CHECK} size={14} color="rgb(15,15,15)" />
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: t.color.text, marginTop: 10 - 3, marginLeft: 2 }]}>
+                      {p.name}
+                    </Text>
+                    <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textFaint, marginLeft: 2, marginTop: 1 }]}>
+                      {p.byline}
+                    </Text>
+                  </>
+                )}
+              </Pressable>
+            );
+          })
+        : null}
+    </View>
+  );
 }
 
 /** The custom proxy's address (`text_field`), its Save and the note beside it. */
@@ -141,11 +253,15 @@ function Rows({ rows, hold }: { rows: Row[]; hold(held: boolean): void }) {
 function Sections({ sections, hold }: { sections: SettingSection[]; hold(held: boolean): void }) {
   return (
     <>
-      {sections.map((s, i) => (
-        <SettingsSection key={`${s.title}-${i}`} title={s.title} heading={s.heading} value={s.value} note={s.note} below={s.below} first={i === 0}>
-          <Rows rows={s.rows} hold={hold} />
-        </SettingsSection>
-      ))}
+      {sections.map((s, i) => {
+        // The theme gallery isn't a card of rows: its cards stand on the page.
+        const grid = s.rows.length === 1 && s.rows[0].control.kind === 'themes' ? s.rows[0] : null;
+        return (
+          <SettingsSection key={`${s.title}-${i}`} title={s.title} heading={s.heading} value={s.value} note={s.note} below={s.below} first={i === 0} bare={!!grid}>
+            {grid && grid.control.kind === 'themes' ? <ThemeGrid cards={grid.control.cards} onPick={(id) => setSetting(grid.key, id)} /> : <Rows rows={s.rows} hold={hold} />}
+          </SettingsSection>
+        );
+      })}
     </>
   );
 }
