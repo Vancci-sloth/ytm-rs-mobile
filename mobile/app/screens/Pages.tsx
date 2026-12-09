@@ -1,6 +1,6 @@
 // The page shown, by the frame's page (mobile/rust/src/shell.rs). What each shows is the
 // core's (mobile/rust/src/content.rs); Listen together comes with its milestone
-// (docs/mobile/PLAN.md), and is its frame until then. Settings shows its Account so far.
+// (docs/mobile/PLAN.md), and is its frame until then. Settings is its own screen (screens/Settings.tsx).
 import { Fragment } from 'react';
 import { RefreshControl, ScrollView } from 'react-native';
 import { go, useShell, type Page } from '../core';

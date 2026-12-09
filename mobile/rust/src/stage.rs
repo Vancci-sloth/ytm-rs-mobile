@@ -26,7 +26,7 @@ use ndk::native_window::NativeWindow;
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 use crate::lyrics::Sync;
-use crate::play::{SHOW_ROMAN, SHOW_TRANS};
+use crate::play::{show_roman, show_trans};
 use crate::scene::{self, Clock, NpDim};
 use crate::shader::Background;
 use crate::ui::{karaoke, lyric_prefs};
@@ -460,11 +460,11 @@ fn lyrics(ui: &mut egui::Ui, play: &crate::play::Play, lv: &mut LyricView, sung:
     let pos = lv.clock.tick(heard, playing, now, speed);
     let offset = play.lyric_prefs(|p| p.offset(id, lyrics.provider, lyrics.sync == Sync::Word));
     let t = pos - offset;
-    let (roman, trans) = lyric_prefs::decorations(SHOW_ROMAN, SHOW_TRANS, &target, sung.extras.as_deref(), id, lyrics);
+    let (roman, trans) = lyric_prefs::decorations(show_roman(), show_trans(), &target, sung.extras.as_deref(), id, lyrics);
     let key = lyric_prefs::view_key(id, lyrics, &look.id, lyric_look.as_deref(), &roman, &trans);
     // A phone is narrow: the lines are centred, as in the desktop's narrow window. The
     // break's chip has nothing behind it to frost on a surface of its own.
-    let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect: panel, style, accent, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
+    let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect: panel, style, accent, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: crate::settings::flag("quick_lyric_scroll", false), soft: false, copy_menu: true };
     let out = lv.view.show(ui, frame);
     if let Some(s) = out.seek {
         // The line's time on the player's clock: `t` above, the other way round.

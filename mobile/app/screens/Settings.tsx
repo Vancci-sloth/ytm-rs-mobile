@@ -11,7 +11,7 @@ import { ColorSwatch } from '../ui/colorPick';
 import { useTheme } from '../theme';
 import { Pill } from '../ui/controls';
 import { I, Icon, glyphOf } from '../ui/icon';
-import { Dropdown, PathIcon, StepSlider, Toggle } from '../ui/settingControls';
+import { Dropdown, EqBands, PathIcon, SourceRow, StepSlider, Toggle } from '../ui/settingControls';
 import { GUTTER } from '../ui/Shelf';
 
 /** A section (`settings_section`): its heading (bold 17) unless the header names it
@@ -234,8 +234,14 @@ function Rows({ rows, hold }: { rows: Row[]; hold(held: boolean): void }) {
     <>
       {rows.map((r, i) => (
         <View key={`${r.key}-${i}`}>
-          {i > 0 && r.control.kind !== 'error' ? <Divider /> : null}
-          {r.control.kind === 'field' ? (
+          {i > 0 && r.control.kind !== 'error' && !(r.control.kind === 'source' && rows[i - 1].control.kind === 'source') ? <Divider /> : null}
+          {r.control.kind === 'eq' ? (
+            <View style={{ paddingVertical: 10 }}>
+              <EqBands spec={r.control} enabled={r.enabled} zero={tr('settings-0-db')} hold={hold} onChange={(band, db) => setSetting(r.key, [band, db])} />
+            </View>
+          ) : r.control.kind === 'source' ? (
+            <SourceRow name={r.title} on={r.control.on} sync={r.control.sync} up={r.control.up} down={r.control.down} upTip={r.control.upTip} downTip={r.control.downTip} onChange={(a) => setSetting(r.key, a)} />
+          ) : r.control.kind === 'field' ? (
             <Field row={r as Row & { control: { kind: 'field' } }} />
           ) : r.control.kind === 'error' ? (
             <Text style={[t.font('regular', 12.5), { color: '#ff3048', marginBottom: 8 }]}>{r.title}</Text>

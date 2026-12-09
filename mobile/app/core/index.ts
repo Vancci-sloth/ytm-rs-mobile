@@ -188,6 +188,8 @@ export type SettingControl =
   | { kind: 'choice'; value: string; label: string; options: { value: string; label: string }[]; width: number; swatch?: Swatch }
   | { kind: 'stepper'; label: string; more: boolean; less: boolean; moreTip: string; lessTip: string }
   | { kind: 'themes'; cards: ThemeCard[] }
+  | { kind: 'eq'; gains: number[]; curve: number[]; max: number; labels: string[]; freqs: string[] }
+  | { kind: 'source'; on: boolean; sync: string; up: boolean; down: boolean; tip: string | null; upTip: string; downTip: string }
   | { kind: 'slider'; value: number; min: number; max: number; step: number; fillFrom: number | null; home: number | null; label: string; lo: string; hi: string; labels: string[] }
   | { kind: 'pills'; pills: { label: string; glyph: string | null; primary: boolean; act: string }[] }
   | { kind: 'field'; label: string; value: string; hint: string; save: { label: string; primary: boolean }; note: string }

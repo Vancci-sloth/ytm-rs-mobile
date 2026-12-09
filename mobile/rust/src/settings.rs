@@ -61,6 +61,26 @@ fn put(key: &str, value: impl Into<String>) {
     });
 }
 
+/// What's kept, as the desktop's settings are kept by eframe: for the shared code that
+/// saves its own (`lyric_prefs::Prefs::save`).
+struct Kept;
+
+impl eframe::Storage for Kept {
+    fn get_string(&self, key: &str) -> Option<String> {
+        get(key)
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        put(key, value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        kept(|m| m.remove(key));
+    }
+
+    fn flush(&mut self) {}
+}
+
 fn put_flag(key: &str, on: bool) {
     put(key, if on { "1" } else { "0" });
 }
@@ -105,6 +125,49 @@ pub(crate) fn apply_at_start(audio: &AudioHandle, backend: &Backend) {
     backend.set_high_quality(flag("high_quality", true));
     backend.set_locale(locale());
     crate::ytm::set_podcasts(podcasts());
+    set_eq(audio);
+    sync_tempo(audio);
+}
+
+/// Settings › Equalizer, as kept (`eq`, `eq_gains`, `eq_no_clip`).
+fn eq_gains() -> crate::audio::eq::Gains {
+    use crate::audio::eq::MAX_DB;
+    let parse = |s: String| {
+        let mut out = [0.0; 10];
+        let mut parts = s.split(',');
+        for g in &mut out {
+            *g = parts.next()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(-MAX_DB, MAX_DB);
+        }
+        parts.next().is_none().then_some(out)
+    };
+    get("eq_gains").and_then(parse).unwrap_or_default()
+}
+
+fn set_eq(audio: &AudioHandle) {
+    audio.set_eq(flag("eq", false), &eq_gains(), flag("eq_no_clip", true));
+}
+
+fn reverb_room() -> crate::audio::reverb::RoomSize {
+    get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default()
+}
+
+/// Speed and effects to the engine (`sync_tempo`): normal with Playback speed off. The
+/// speed, transpose and reverb aren't kept: normal at each launch. Fast with the pitch
+/// kept, the transpose can only go so low; it's held there.
+fn sync_tempo(audio: &AudioHandle) {
+    let normal = !flag("tempo", false);
+    let keep_pitch = flag("keep_pitch", true);
+    let (speed, transpose, reverb) = passing(|ps| {
+        let speed = ps.speed.unwrap_or(1.0);
+        if !normal {
+            ps.transpose = ps.transpose.max(crate::audio::tempo::lowest_semitones(speed, keep_pitch));
+        }
+        (speed, ps.transpose, ps.reverb)
+    });
+    audio.set_speed(if normal { 1.0 } else { speed });
+    audio.set_keep_pitch(keep_pitch);
+    audio.set_pitch(if normal { 0 } else { transpose });
+    audio.set_reverb(if normal { 0 } else { reverb }, reverb_room());
 }
 
 // ---- What isn't kept ----
@@ -131,6 +194,10 @@ struct Passing {
     proxy_error: Option<String>,
     /// Test connection: checking (None), or what it found.
     proxy_test: Option<Option<String>>,
+    /// Speed and effects: the speed (none: 1×), transpose and reverb, not kept.
+    speed: Option<f32>,
+    transpose: i32,
+    reverb: u8,
 }
 
 static PASSING: Mutex<Option<Passing>> = Mutex::new(None);
@@ -154,6 +221,8 @@ fn changed() {
 pub(crate) enum Tab {
     Playback,
     Sound,
+    Equalizer,
+    Lyrics,
     Videos,
     Content,
     Themes,
@@ -165,9 +234,11 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Playback,
         Self::Sound,
+        Self::Equalizer,
+        Self::Lyrics,
         Self::Videos,
         Self::Content,
         Self::Themes,
@@ -181,7 +252,7 @@ impl Tab {
     fn groups() -> [(&'static str, &'static [Self]); 4] {
         use Tab::*;
         [
-            (tr!("settings-group-listening"), &[Playback, Sound, Videos, Content]),
+            (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance]),
             (tr!("settings-group-accounts"), &[Account]),
             (tr!("settings-group-app"), &[General, Advanced, About]),
@@ -192,6 +263,8 @@ impl Tab {
         match self {
             Self::Playback => "Playback",
             Self::Sound => "Sound",
+            Self::Equalizer => "Equalizer",
+            Self::Lyrics => "Lyrics",
             Self::Videos => "Videos",
             Self::Content => "Content",
             Self::Themes => "Themes",
@@ -211,6 +284,8 @@ impl Tab {
         match self {
             Self::Playback => tr!("settings-playback"),
             Self::Sound => tr!("settings-sound"),
+            Self::Equalizer => tr!("settings-equalizer"),
+            Self::Lyrics => tr!("settings-lyrics"),
             Self::Videos => tr!("settings-music-videos"),
             Self::Content => tr!("settings-content-and-ratings"),
             Self::Themes => tr!("settings-themes"),
@@ -228,6 +303,8 @@ impl Tab {
         match self {
             Self::Playback => json!({ "glyph": "PLAY" }),
             Self::Sound => json!({ "glyph": "VOLUME_2" }),
+            Self::Equalizer => json!({ "path": lucide::SLIDERS }),
+            Self::Lyrics => json!({ "glyph": "MIC_VOCAL" }),
             Self::Videos => json!({ "path": lucide::CLAPPERBOARD }),
             Self::Content => json!({ "path": lucide::SHIELD }),
             Self::Themes => json!({ "path": lucide::PALETTE }),
@@ -336,8 +413,10 @@ pub(crate) struct Sources<'a> {
 
 fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
     match tab {
-        Tab::Playback => vec![playback(s)],
+        Tab::Playback => vec![playback(s), tempo()],
         Tab::Sound => vec![sound(s)],
+        Tab::Equalizer => vec![equalizer()],
+        Tab::Lyrics => lyrics(s),
         Tab::Videos => vec![videos(s)],
         Tab::Content => content(s),
         Tab::Themes => themes(),
@@ -373,6 +452,185 @@ fn playback(s: &Sources) -> Section {
     rows.push(row("skip_silence", tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), toggle(flag("skip_silence", false))));
     rows.push(row("keep_screen_on", tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), toggle(flag("keep_screen_on", false))));
     section(tr!("settings-playback"), rows)
+}
+
+/// A speed as it's shown: 1×, 1.5×, 1.25×.
+fn times(v: f32) -> String {
+    format!("{}×", (v * 100.0).round() / 100.0)
+}
+
+/// A transpose as it's shown: 0, +2, −3.
+fn semitones(n: i32) -> String {
+    match n {
+        0 => "0".to_owned(),
+        n if n > 0 => format!("+{n}"),
+        n => format!("\u{2212}{}", -n),
+    }
+}
+
+/// Settings › Playback › Speed and effects (`settings_tempo`). There's no Listen
+/// together on a phone yet, to hold them normal.
+fn tempo() -> Section {
+    use crate::audio::reverb::RoomSize;
+    use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
+    let on = flag("tempo", false);
+    let (speed, transpose, reverb) = passing(|ps| (ps.speed.unwrap_or(1.0), ps.transpose, ps.reverb));
+    let max = MAX_SEMITONES as f32;
+    let rooms = RoomSize::ALL.iter().map(|r| (r.key().to_owned(), r.label().to_owned())).collect();
+    section(
+        tr!("settings-playback-speed"),
+        vec![
+            row("tempo", tr!("settings-playback-speed"), Some(tr!("settings-playback-speed-desc")), toggle(on)),
+            row("speed", tr!("settings-speed"), None, slider(speed, (MIN_SPEED, MAX_SPEED, 0.05), Some(1.0), Some(1.0), times)).enabled(on),
+            row("keep_pitch", tr!("settings-keep-pitch"), Some(tr!("settings-keep-pitch-desc")), toggle(flag("keep_pitch", true))).enabled(on),
+            row("transpose", tr!("settings-transpose"), Some(tr!("settings-transpose-desc")), slider(transpose as f32, (-max, max, 1.0), Some(0.0), Some(0.0), |v| semitones(v.round() as i32))).enabled(on),
+            row("reverb", tr!("settings-reverb"), Some(tr!("settings-reverb-desc")), slider(f32::from(reverb), (0.0, 100.0, 5.0), Some(0.0), Some(0.0), |v| if v < 0.5 { tr!("ui-off").to_owned() } else { format!("{v}%") })).enabled(on),
+            row("reverb_room", tr!("settings-reverb-room-size"), None, choice(reverb_room().key(), rooms, 120)).enabled(on),
+        ],
+    )
+}
+
+/// A preset's name, in the interface language (`eq_preset_label`).
+fn eq_preset_label(name: &'static str) -> &'static str {
+    match name {
+        "Flat" => tr!("settings-eq-flat"),
+        "Bass boost" => tr!("settings-eq-bass-boost"),
+        "Treble boost" => tr!("settings-eq-treble-boost"),
+        "Vocal" => tr!("settings-eq-vocal"),
+        "Rock" => tr!("settings-eq-rock"),
+        "Pop" => tr!("settings-eq-pop"),
+        "Electronic" => tr!("settings-eq-electronic"),
+        "Acoustic" => tr!("settings-eq-acoustic"),
+        "Classical" => tr!("settings-eq-classical"),
+        "Late night" => tr!("settings-eq-late-night"),
+        other => other,
+    }
+}
+
+/// Settings › Equalizer (`settings_equalizer`): its switch, the presets, the ten bands
+/// over the curve they make together (`eq_bands`), and Prevent clipping.
+fn equalizer() -> Section {
+    use crate::audio::eq::{self, BANDS, PRESETS};
+    let on = flag("eq", false);
+    let gains = eq_gains();
+    let name = eq::preset_name(&gains);
+    let mut presets: Vec<(String, String)> = PRESETS.iter().map(|(n, _)| ((*n).to_owned(), eq_preset_label(n).to_owned())).collect();
+    if name.is_none() {
+        presets.insert(0, ("custom".to_owned(), tr!("settings-custom").to_owned()));
+    }
+    let mut preset = choice(name.unwrap_or("custom"), presets, 180);
+    // Custom is what the bands make, not a pick of its own.
+    if let Some(Value::Array(o)) = preset.get_mut("options") {
+        o.retain(|x| x["value"] != "custom");
+    }
+    // The curve, sampled on the bands' log axis from the first to the last.
+    let response = eq::response(&gains);
+    let (lo, hi) = (BANDS[0].ln(), BANDS[9].ln());
+    let curve: Vec<f32> = (0..=180).map(|i| response((lo + (hi - lo) * i as f32 / 180.0).exp())).collect();
+    let db = |v: f32| match v {
+        v if v.abs() < 0.05 => tr!("settings-0-db").to_owned(),
+        v if v > 0.0 => format!("+{} dB", (v * 10.0).round() / 10.0),
+        v => format!("\u{2212}{} dB", (-v * 10.0).round() / 10.0),
+    };
+    let bands = json!({
+        "kind": "eq", "gains": gains, "curve": curve, "max": eq::MAX_DB,
+        "labels": gains.iter().map(|g| db(*g)).collect::<Vec<_>>(),
+        "freqs": ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"],
+    });
+    section(
+        tr!("settings-equalizer"),
+        vec![
+            row("eq", tr!("settings-equalizer"), Some(tr!("settings-equalizer-desc")), toggle(on)),
+            row("eq_preset", tr!("settings-preset"), None, preset).enabled(on),
+            // Found by the words its hidden label has (`settings-equalizer-search-words`).
+            row("eq_band", tr!("settings-equalizer-search-words"), None, bands).enabled(on),
+            row("eq_no_clip", tr!("settings-prevent-clipping"), Some(tr!("settings-prevent-clipping-desc")), toggle(flag("eq_no_clip", true))).enabled(on),
+        ],
+    )
+}
+
+/// Settings › Lyrics (`settings_lyrics`): how the lyrics show, their timing, and where
+/// they come from. The full frame rate is the desktop's: a phone draws them at its own.
+fn lyrics(s: &Sources) -> Vec<Section> {
+    use crate::preset::Weight;
+    use crate::ui::lyric_prefs::{DECO_SCALE, TEXT_SCALE};
+    let theme_default = tr!("settings-theme-default");
+    let weight_name = |w: Option<Weight>| match w {
+        None => theme_default,
+        Some(Weight::Light) => tr!("settings-weight-light"),
+        Some(Weight::Regular) => tr!("settings-weight-regular"),
+        Some(Weight::Medium) => tr!("settings-weight-medium"),
+        Some(Weight::Semibold) => tr!("settings-weight-semibold"),
+        Some(Weight::Bold) => tr!("settings-weight-bold"),
+        Some(Weight::ExtraBold) => tr!("settings-weight-extra-bold"),
+    };
+    s.play.lyric_prefs(|p| {
+        let mut targets: Vec<(String, String)> = Vec::new();
+        for l in crate::i18n::LANGUAGES {
+            if !targets.iter().any(|(c, _)| c == l.lyrics) {
+                targets.push((l.lyrics.to_owned(), crate::i18n::lyrics_name(l.lyrics).into_owned()));
+            }
+        }
+        let mut looks = vec![(String::new(), theme_default.to_owned())];
+        looks.extend(crate::preset::all().iter().map(|t| (t.id.clone(), t.name.clone())));
+        let mut weights = vec![(String::new(), theme_default.to_owned())];
+        weights.extend(Weight::ALL.iter().map(|w| (w.key().to_owned(), weight_name(Some(*w)).to_owned())));
+        let offset = |v: f32| json!({ "kind": "stepper", "label": format!("{v:+.1} s").replace("+0.0", "0.0"), "more": true, "less": true, "moreTip": tr!("settings-later"), "lessTip": tr!("settings-earlier") });
+        let n = p.order.len();
+        let sources: Vec<Row> = p
+            .order
+            .iter()
+            .enumerate()
+            .map(|(i, (pv, on))| {
+                let kind = match pv.sync() {
+                    crate::lyrics::SyncKind::Syllable => "syllable",
+                    crate::lyrics::SyncKind::Word => "word",
+                    crate::lyrics::SyncKind::Line => "line",
+                    crate::lyrics::SyncKind::Unsynced => "plain",
+                };
+                let tip = pv.is_netease().then(|| tr!("settings-netease-source-desc"));
+                row(&format!("source:{i}"), pv.name(), None, json!({ "kind": "source", "on": on, "sync": kind, "up": i > 0, "down": i + 1 < n, "tip": tip, "upTip": tr!("settings-higher"), "downTip": tr!("settings-lower") }))
+            })
+            .collect();
+        let mut src = section(tr!("settings-lyrics-sources"), sources);
+        src.note = Some(tr!("settings-lyrics-sources-note").to_owned());
+        vec![
+            section(
+                tr!("settings-lyrics"),
+                vec![
+                    row("show_roman", tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), toggle(flag("show_roman", true))),
+                    row("show_trans", tr!("settings-translation"), Some(tr!("settings-translation-desc")), toggle(flag("show_trans", true))),
+                    row("lyric_lang", tr!("settings-translate-into"), None, choice(&p.target, targets, 210)),
+                    row("lyric_look", tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), choice(p.look.as_deref().unwrap_or(""), looks, 210)),
+                    row("lyric_scale", tr!("settings-text-size"), Some(tr!("settings-text-size-desc")), stepper(p.text_scale, TEXT_SCALE, tr!("settings-larger"), tr!("settings-smaller"))),
+                    row("lyric_weight", tr!("settings-line-weight"), Some(tr!("settings-line-weight-desc")), choice(p.weight.map_or("", Weight::key), weights, 160)),
+                    row("lyric_deco_scale", tr!("settings-translation-size"), Some(tr!("settings-translation-size-desc")), stepper(p.deco_scale, DECO_SCALE, tr!("settings-larger"), tr!("settings-smaller"))),
+                    row("quick_lyric_scroll", tr!("settings-quick-line-changes"), Some(tr!("settings-quick-line-changes-desc")), toggle(flag("quick_lyric_scroll", false))),
+                ],
+            ),
+            section(
+                tr!("settings-lyrics-timing"),
+                vec![
+                    row("lyric_offset", tr!("settings-timing-offset"), Some(tr!("settings-timing-offset-desc")), offset(p.global_offset)),
+                    row("lyric_trim_word", tr!("settings-word-synced-trim"), Some(tr!("settings-word-synced-trim-desc")), offset(p.word_trim)),
+                    row("lyric_trim_line", tr!("settings-line-synced-trim"), Some(tr!("settings-line-synced-trim-desc")), offset(p.line_trim)),
+                ],
+            ),
+            src,
+        ]
+    })
+}
+
+/// The lyrics settings changed by `f`: kept, handed on as the desktop's are, and drawn.
+fn change_lyrics(play: &Play, f: impl FnOnce(&mut crate::ui::lyric_prefs::Prefs)) {
+    play.lyric_prefs_mut(|p| {
+        f(p);
+        p.save(&mut Kept);
+        p.share();
+    });
+    // The lyrics are drawn again, with the romanization or translation they now need.
+    crate::look::changed();
+    play.request_lyric_extras();
 }
 
 /// Settings › Sound (`settings_sound`). Play on and Find speakers on your network come
@@ -946,6 +1204,97 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "restart" => {
             s.play.save();
             out["restart"] = json!(true);
+        }
+        // Speed and effects (`settings_tempo`).
+        "tempo" | "keep_pitch" => {
+            put_flag(key, on);
+            sync_tempo(s.audio);
+        }
+        "speed" => {
+            passing(|ps| ps.speed = Some(value.as_f64().unwrap_or(1.0) as f32));
+            sync_tempo(s.audio);
+        }
+        "transpose" => {
+            passing(|ps| ps.transpose = value.as_f64().unwrap_or(0.0).round() as i32);
+            sync_tempo(s.audio);
+        }
+        "reverb" => {
+            passing(|ps| ps.reverb = value.as_f64().unwrap_or(0.0).round().clamp(0.0, 100.0) as u8);
+            sync_tempo(s.audio);
+        }
+        "reverb_room" => {
+            put(key, crate::audio::reverb::RoomSize::from_key(text).key());
+            sync_tempo(s.audio);
+        }
+        // Settings › Equalizer.
+        "eq" | "eq_no_clip" => {
+            put_flag(key, on);
+            set_eq(s.audio);
+        }
+        "eq_preset" | "eq_band" => {
+            use crate::audio::eq::{MAX_DB, PRESETS};
+            let mut gains = eq_gains();
+            if key == "eq_preset" {
+                let Some((_, g)) = PRESETS.iter().find(|(n, _)| *n == text) else { return Ok(out) };
+                gains = *g;
+            } else {
+                // `[band, dB]`, in half decibels.
+                let i = value[0].as_u64().unwrap_or(0) as usize;
+                let db = value[1].as_f64().unwrap_or(0.0) as f32;
+                if let Some(g) = gains.get_mut(i) {
+                    *g = ((db * 2.0).round() / 2.0).clamp(-MAX_DB, MAX_DB);
+                }
+            }
+            put("eq_gains", gains.map(|g| g.to_string()).join(","));
+            set_eq(s.audio);
+        }
+        // Settings › Lyrics, kept as `lyric_prefs` keeps them.
+        "show_roman" | "show_trans" | "quick_lyric_scroll" => {
+            put_flag(key, on);
+            crate::look::changed();
+            s.play.request_lyric_extras();
+        }
+        "lyric_lang" => change_lyrics(s.play, |p| p.target = text.to_owned()),
+        "lyric_look" => change_lyrics(s.play, |p| p.look = (!text.is_empty()).then(|| text.to_owned())),
+        "lyric_weight" => change_lyrics(s.play, |p| p.weight = crate::preset::Weight::ALL.into_iter().find(|w| w.key() == text)),
+        "lyric_scale" | "lyric_deco_scale" => {
+            use crate::ui::lyric_prefs::{DECO_SCALE, TEXT_SCALE};
+            let up = text == "more";
+            change_lyrics(s.play, |p| match key {
+                "lyric_scale" => p.text_scale = step(p.text_scale, TEXT_SCALE, up),
+                _ => p.deco_scale = step(p.deco_scale, DECO_SCALE, up),
+            });
+        }
+        "lyric_offset" | "lyric_trim_word" | "lyric_trim_line" => {
+            let by = if text == "more" { 0.1 } else { -0.1 };
+            change_lyrics(s.play, |p| {
+                let v = match key {
+                    "lyric_offset" => &mut p.global_offset,
+                    "lyric_trim_word" => &mut p.word_trim,
+                    _ => &mut p.line_trim,
+                };
+                *v = ((*v + by) * 10.0).round() / 10.0;
+            });
+        }
+        source if source.starts_with("source:") => {
+            let i: usize = source["source:".len()..].parse()?;
+            let mut netease_on = false;
+            change_lyrics(s.play, |p| {
+                let n = p.order.len();
+                match text {
+                    "up" if i > 0 && i < n => p.order.swap(i, i - 1),
+                    "down" if i + 1 < n => p.order.swap(i, i + 1),
+                    "toggle" if i < n => {
+                        p.order[i].1 = !p.order[i].1;
+                        netease_on = p.order[i].0.is_netease() && p.order[i].1;
+                    }
+                    _ => {}
+                }
+            });
+            // NetEase switched on: the song playing is asked for its lyrics again.
+            if netease_on {
+                s.play.refetch_lyrics();
+            }
         }
         // Settings › Themes and Appearance, kept with the look (`look.rs`).
         "mode" => choose_look(json!({ "mode": text }))?,

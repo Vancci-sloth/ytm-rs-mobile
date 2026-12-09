@@ -129,6 +129,21 @@ mobile/
    already has; uploading; switching channels; and a playlist's own Remove, Edit,
    Delete and pinning)*
 9. **Settings** — every section.
+   *(done: the core lays Settings out (`mobile/rust/src/settings.rs`) with the desktop's
+   rows, strings, keys and defaults, kept as app.ron keeps them; the app draws the
+   categories, a category's page and Settings' search (now `src/find.rs`, for both)
+   with the desktop's switches, dropdowns, step sliders, steppers, colour picker and
+   theme gallery. Playback with Speed and effects, Sound, Equalizer with its bands,
+   Lyrics with its timing and sources, Music videos, Content & ratings, Themes,
+   Appearance, Account, General, Network and Storage, and About. Mini player, Discord,
+   Keyboard shortcuts, the window's own settings and the Advanced drawing ones are the
+   desktop's. Still to come, each with what it sets: Play on and Find speakers (Cast and
+   AirPlay, 10), Show and play music videos, their quality, Ambient light, Animated
+   covers and SponsorBlock (music videos, 10), Show comments (10), Connections and
+   Downloads (10), the rating icons in lists, the player's dislike button, dimming
+   disliked songs and Safe likes (with the ratings' own drawing), Frosted glass and the
+   visualizer (with their drawing), switching channels, App icon (launcher icons), and
+   the sign-off under About)*
 10. **The rest** — Listen together, Spotify transfer, downloads, comments, Last.fm and
     ListenBrainz, Recognize song, music videos, AirPlay and Cast.
 

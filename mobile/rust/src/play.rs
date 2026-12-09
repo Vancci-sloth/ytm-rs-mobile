@@ -52,10 +52,15 @@ pub(crate) struct Sung {
     asked: Option<(String, String, String)>,
 }
 
-/// Settings › Lyrics › Romanization and Translation, on as on the desktop until Settings
-/// comes to the phone (docs/mobile/PLAN.md, milestone 9).
-pub(crate) const SHOW_ROMAN: bool = true;
-pub(crate) const SHOW_TRANS: bool = true;
+/// Settings › Lyrics › Romanization.
+pub(crate) fn show_roman() -> bool {
+    crate::settings::flag("show_roman", true)
+}
+
+/// Settings › Lyrics › Translation.
+pub(crate) fn show_trans() -> bool {
+    crate::settings::flag("show_trans", true)
+}
 
 /// The playing song's cover colours, as the desktop keeps them (`track_art`, `art_key`,
 /// `accent`): asked for as a song starts (`Effect::RequestArt`), sampled by `art.rs`.
@@ -212,7 +217,11 @@ impl Play {
             source: Mutex::new(None),
             drops: AtomicU64::new(0),
             sung: Mutex::new(Sung::default()),
-            lyric_prefs: Mutex::new(crate::ui::lyric_prefs::Prefs::load(&|_| None)),
+            lyric_prefs: Mutex::new({
+                let p = crate::ui::lyric_prefs::Prefs::load(&crate::settings::get);
+                p.share();
+                p
+            }),
         }
     }
 
@@ -466,13 +475,13 @@ impl Play {
     }
 
     /// Romanization and translation of the lyrics shown, once (`request_lyric_extras`).
-    fn request_lyric_extras(&self) {
+    pub(crate) fn request_lyric_extras(&self) {
         let prefs = self.lyric_prefs.lock().unwrap();
         let mut s = self.sung.lock().unwrap();
         let Some(sung) = s.lyrics.clone() else { return };
         let (id, set) = &*sung;
         let Some(l) = prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(SHOW_ROMAN, SHOW_TRANS, &prefs.target, id, l) else { return };
+        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(show_roman(), show_trans(), &prefs.target, id, l) else { return };
         if s.asked.as_ref() == Some(&want) {
             return;
         }
@@ -485,6 +494,22 @@ impl Play {
     /// The playing song's lyrics.
     pub(crate) fn sung(&self) -> Sung {
         self.sung.lock().unwrap().clone()
+    }
+
+    /// Change the listener's lyrics settings.
+    pub(crate) fn lyric_prefs_mut<R>(&self, f: impl FnOnce(&mut crate::ui::lyric_prefs::Prefs) -> R) -> R {
+        f(&mut self.lyric_prefs.lock().unwrap())
+    }
+
+    /// The playing song's lyrics asked for again (a source switched on).
+    pub(crate) fn refetch_lyrics(&self) {
+        let track = {
+            let p = self.player.lock().unwrap();
+            p.playing_as().or_else(|| p.current()).cloned()
+        };
+        if let Some(t) = track {
+            self.backend.request(Req::Lyrics(t));
+        }
     }
 
     /// `f` with the listener's lyrics settings.

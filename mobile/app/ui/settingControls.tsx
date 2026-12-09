@@ -236,3 +236,141 @@ export function StepSlider({ spec, name, enabled = true, hold, onChange }: { spe
     </View>
   );
 }
+
+export type EqSpec = { gains: number[]; curve: number[]; max: number; labels: string[]; freqs: string[] };
+
+/** The equalizer's bands (`eq_bands`): ten vertical sliders 210 tall over the curve they
+ * make together, ±12 dB down the side and the bands' frequencies under them. A finger on
+ * a column sets it in half decibels; a double tap puts it back to 0 dB. */
+export function EqBands({ spec, enabled, zero, hold, onChange }: { spec: EqSpec; enabled: boolean; zero: string; hold?(held: boolean): void; onChange(band: number, db: number): void }) {
+  const t = useTheme();
+  const [w, setW] = useState(0);
+  const [held, setHeld] = useState<{ band: number; db: number } | null>(null);
+  const lastTap = useRef({ band: -1, at: 0 });
+  const H = 210;
+  const GUTTER = 34;
+  const top = 26;
+  const bottom = H - 30;
+  const mid = (top + bottom) / 2;
+  const max = spec.max;
+  const fade = enabled ? 1 : 0.45;
+  const colW = (w - GUTTER) / 10;
+  const xOf = (i: number) => GUTTER + colW * (i + 0.5);
+  const yOf = (db: number) => mid - (db / max) * ((bottom - top) / 2);
+  const gains = spec.gains.map((g, i) => (held?.band === i ? held.db : g));
+  const dbAt = (y: number) => Math.min(max, Math.max(-max, Math.round(((mid - y) / ((bottom - top) / 2)) * max * 2) / 2));
+  const label = (v: number) => (Math.abs(v) < 0.05 ? zero : v > 0 ? `+${v} dB` : `−${-v} dB`);
+  const set = (band: number, db: number) => {
+    setHeld({ band, db });
+    if (db !== spec.gains[band]) onChange(band, db);
+  };
+  const bandOf = (x: number) => Math.min(9, Math.max(0, Math.floor((x - GUTTER) / Math.max(colW, 1))));
+  // The curve as short lines between its samples.
+  const pts = spec.curve.map((db, k) => ({ x: xOf((9 * k) / (spec.curve.length - 1)), y: yOf(db) }));
+  return (
+    <View
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      style={{ height: H, opacity: fade }}
+      onStartShouldSetResponder={() => enabled}
+      onMoveShouldSetResponder={() => enabled}
+      onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => {
+        const { locationX: x, locationY: y, timestamp } = e.nativeEvent;
+        if (x < GUTTER - 6) return;
+        hold?.(true);
+        const band = bandOf(x);
+        if (lastTap.current.band === band && timestamp - lastTap.current.at < 300) {
+          lastTap.current = { band: -1, at: 0 };
+          set(band, 0);
+          return;
+        }
+        lastTap.current = { band, at: timestamp };
+        set(band, dbAt(y));
+      }}
+      onResponderMove={(e) => held && set(held.band, dbAt(e.nativeEvent.locationY))}
+      onResponderRelease={() => {
+        hold?.(false);
+        setHeld(null);
+      }}
+      onResponderTerminate={() => {
+        hold?.(false);
+        setHeld(null);
+      }}
+    >
+      {w ? (
+        <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
+          {[
+            [max, '+12'],
+            [0, '0'],
+            [-max, '−12'],
+          ].map(([db, text]) => (
+            <Text key={text} style={[t.font('regular', 11.5), { position: 'absolute', left: 0, top: yOf(db as number) - 8, color: t.color.textDim }]}>
+              {text}
+            </Text>
+          ))}
+          <View style={{ position: 'absolute', left: xOf(-0.5), width: colW * 10, top: mid, height: 1, backgroundColor: t.glass(0.1) }} />
+          {pts.slice(1).map((b, k) => {
+            const a = pts[k];
+            const len = Math.hypot(b.x - a.x, b.y - a.y);
+            const angle = Math.atan2(b.y - a.y, b.x - a.x);
+            return (
+              <View
+                key={k}
+                style={{ position: 'absolute', left: (a.x + b.x) / 2 - len / 2, top: (a.y + b.y) / 2 - 1, width: len + 0.6, height: 2, backgroundColor: t.color.accent, opacity: 0.55, transform: [{ rotate: `${angle}rad` }] }}
+              />
+            );
+          })}
+          {gains.map((g, i) => {
+            const x = xOf(i);
+            const ky = yOf(g);
+            const r = 7 + (held?.band === i ? 1 : 0);
+            return (
+              <View key={i}>
+                <View style={{ position: 'absolute', left: x - 2, top, width: 4, height: bottom - top, borderRadius: 2, backgroundColor: t.glass(0.15) }} />
+                <View style={{ position: 'absolute', left: x - 2, top: Math.min(mid, ky), width: 4, height: Math.abs(ky - mid), borderRadius: 2, backgroundColor: t.color.accent }} />
+                <View style={{ position: 'absolute', left: x - r, top: ky - r + 1, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: t.shade(0.25) }} />
+                <View style={{ position: 'absolute', left: x - r, top: ky - r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: '#ffffff' }} />
+                {held?.band === i ? (
+                  <Text style={[t.font('semibold', 12), { position: 'absolute', left: x - 40, width: 80, top: 9 - 8, textAlign: 'center', color: t.color.text }]}>{label(g)}</Text>
+                ) : null}
+                <Text style={[t.font('regular', 12), { position: 'absolute', left: x - 24, width: 48, top: H - 12 - 8, textAlign: 'center', color: t.color.textDim }]}>{spec.freqs[i]}</Text>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** A lyrics source's row (`settings_lyrics`, Lyrics sources): its switch, name and kind
+ * of timing, and ↑ ↓ to move it in the order. */
+export function SourceRow({ name, on, sync, up, down, upTip, downTip, onChange }: { name: string; on: boolean; sync: string; up: boolean; down: boolean; upTip: string; downTip: string; onChange(act: 'toggle' | 'up' | 'down'): void }) {
+  const t = useTheme();
+  const arrow = (dir: 'up' | 'down', can: boolean, tip: string) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tip}
+      disabled={!can}
+      onPress={() => onChange(dir)}
+      hitSlop={4}
+      style={({ pressed }) => ({ minWidth: 28, height: 24, borderRadius: t.corner(6), alignItems: 'center', justifyContent: 'center', backgroundColor: t.glass(pressed ? 0.16 : 0.08), opacity: can ? 1 : 0.4 })}
+    >
+      <Text style={[t.font('regular', 14), { color: t.color.text }]}>{dir === 'up' ? '↑' : '↓'}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ height: 34, flexDirection: 'row', alignItems: 'center', marginVertical: 2 }}>
+      <Toggle on={on} label={name} onChange={() => onChange('toggle')} />
+      <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: on ? t.color.text : t.color.textDim, marginLeft: 10, flexShrink: 1 }]}>
+        {name}
+      </Text>
+      <Text style={[t.font('regular', 12), { color: t.color.textDim, marginLeft: 6 }]}>{sync}</Text>
+      <View style={{ flex: 1 }} />
+      <View style={{ flexDirection: 'row', columnGap: 6 }}>
+        {arrow('up', up, upTip)}
+        {arrow('down', down, downTip)}
+      </View>
+    </View>
+  );
+}
