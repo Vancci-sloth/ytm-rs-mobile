@@ -39,6 +39,8 @@ pub(crate) struct Play {
     /// The playing song's lyrics, and the listener's lyrics settings.
     sung: Mutex<Sung>,
     lyric_prefs: Mutex<crate::ui::lyric_prefs::Prefs>,
+    /// What Last.fm and ListenBrainz were last told (`App::scrobble`).
+    scrobbling: Mutex<crate::scrobbling::Scrobbling>,
 }
 
 /// The playing song's lyrics as the desktop window keeps them (`lyrics`, `lyrics_extras`,
@@ -217,6 +219,7 @@ impl Play {
             source: Mutex::new(None),
             drops: AtomicU64::new(0),
             sung: Mutex::new(Sung::default()),
+            scrobbling: Mutex::default(),
             lyric_prefs: Mutex::new({
                 let p = crate::ui::lyric_prefs::Prefs::load(&crate::settings::get);
                 p.share();
@@ -241,6 +244,7 @@ impl Play {
                         self.drops.fetch_add(1, Ordering::Relaxed);
                     }
                     Effect::RefreshLyrics(playing) => self.refresh_lyrics(playing),
+                    Effect::PlayContinues { from, to } => self.scrobbling.lock().unwrap().play_continues(*from, *to),
                     _ => {}
                 }
             }
@@ -562,6 +566,11 @@ impl Play {
         self.cover.lock().unwrap().art.accent
     }
 
+    /// A Last.fm or ListenBrainz account connected or gone: the play is told again.
+    pub(crate) fn reset_scrobbling(&self) {
+        self.scrobbling.lock().unwrap().reset();
+    }
+
     /// The visualizer's bands, as the audio engine has them now.
     pub(crate) fn spectrum(&self) -> Vec<f32> {
         self.audio.status.spectrum().to_vec()
@@ -630,6 +639,9 @@ impl Play {
             p.sync_staged();
             p.sync_started();
             p.sync_server_queue(false, now, logged_in);
+            // Last.fm and ListenBrainz hear what plays (`sync_scrobbles`).
+            let (lastfm, listenbrainz) = (crate::lastfm::user().is_some(), crate::listenbrainz::user().is_some());
+            self.scrobbling.lock().unwrap().sync(p, &self.audio.status, &self.backend, lastfm, listenbrainz);
         });
         let due = self.saved_at.lock().unwrap().elapsed() >= SAVE_EVERY;
         if due {

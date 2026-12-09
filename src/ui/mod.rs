@@ -383,7 +383,7 @@ pub struct App {
     listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
     /// scrobbled.
-    scrobble: Option<(u64, bool)>,
+    scrobble: crate::scrobbling::Scrobbling,
     /// Settings › Playback: last session's song plays on from where it stopped when the
     /// app opens. Pending until the first frame has taken the links it was opened with.
     resume_on_open: bool,
@@ -949,7 +949,7 @@ impl App {
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
-            scrobble: None,
+            scrobble: Default::default(),
             listenbrainz_user: crate::listenbrainz::user(),
             listenbrainz_token: String::new(),
             listenbrainz_server: crate::listenbrainz::server().unwrap_or_default(),

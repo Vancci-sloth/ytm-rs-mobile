@@ -94,6 +94,8 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Failed(e.to_string()))?;
     let _ = crate::DATA_DIR.set(data_dir.clone());
     crate::proxy::init(&data_dir);
+    crate::lastfm::init(&data_dir);
+    crate::listenbrainz::init(&data_dir);
     // Settings › General › Language, else the phone's.
     crate::i18n::init(crate::settings::language().as_deref().or((!language.is_empty()).then_some(language.as_str())));
 

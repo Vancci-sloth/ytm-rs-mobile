@@ -2,7 +2,7 @@
 // frame (mobile/rust/src/shell.rs), where the song is, and what the player has to say.
 // The core decides; this only keeps its last word where React can watch it.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Dimensions } from 'react-native';
+import { AppState, Dimensions, Linking } from 'react-native';
 import YtmCore, { type CoreEvent } from '../modules/ytm-core';
 
 export type Thumb = { url: string; width: number; height: number };
@@ -166,6 +166,9 @@ export function startCore() {
         if (toasts.get()?.undo) toasts.set(null);
       }
       else if (p.type === 'LyricMenu') lyricMenus.forEach((f) => f(p.items));
+    } else if (e.kind === 'openUrl') {
+      // A link the core opens (Last.fm's page to allow ytm-rs): the browser has it.
+      Linking.openURL(e.url).catch(() => {});
     } else if (e.kind === 'content') {
       revisions.set(e.revision);
       readRatingsSoon();
@@ -240,7 +243,17 @@ export type SettingControl =
   | { kind: 'source'; on: boolean; sync: string; up: boolean; down: boolean; tip: string | null; upTip: string; downTip: string }
   | { kind: 'slider'; value: number; min: number; max: number; step: number; fillFrom: number | null; home: number | null; label: string; lo: string; hi: string; labels: string[] }
   | { kind: 'pills'; pills: { label: string; glyph: string | null; primary: boolean; act: string }[] }
-  | { kind: 'field'; label: string; value: string; hint: string; save: { label: string; primary: boolean }; note: string }
+  | {
+      kind: 'field';
+      label: string;
+      value: string;
+      hint: string;
+      /** What Enter sets (true), a Save pill and a note beside it, a link under it. */
+      submit?: string;
+      save?: { label: string; primary: boolean; key: string };
+      note?: string;
+      link?: { label: string; url: string };
+    }
   | { kind: 'error' }
   | { kind: 'signoff'; icon: string }
   | { kind: 'appicons'; tiles: { id: string; name: string; selected: boolean }[] }

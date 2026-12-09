@@ -50,13 +50,7 @@ impl App {
                 Effect::ForgetQueueSource => self.queue_source = None,
                 Effect::DropSeekDrag => self.seek_drag = None,
                 Effect::Seeked(at) => self.seek_wheel_seeked(at.as_secs_f32()),
-                Effect::PlayContinues { from, to } => {
-                    if let Some((g, _)) = &mut self.scrobble
-                        && *g == from
-                    {
-                        *g = to;
-                    }
-                }
+                Effect::PlayContinues { from, to } => self.scrobble.play_continues(from, to),
                 Effect::LoopedBack => self.loop_sought = Some(std::time::Instant::now()),
             }
         }

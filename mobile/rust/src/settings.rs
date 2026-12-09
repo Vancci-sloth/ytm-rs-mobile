@@ -195,6 +195,12 @@ struct Passing {
     proxy_error: Option<String>,
     /// Test connection: checking (None), or what it found.
     proxy_test: Option<Option<String>>,
+    /// Connections: Last.fm's sign-in under way, and ListenBrainz's token and server as
+    /// typed and its check under way.
+    lastfm_busy: bool,
+    lb_token: String,
+    lb_server: Option<String>,
+    lb_busy: bool,
     /// Speed and effects: the speed (none: 1×), transpose and reverb, not kept.
     speed: Option<f32>,
     transpose: i32,
@@ -230,13 +236,14 @@ pub(crate) enum Tab {
     Appearance,
     AppIcon,
     Account,
+    Connections,
     General,
     Advanced,
     About,
 }
 
 impl Tab {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Playback,
         Self::Sound,
         Self::Equalizer,
@@ -247,6 +254,7 @@ impl Tab {
         Self::Appearance,
         Self::AppIcon,
         Self::Account,
+        Self::Connections,
         Self::General,
         Self::Advanced,
         Self::About,
@@ -257,7 +265,7 @@ impl Tab {
         [
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance, AppIcon]),
-            (tr!("settings-group-accounts"), &[Account]),
+            (tr!("settings-group-accounts"), &[Account, Connections]),
             (tr!("settings-group-app"), &[General, Advanced, About]),
         ]
     }
@@ -274,6 +282,7 @@ impl Tab {
             Self::Appearance => "Appearance",
             Self::AppIcon => "AppIcon",
             Self::Account => "Account",
+            Self::Connections => "Connections",
             Self::General => "General",
             Self::Advanced => "Advanced",
             Self::About => "About",
@@ -296,6 +305,7 @@ impl Tab {
             Self::Appearance => tr!("settings-appearance"),
             Self::AppIcon => tr!("settings-app-icon"),
             Self::Account => tr!("settings-account"),
+            Self::Connections => tr!("settings-connections"),
             Self::General => tr!("settings-general"),
             Self::Advanced => tr!("settings-advanced"),
             Self::About => tr!("settings-about"),
@@ -316,6 +326,7 @@ impl Tab {
             Self::Appearance => json!({ "path": lucide::PAINTBRUSH }),
             Self::AppIcon => json!({ "path": lucide::IMAGE }),
             Self::Account => json!({ "glyph": "CIRCLE_USER" }),
+            Self::Connections => json!({ "glyph": "LINK" }),
             Self::General => json!({ "glyph": "SETTINGS" }),
             Self::Advanced => json!({ "path": lucide::WRENCH }),
             Self::About => json!({ "path": lucide::INFO }),
@@ -429,6 +440,7 @@ fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
         Tab::Appearance => vec![appearance()],
         Tab::AppIcon => vec![app_icon()],
         Tab::Account => vec![account(s)],
+        Tab::Connections => vec![connections()],
         Tab::General => general(),
         Tab::Advanced => advanced(s),
         Tab::About => vec![about(), sign_off()],
@@ -916,6 +928,67 @@ fn account(s: &mut Sources) -> Section {
     sec
 }
 
+/// Settings › Connections (`settings_connections`): Last.fm and ListenBrainz, which hear
+/// what plays. The Stream Deck plugin is the desktop's.
+fn connections() -> Section {
+    let (lastfm_busy, lb_busy, token, server) = passing(|ps| {
+        let server = ps.lb_server.get_or_insert_with(|| crate::listenbrainz::server().unwrap_or_default()).clone();
+        (ps.lastfm_busy, ps.lb_busy, ps.lb_token.clone(), server)
+    });
+    let lastfm = crate::lastfm::user();
+    let available = crate::lastfm::available();
+    let desc = match &lastfm {
+        Some(name) => tr!("settings-lastfm-connected", name = name.as_str()),
+        None if !available => tr!("settings-lastfm-unavailable").to_owned(),
+        None if lastfm_busy => tr!("settings-lastfm-allow").to_owned(),
+        None => tr!("settings-lastfm-desc").to_owned(),
+    };
+    let control = if lastfm.is_some() {
+        pills(vec![pill(tr!("settings-disconnect"), None, false, "disconnect")])
+    } else if lastfm_busy {
+        busy()
+    } else if available {
+        pills(vec![pill(tr!("settings-connect"), None, false, "connect")])
+    } else {
+        none()
+    };
+    let mut rows = vec![row("lastfm", "Last.fm", Some(&desc), control)];
+    let lb = crate::listenbrainz::user();
+    let desc = match (&lb, crate::listenbrainz::server_host()) {
+        (Some(name), Some(server)) => tr!("settings-listenbrainz-connected-server", name = name.as_str(), server = server),
+        (Some(name), None) => tr!("settings-listenbrainz-connected", name = name.as_str()),
+        (None, _) => tr!("settings-listenbrainz-desc").to_owned(),
+    };
+    let typed = !token.trim().is_empty();
+    let control = if lb.is_some() {
+        pills(vec![pill(tr!("settings-disconnect"), None, false, "disconnect")])
+    } else if lb_busy {
+        busy()
+    } else {
+        pills(vec![pill(tr!("settings-connect"), None, typed, "connect")])
+    };
+    rows.push(row("listenbrainz", "ListenBrainz", Some(&desc), control));
+    // Not connected: the token, where to get it, and the server (`text_field`).
+    if lb.is_none() {
+        rows.push(row(
+            "lb_token",
+            &format!("ListenBrainz {desc}"),
+            None,
+            json!({
+                "kind": "field", "label": tr!("settings-user-token"), "value": token, "hint": tr!("settings-listenbrainz-token-hint"), "submit": "listenbrainz",
+                "link": { "label": tr!("settings-listenbrainz-token-link"), "url": "https://listenbrainz.org/settings/" },
+            }),
+        ));
+        rows.push(row(
+            "lb_server",
+            &format!("ListenBrainz {desc}"),
+            None,
+            json!({ "kind": "field", "label": tr!("settings-listenbrainz-server"), "value": server, "hint": tr!("settings-listenbrainz-server-hint"), "submit": "listenbrainz" }),
+        ));
+    }
+    section(tr!("settings-connections"), rows)
+}
+
 /// Where Settings › General › Open on leads (`start_page_label`).
 fn start_page_label(page: &Page) -> String {
     match page {
@@ -1003,7 +1076,8 @@ fn advanced(s: &Sources) -> Vec<Section> {
                 json!({
                     "kind": "field", "label": tr!("settings-address"), "value": url,
                     "hint": "http://127.0.0.1:8080 or socks5://user:pass@host:1080",
-                    "save": { "label": if done { tr!("settings-saved") } else { tr!("settings-save") }, "primary": !done },
+                    "save": { "label": if done { tr!("settings-saved") } else { tr!("settings-save") }, "primary": !done, "key": "proxy_url_save" },
+                    "submit": "proxy_url_save",
                     "note": tr!("settings-proxy-password-note-system"),
                 }),
             ));
@@ -1282,6 +1356,59 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "proxy_test" => test_proxy(s.backend),
         "cache" => s.content.ask_clear_cache(),
         "channel" => s.content.switch_channel(text),
+        "lastfm" if text == "disconnect" => {
+            crate::lastfm::sign_out();
+            s.play.reset_scrobbling();
+        }
+        // Last.fm's page asks to allow it, in the browser; its answer comes back here.
+        "lastfm" => {
+            if passing(|ps| std::mem::replace(&mut ps.lastfm_busy, true)) {
+                return Ok(out);
+            }
+            let http = s.backend.http();
+            s.backend.spawn(async move {
+                let r = crate::lastfm::sign_in(&http).await;
+                passing(|ps| ps.lastfm_busy = false);
+                toast(&match r {
+                    Ok(name) => tr!("settings-lastfm-connected", name = name.as_str()),
+                    Err(e) => tr!("backend-error", operation = "Last.fm", error = format!("{e:#}")),
+                });
+                changed();
+            });
+        }
+        "lb_token" => passing(|ps| ps.lb_token = text.to_owned()),
+        "lb_server" => passing(|ps| ps.lb_server = Some(text.to_owned())),
+        "listenbrainz" if text == "disconnect" => {
+            crate::listenbrainz::sign_out();
+            s.play.reset_scrobbling();
+        }
+        // Check the pasted token with the typed server (ListenBrainz when empty), then keep it.
+        "listenbrainz" => {
+            let Some((server, token)) = passing(|ps| {
+                if ps.lb_busy || ps.lb_token.trim().is_empty() {
+                    return None;
+                }
+                ps.lb_busy = true;
+                Some((ps.lb_server.clone().unwrap_or_default().trim().to_owned(), ps.lb_token.trim().to_owned()))
+            }) else {
+                return Ok(out);
+            };
+            let http = s.backend.http();
+            s.backend.spawn(async move {
+                let r = crate::listenbrainz::connect(&http, &server, &token).await;
+                passing(|ps| {
+                    ps.lb_busy = false;
+                    if r.is_ok() {
+                        ps.lb_token.clear();
+                    }
+                });
+                toast(&match r {
+                    Ok(name) => tr!("settings-listenbrainz-connected", name = name.as_str()),
+                    Err(e) => tr!("backend-error", operation = "ListenBrainz", error = format!("{e:#}")),
+                });
+                changed();
+            });
+        }
         "app_icon" if APP_ICONS.contains(&text) => {
             put(key, text);
             // The app switches the launcher's alias.
@@ -1450,6 +1577,11 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         other => anyhow::bail!("unknown setting {other}"),
     }
     Ok(out)
+}
+
+/// A toast, from what runs on its own.
+fn toast(text: &str) {
+    emit(Event::Player { json: json!({ "type": "Toast", "text": text }).to_string() });
 }
 
 fn save_proxy(backend: &Backend, s: Setting) {

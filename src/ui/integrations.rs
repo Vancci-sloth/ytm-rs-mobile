@@ -209,7 +209,7 @@ impl App {
                     self.toast(crate::tr!("settings-lastfm-connected", name = name.as_str()));
                     // Only when nothing was listening already, so this play isn't sent twice.
                     if self.listenbrainz_user.is_none() {
-                        self.scrobble = None;
+                        self.scrobble.reset();
                     }
                     self.lastfm_user = Some(name);
                 }
@@ -226,7 +226,7 @@ impl App {
                 Ok(name) => {
                     self.toast(crate::tr!("settings-listenbrainz-connected", name = name.as_str()));
                     if self.lastfm_user.is_none() {
-                        self.scrobble = None;
+                        self.scrobble.reset();
                     }
                     self.listenbrainz_user = Some(name);
                     self.listenbrainz_token.clear();
@@ -235,56 +235,7 @@ impl App {
             }
         }
         let (lastfm, listenbrainz) = (self.lastfm_user.is_some(), self.listenbrainz_user.is_some());
-        if !lastfm && !listenbrainz {
-            return;
-        }
-        // A song's music video picked on its switch is still that song.
-        let Some(t) = self.player.heard_song().filter(|_| self.player.playing() && !self.player.buffering) else { return };
-        let pos = self.audio.status.position();
-        let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
-        let now = crate::unix_secs() as i64;
-        let play = crate::lastfm::Scrobble {
-            artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
-            track: t.title.clone(),
-            album: t.album.as_ref().map(|a| a.name.clone()),
-            duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
-            // When it started, in real time.
-            timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,
-        };
-        if play.artist.is_empty() {
-            return;
-        }
-        let listen = crate::listenbrainz::Listen {
-            artist: t.artist_line(),
-            track: play.track.clone(),
-            album: play.album.clone(),
-            duration: play.duration,
-            timestamp: play.timestamp,
-            video_id: t.id.clone(),
-        };
-        let http = self.backend.http();
-        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
-        if self.scrobble.is_none_or(|(g, _)| g != self.player.generation) {
-            // A play that starts past the mark (last session's song picked up, a long track
-            // where it was left) was counted when it got there before.
-            self.scrobble = Some((self.player.generation, due));
-            if lastfm {
-                self.backend.spawn(crate::lastfm::now_playing(&http, &play));
-            }
-            if listenbrainz {
-                self.backend.spawn(crate::listenbrainz::now_playing(&http, &listen));
-            }
-            return;
-        }
-        if due && self.scrobble.is_some_and(|(_, done)| !done) {
-            self.scrobble = Some((self.player.generation, true));
-            if lastfm {
-                self.backend.spawn(crate::lastfm::scrobble(&http, play));
-            }
-            if listenbrainz {
-                self.backend.spawn(crate::listenbrainz::listen(&http, listen));
-            }
-        }
+        self.scrobble.sync(&self.player, &self.audio.status, &self.backend, lastfm, listenbrainz);
     }
 
     pub(super) fn lastfm_sign_in(&mut self) {
@@ -304,7 +255,7 @@ impl App {
         crate::lastfm::sign_out();
         self.lastfm_user = None;
         if self.listenbrainz_user.is_none() {
-            self.scrobble = None;
+            self.scrobble.reset();
         }
     }
 
@@ -327,7 +278,7 @@ impl App {
         crate::listenbrainz::sign_out();
         self.listenbrainz_user = None;
         if self.lastfm_user.is_none() {
-            self.scrobble = None;
+            self.scrobble.reset();
         }
     }
 

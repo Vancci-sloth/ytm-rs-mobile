@@ -51,6 +51,7 @@ mod shared {
     pub mod preset;
     pub mod proxy;
     pub mod scrobble_store;
+    pub mod scrobbling;
     #[cfg(test)]
     pub mod scrobble_tests;
     pub mod scene;

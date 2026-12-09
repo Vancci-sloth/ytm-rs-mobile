@@ -4,7 +4,7 @@
 // (docs/mobile/ui-spec.md §4). The core lays every row out (mobile/rust/src/settings.rs);
 // this draws them.
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { openSettings, setSetting, tr, useSettings, useShell, type SettingRow as Row, type SettingSection, type SettingsTabRow, type ThemeCard } from '../core';
 import YtmCore from '../modules/ytm-core';
 import { APP_ICONS } from '../ui/appIcons';
@@ -260,7 +260,7 @@ function Field({ row }: { row: Row & { control: { kind: 'field' } } }) {
       <TextInput
         defaultValue={c.value}
         onChangeText={(v) => setSetting(row.key, v)}
-        onSubmitEditing={() => setSetting('proxy_url_save', true)}
+        onSubmitEditing={() => c.submit && setSetting(c.submit, true)}
         onFocus={() => setFocus(true)}
         onBlur={() => setFocus(false)}
         autoCapitalize="none"
@@ -273,10 +273,17 @@ function Field({ row }: { row: Row & { control: { kind: 'field' } } }) {
           { height: 42, borderRadius: t.corner(10), paddingHorizontal: 14, paddingVertical: 0, color: t.color.text, backgroundColor: t.glass(focus ? 0.11 : 0.08), borderWidth: 1, borderColor: t.glass(focus ? 0.24 : 0.06) },
         ]}
       />
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, columnGap: 8 }}>
-        <Pill label={c.save.label} primary={c.save.primary} onPress={() => c.save.primary && setSetting('proxy_url_save', true)} />
-        <Text style={[t.font('regular', 12.5), { color: t.color.textDim, flex: 1 }]}>{c.note}</Text>
-      </View>
+      {c.link ? (
+        <Text onPress={() => Linking.openURL(c.link!.url)} style={[t.font('regular', 12.5), { color: t.light ? 'rgb(0,102,204)' : 'rgb(62,166,255)', marginTop: 8 }]}>
+          {c.link.label}
+        </Text>
+      ) : null}
+      {c.save ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 10, columnGap: 8 }}>
+          <Pill label={c.save.label} primary={c.save.primary} onPress={() => c.save!.primary && setSetting(c.save!.key, true)} />
+          {c.note ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, flex: 1 }]}>{c.note}</Text> : null}
+        </View>
+      ) : null}
     </View>
   );
 }
