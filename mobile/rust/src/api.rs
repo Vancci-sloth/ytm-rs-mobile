@@ -94,17 +94,20 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Failed(e.to_string()))?;
     let _ = crate::DATA_DIR.set(data_dir.clone());
     crate::proxy::init(&data_dir);
-    crate::i18n::init((!language.is_empty()).then_some(language.as_str()));
+    // Settings › General › Language, else the phone's.
+    crate::i18n::init(crate::settings::language().as_deref().or((!language.is_empty()).then_some(language.as_str())));
 
     let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
     let audio = crate::audio::spawn(0.8, true, crate::destination::Destination::default(), audio_tx, || {});
-    // The engine starts with normalization off; the desktop sets its default (Normal) as it
-    // opens. The other sound settings start at the desktop's defaults already. Settings ›
-    // Sound sets them all (docs/mobile/PLAN.md, milestone 9).
-    audio.set_normalize(crate::audio::Normalize::default());
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
     let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(|| {}))?;
+    // As the desktop's window opens: Sound's settings, the quality, Song info, podcasts.
+    crate::settings::apply_at_start(&audio, &backend);
     let play = crate::play::Play::new(backend.clone(), audio.clone(), &data_dir);
+    // Settings › Playback › Resume playback when the app opens.
+    if crate::settings::flag("resume_on_open", false) {
+        play.with(crate::player::Player::resume_on_open);
+    }
     let shell = crate::shell::Shell::new(&data_dir, backend.is_logged_in());
     let content = Mutex::new(crate::content::Content::new(backend.clone(), shell.page().clone()));
     let first = shell.page().clone();
@@ -279,6 +282,20 @@ pub fn theme_list() -> String {
     crate::look::list().to_string()
 }
 
+/// A Lucide outline the icon font hasn't got (path data in its 24-unit box), drawn `px`
+/// pixels square as the desktop draws it (`vector::lucide`): a white PNG to tint.
+#[uniffi::export]
+pub fn icon_png(path: String, px: u32) -> Option<Vec<u8>> {
+    let icon = crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: path, flip: false, stroke: 2.0 };
+    let px = (px as usize).clamp(8, 256);
+    let img = crate::ui::vector::rasterize(&icon, px);
+    let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let buf = image::RgbaImage::from_raw(px as u32, px as u32, rgba)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    buf.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 /// A theme's cover (JPEG), for its card.
 #[uniffi::export]
 pub fn theme_cover(id: String) -> Option<Vec<u8>> {
@@ -369,11 +386,37 @@ pub fn account() -> Result<String, CoreError> {
 }
 
 /// The dialog open over the pages, as JSON (`content::Content::dialog_view`): null, or
-/// `{kind: "PickPlaylist", rows, empty}` (the playlists `query` finds) or `{kind:
-/// "NewPlaylist"}`. Read again on `Event::Content`; its rows' acts go to `content_act`.
+/// `{kind: "PickPlaylist", rows, empty}` (the playlists `query` finds), `{kind:
+/// "NewPlaylist"}` or `{kind: "Confirm", title, body, ok, name, act}`. Read again on
+/// `Event::Content`; its rows' acts go to `content_act`.
 #[uniffi::export]
 pub fn dialog(query: String) -> Result<String, CoreError> {
     Ok(core()?.content.lock().unwrap().dialog_view(&query).to_string())
+}
+
+/// Settings, as JSON (`settings::view`): the list of categories (`tab` none), one
+/// category's sections and rows, or what `query` finds in all of them.
+#[uniffi::export]
+pub fn settings_view(tab: Option<String>, query: String) -> Result<String, CoreError> {
+    let core = core()?;
+    let mut content = core.content.lock().unwrap();
+    let mut s = crate::settings::Sources { play: &core.play, audio: &core.audio, backend: &core.backend, content: &mut content };
+    Ok(crate::settings::view(tab.as_deref(), &query, &mut s).to_string())
+}
+
+/// A setting changed: the row's `key` and its new value, as JSON (`true`, `"quiet"`, `40`,
+/// or a pill's act). What's left for the app comes back: `{copy, toast, restart}`.
+#[uniffi::export]
+pub fn settings_set(key: String, value: String) -> Result<String, CoreError> {
+    let core = core()?;
+    log::info!("setting: {key} = {}", &value[..value.floor_char_boundary(40)]);
+    let value: serde_json::Value = serde_json::from_str(&value).map_err(anyhow::Error::from)?;
+    let out = {
+        let mut content = core.content.lock().unwrap();
+        let mut s = crate::settings::Sources { play: &core.play, audio: &core.audio, backend: &core.backend, content: &mut content };
+        crate::settings::set(&key, &value, &mut s)?
+    };
+    Ok(out.to_string())
 }
 
 /// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from

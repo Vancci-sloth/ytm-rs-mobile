@@ -273,7 +273,7 @@ fn coverage(polys: &[Vec<[f32; 2]>], w: usize, h: usize) -> Vec<f32> {
 }
 
 /// `px` wide and tall, the path fitted inside and centred.
-fn rasterize(icon: &crate::preset::VectorIcon, px: usize) -> ColorImage {
+pub fn rasterize(icon: &crate::preset::VectorIcon, px: usize) -> ColorImage {
     let [vw, vh] = icon.view;
     let [ox, oy] = icon.origin;
     let scale = px as f32 / vw.max(vh).max(1.0);

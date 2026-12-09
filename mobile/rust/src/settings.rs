@@ -1,0 +1,828 @@
+//! Settings (`ui::pages::settings_*`), as a phone shows them: the categories, a page of
+//! sections and rows for each, and Settings' search, all worked out here for the app to
+//! draw (docs/mobile/ui-spec.md §4). The rows are the desktop's, with its strings, keys
+//! and defaults, less what a phone hasn't (a tray, a title bar, global shortcuts…).
+//!
+//! What's kept is kept as the desktop keeps it in app.ron: under the same keys, a flag as
+//! "1" or "0", in `settings.json`. The player's own settings stay in its `player.json`,
+//! and Themes and Appearance in `look.json` (`look.rs`).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde_json::{Value, json};
+
+use crate::api::{Event, emit};
+use crate::audio::stereo::{self, Crossfeed};
+use crate::audio::{AudioHandle, Normalize};
+use crate::backend::Backend;
+use crate::content::Content;
+use crate::nav::{LibTab, Page, START_PAGES};
+use crate::play::Play;
+use crate::proxy::{self, Setting};
+use crate::tr;
+
+// ---- What's kept ----
+
+static KEPT: Mutex<Option<BTreeMap<String, String>>> = Mutex::new(None);
+
+fn file() -> PathBuf {
+    crate::data_dir().join("settings.json")
+}
+
+fn kept<R>(f: impl FnOnce(&mut BTreeMap<String, String>) -> R) -> R {
+    let mut kept = KEPT.lock().unwrap();
+    let map = kept.get_or_insert_with(|| std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default());
+    f(map)
+}
+
+/// A setting as kept, under the desktop's key.
+pub(crate) fn get(key: &str) -> Option<String> {
+    kept(|m| m.get(key).cloned())
+}
+
+/// A switch: on when kept as "1", `default` when never changed.
+pub(crate) fn flag(key: &str, default: bool) -> bool {
+    get(key).map_or(default, |v| v == "1")
+}
+
+fn put(key: &str, value: impl Into<String>) {
+    kept(|m| {
+        m.insert(key.to_owned(), value.into());
+        match serde_json::to_string(m) {
+            Ok(text) => {
+                if let Err(e) = std::fs::write(file(), text) {
+                    log::warn!("couldn't keep the settings: {e}");
+                }
+            }
+            Err(e) => log::warn!("couldn't keep the settings: {e}"),
+        }
+    });
+}
+
+fn put_flag(key: &str, on: bool) {
+    put(key, if on { "1" } else { "0" });
+}
+
+/// The interface language picked (`language`): None for the system's.
+pub(crate) fn language() -> Option<String> {
+    get("language").filter(|l| !l.is_empty())
+}
+
+fn normalize() -> Normalize {
+    get("normalize").map_or_else(Normalize::default, |v| Normalize::from_key(&v))
+}
+
+fn stereo() -> stereo::Settings {
+    stereo::Settings {
+        crossfeed: get("crossfeed").map(|v| Crossfeed::from_key(&v)).unwrap_or_default(),
+        mono: flag("mono", false),
+        balance: get("balance").and_then(|v| v.parse::<i8>().ok()).unwrap_or(0).clamp(-100, 100),
+    }
+}
+
+pub(crate) fn locale() -> crate::locale::Locale {
+    crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref())
+}
+
+/// Settings › Content › Show podcasts.
+pub(crate) fn podcasts() -> bool {
+    flag("podcasts", false)
+}
+
+/// Settings › Content › Use YouTube's Restricted Mode (only with explicit songs hidden).
+pub(crate) fn restricted_mode() -> bool {
+    flag("restricted_mode", false)
+}
+
+/// What the desktop sets as its window opens (`App::new`), from what's kept.
+pub(crate) fn apply_at_start(audio: &AudioHandle, backend: &Backend) {
+    audio.set_normalize(normalize());
+    audio.set_pause_fade(flag("pause_fade", true));
+    audio.set_skip_silence(flag("skip_silence", false));
+    audio.set_stereo(stereo());
+    backend.set_high_quality(flag("high_quality", true));
+    backend.set_locale(locale());
+    crate::ytm::set_podcasts(podcasts());
+}
+
+// ---- What isn't kept ----
+
+/// How big the cache is (`cache::Storage`).
+#[derive(Clone, Copy, Default)]
+enum Cache {
+    #[default]
+    Unknown,
+    Measuring,
+    Known(u64),
+    Clearing,
+}
+
+#[derive(Default)]
+struct Passing {
+    cache: Cache,
+    /// Settings › Network › Proxy as shown: the one saved, or Custom while its address is
+    /// typed.
+    proxy_mode: Option<Setting>,
+    /// The custom address, as saved or typed.
+    proxy_url: Option<String>,
+    proxy_saved: Option<Setting>,
+    proxy_error: Option<String>,
+    /// Test connection: checking (None), or what it found.
+    proxy_test: Option<Option<String>>,
+}
+
+static PASSING: Mutex<Option<Passing>> = Mutex::new(None);
+
+fn passing<R>(f: impl FnOnce(&mut Passing) -> R) -> R {
+    f(PASSING.lock().unwrap().get_or_insert_with(Passing::default))
+}
+
+/// The app reads Settings again: something changed that it didn't ask for (the cache
+/// measured, a test done).
+fn changed() {
+    emit(Event::Player { json: json!({ "type": "Settings" }).to_string() });
+}
+
+// ---- The categories ----
+
+/// The categories a phone has (`pages::SettingsTab`), in the desktop's order. Mini
+/// player, Discord and Keyboard shortcuts are the desktop's alone; the rest come with
+/// their features (docs/mobile/PLAN.md).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Tab {
+    Playback,
+    Sound,
+    Videos,
+    Content,
+    Account,
+    General,
+    Advanced,
+    About,
+}
+
+impl Tab {
+    const ALL: [Self; 8] = [Self::Playback, Self::Sound, Self::Videos, Self::Content, Self::Account, Self::General, Self::Advanced, Self::About];
+
+    fn groups() -> [(&'static str, &'static [Self]); 3] {
+        use Tab::*;
+        [
+            (tr!("settings-group-listening"), &[Playback, Sound, Videos, Content]),
+            (tr!("settings-group-accounts"), &[Account]),
+            (tr!("settings-group-app"), &[General, Advanced, About]),
+        ]
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Playback => "Playback",
+            Self::Sound => "Sound",
+            Self::Videos => "Videos",
+            Self::Content => "Content",
+            Self::Account => "Account",
+            Self::General => "General",
+            Self::Advanced => "Advanced",
+            Self::About => "About",
+        }
+    }
+
+    pub(crate) fn of(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.id() == id)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Playback => tr!("settings-playback"),
+            Self::Sound => tr!("settings-sound"),
+            Self::Videos => tr!("settings-music-videos"),
+            Self::Content => tr!("settings-content-and-ratings"),
+            Self::Account => tr!("settings-account"),
+            Self::General => tr!("settings-general"),
+            Self::Advanced => tr!("settings-advanced"),
+            Self::About => tr!("settings-about"),
+        }
+    }
+
+    /// A glyph of the icon font by its name, or a Lucide outline the font hasn't got.
+    fn icon(self) -> Value {
+        use crate::theme::lucide;
+        match self {
+            Self::Playback => json!({ "glyph": "PLAY" }),
+            Self::Sound => json!({ "glyph": "VOLUME_2" }),
+            Self::Videos => json!({ "path": lucide::CLAPPERBOARD }),
+            Self::Content => json!({ "path": lucide::SHIELD }),
+            Self::Account => json!({ "glyph": "CIRCLE_USER" }),
+            Self::General => json!({ "glyph": "SETTINGS" }),
+            Self::Advanced => json!({ "path": lucide::WRENCH }),
+            Self::About => json!({ "path": lucide::INFO }),
+        }
+    }
+}
+
+// ---- Rows and sections ----
+
+/// A row (`setting_row`): its title and what it does, and its control.
+struct Row {
+    key: String,
+    title: String,
+    desc: Option<String>,
+    enabled: bool,
+    control: Value,
+}
+
+fn row(key: &str, title: &str, desc: Option<&str>, control: Value) -> Row {
+    Row { key: key.to_owned(), title: title.to_owned(), desc: desc.map(str::to_owned), enabled: true, control }
+}
+
+impl Row {
+    /// Faded, and its control can't be used (`add_enabled_ui(false)`).
+    fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
+    }
+
+    fn json(&self) -> Value {
+        json!({ "key": self.key, "title": self.title, "desc": self.desc, "enabled": self.enabled, "control": self.control })
+    }
+}
+
+fn toggle(on: bool) -> Value {
+    json!({ "kind": "toggle", "on": on })
+}
+
+/// A dropdown `width` wide, its options as (value, label).
+fn choice(value: &str, options: Vec<(String, String)>, width: u32) -> Value {
+    let label = options.iter().find(|(v, _)| v == value).map(|(_, l)| l.clone()).unwrap_or_default();
+    let options: Vec<Value> = options.into_iter().map(|(v, l)| json!({ "value": v, "label": l })).collect();
+    json!({ "kind": "choice", "value": value, "label": label, "options": options, "width": width })
+}
+
+/// A step slider (`step_slider_home`): `labels` names the value, the low end and the high.
+fn slider(v: f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, text: impl Fn(f32) -> String) -> Value {
+    json!({
+        "kind": "slider", "value": v, "min": lo, "max": hi, "step": step, "fillFrom": fill_from, "home": home,
+        "label": text(v), "lo": text(lo), "hi": text(hi),
+        // Each step's label, for the value shown while dragging.
+        "labels": steps(lo, hi, step).map(&text).collect::<Vec<_>>(),
+    })
+}
+
+fn steps(lo: f32, hi: f32, step: f32) -> impl Iterator<Item = f32> {
+    let n = ((hi - lo) / step).round() as usize;
+    (0..=n).map(move |i| lo + i as f32 * step)
+}
+
+/// Pills (`widgets::pill`): each `{label, glyph, primary, act}`, its act sent as this
+/// row's value.
+fn pill(label: &str, glyph: Option<&str>, primary: bool, act: &str) -> Value {
+    json!({ "label": label, "glyph": glyph, "primary": primary, "act": act })
+}
+
+fn pills(pills: Vec<Value>) -> Value {
+    json!({ "kind": "pills", "pills": pills })
+}
+
+fn none() -> Value {
+    json!({ "kind": "none" })
+}
+
+fn busy() -> Value {
+    json!({ "kind": "busy" })
+}
+
+/// A section (`settings_section`): a heading, maybe a note under it, a card of rows, and
+/// maybe a line under the card.
+struct Section {
+    title: String,
+    note: Option<String>,
+    rows: Vec<Row>,
+    below: Option<String>,
+}
+
+fn section(title: &str, rows: Vec<Row>) -> Section {
+    Section { title: title.to_owned(), note: None, rows, below: None }
+}
+
+/// What the rows read besides what's kept.
+pub(crate) struct Sources<'a> {
+    pub play: &'a Play,
+    pub audio: &'a AudioHandle,
+    pub backend: &'a Backend,
+    pub content: &'a mut Content,
+}
+
+fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
+    match tab {
+        Tab::Playback => vec![playback(s)],
+        Tab::Sound => vec![sound(s)],
+        Tab::Videos => vec![videos(s)],
+        Tab::Content => content(s),
+        Tab::Account => vec![account(s)],
+        Tab::General => general(),
+        Tab::Advanced => advanced(s),
+        Tab::About => vec![about()],
+    }
+}
+
+fn player_settings(s: &Sources) -> crate::player::Settings {
+    s.play.with(|p| p.settings.clone())
+}
+
+/// Settings › Playback (`settings_playback`).
+fn playback(s: &Sources) -> Section {
+    let p = player_settings(s);
+    let mut rows = vec![
+        row("autoplay", tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), toggle(p.autoplay)),
+        row("pick_up_queue", tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), toggle(p.pick_up_queue)),
+        row("resume_on_open", tr!("settings-resume-on-open"), Some(tr!("settings-resume-on-open-desc")), toggle(flag("resume_on_open", false))),
+        row("smart_shuffle", tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), toggle(p.smart_shuffle)),
+        // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
+        row("gapless", tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), toggle(!p.crossfade && p.gapless)).enabled(!p.crossfade),
+        row("crossfade", tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), toggle(p.crossfade)),
+    ];
+    if p.crossfade {
+        let max = crate::player::CROSSFADE_MAX as f32;
+        rows.push(row("crossfade_secs", tr!("settings-crossfade-length"), None, slider(p.crossfade_secs as f32, (1.0, max, 1.0), None, None, |v| format!("{v} s"))));
+        rows.push(row("crossfade_skips", tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), toggle(p.crossfade_skips)));
+    }
+    rows.push(row("skip_silence", tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), toggle(flag("skip_silence", false))));
+    rows.push(row("keep_screen_on", tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), toggle(flag("keep_screen_on", false))));
+    section(tr!("settings-playback"), rows)
+}
+
+/// Settings › Sound (`settings_sound`). Play on and Find speakers on your network come
+/// with Cast and AirPlay (milestone 10); a phone's volume is the phone's, so there's no
+/// Logarithmic volume.
+fn sound(s: &Sources) -> Section {
+    let level = normalize();
+    let what = match level {
+        Normalize::Off => tr!("settings-normalization-off-desc"),
+        Normalize::Normal => tr!("settings-normalization-normal-desc"),
+        Normalize::Quiet => tr!("settings-normalization-quiet-desc"),
+    };
+    // While a song plays, what it does to this one (`shell::normalization_note`).
+    let note = (level != Normalize::Off && s.play.has_current()).then(|| match s.audio.normalization() {
+        None => tr!("settings-normalization-song-no-figure").to_owned(),
+        Some(db) if db.abs() < 0.05 => tr!("settings-normalization-song-level").to_owned(),
+        Some(db) => {
+            let by = format!("{:.1}", db.abs());
+            if db > 0.0 { tr!("settings-normalization-song-up", db = by) } else { tr!("settings-normalization-song-down", db = by) }
+        }
+    });
+    let desc = note.map_or_else(|| what.to_owned(), |n| format!("{what} {n}"));
+    let levels = Normalize::ALL.iter().map(|l| (l.key().to_owned(), l.label().to_owned())).collect();
+    let st = stereo();
+    let crossfeeds = Crossfeed::ALL.iter().map(|c| (c.key().to_owned(), c.label().to_owned())).collect();
+    let shown = if st.mono { Crossfeed::Off } else { st.crossfeed };
+    let side = |v: f32| match v {
+        0.0 => tr!("settings-centre").to_owned(),
+        v if v < 0.0 => format!("L {}", -v),
+        v => format!("R {v}"),
+    };
+    section(
+        tr!("settings-sound"),
+        vec![
+            row("normalize", tr!("settings-volume-normalization"), Some(&desc), choice(level.key(), levels, 120)),
+            row("pause_fade", tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), toggle(flag("pause_fade", true))),
+            row("high_quality", tr!("settings-high-quality-audio"), Some(tr!("settings-high-quality-audio-desc")), toggle(flag("high_quality", true))),
+            // Nothing for it to do on mono: it's off (and shown off) until then.
+            row("crossfeed", tr!("settings-headphone-crossfeed"), Some(tr!("settings-headphone-crossfeed-desc")), choice(shown.key(), crossfeeds, 120)).enabled(!st.mono),
+            row("mono", tr!("settings-mono-audio"), Some(tr!("settings-mono-audio-desc")), toggle(st.mono)),
+            row("balance", tr!("settings-balance"), Some(tr!("settings-balance-desc")), slider(f32::from(st.balance), (-100.0, 100.0, 5.0), Some(0.0), Some(0.0), side)),
+        ],
+    )
+}
+
+/// Settings › Music videos (`settings_videos`): what a phone does so far. Showing videos,
+/// their quality, Ambient light, Animated covers and SponsorBlock come with music videos
+/// (milestone 10).
+fn videos(s: &Sources) -> Section {
+    let p = player_settings(s);
+    section(
+        tr!("settings-music-videos"),
+        vec![
+            row("play_songs", tr!("settings-songs-not-videos"), Some(tr!("settings-songs-not-videos-desc")), toggle(p.play_songs)),
+            row("hide_search_videos", tr!("settings-hide-videos-in-search"), Some(tr!("settings-hide-videos-in-search-desc")), toggle(flag("hide_search_videos", false))),
+        ],
+    )
+}
+
+/// Settings › Content & ratings (`settings_content`). Show comments comes with comments
+/// (milestone 10); of Song ratings, what a phone does so far.
+fn content(s: &Sources) -> Vec<Section> {
+    let p = player_settings(s);
+    let ratings = vec![
+        row("ratings_skip_disliked", tr!("settings-ratings-skip-disliked"), Some(tr!("settings-ratings-skip-disliked-desc")), toggle(flag("ratings_skip_disliked", false))),
+        row("ratings_dislike_notices", tr!("settings-ratings-dislike-notices"), Some(tr!("settings-ratings-dislike-notices-desc")), toggle(flag("ratings_dislike_notices", true))),
+        row("ratings_unlike_notices", tr!("settings-ratings-unlike-notices"), Some(tr!("settings-ratings-unlike-notices-desc")), toggle(flag("ratings_unlike_notices", true))),
+    ];
+    vec![
+        section(
+            tr!("settings-content"),
+            vec![
+                row("hide_explicit", tr!("settings-hide-explicit-songs"), Some(tr!("settings-hide-explicit-songs-desc")), toggle(p.hide_explicit)),
+                row("podcasts", tr!("settings-show-podcasts"), Some(tr!("settings-show-podcasts-desc")), toggle(podcasts())),
+                // Only with hiding on: it's off (and shown off) until then.
+                row("restricted_mode", tr!("settings-use-youtubes-restricted-mode"), Some(tr!("settings-use-youtubes-restricted-mode-desc")), toggle(p.hide_explicit && restricted_mode()))
+                    .enabled(p.hide_explicit),
+            ],
+        ),
+        section(tr!("settings-song-ratings"), ratings),
+    ]
+}
+
+/// Settings › Account (`settings_account`). Switching channels is still to come.
+fn account(s: &Sources) -> Section {
+    let a = s.content.account();
+    let signed_in = a["signedIn"].as_bool().unwrap_or(false);
+    let signing_in = a["signingIn"].as_bool().unwrap_or(false);
+    let mut sec = if signed_in {
+        let name = a["name"].as_str().unwrap_or("YouTube Music");
+        section(
+            tr!("settings-account"),
+            vec![row("account", name, Some(tr!("settings-signed-in-desc-android")), pills(vec![pill(tr!("settings-sign-out"), Some("LOG_OUT"), false, "signOut")]))],
+        )
+    } else {
+        let control = if signing_in { busy() } else { pills(vec![pill(tr!("settings-sign-in-with-google"), Some("CIRCLE_USER"), true, "signIn")]) };
+        section(tr!("settings-account"), vec![row("account", tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), control)])
+    };
+    if signing_in && !signed_in {
+        sec.below = Some(tr!("settings-sign-in-finish").to_owned());
+    }
+    sec
+}
+
+/// Where Settings › General › Open on leads (`start_page_label`).
+fn start_page_label(page: &Page) -> String {
+    match page {
+        Page::Explore => tr!("nav-explore").to_owned(),
+        Page::Library(tab) => tr!("nav-library-section", tab = tab.label()),
+        _ => tr!("settings-home").to_owned(),
+    }
+}
+
+/// Settings › General: Language, Song info and, of Window, Open on.
+fn general() -> Vec<Section> {
+    use crate::i18n;
+    use crate::locale::{COUNTRIES, LANGUAGES};
+    let system = tr!("settings-language-system", language = i18n::name(i18n::resolve(None)));
+    let mut languages = vec![(String::new(), system)];
+    languages.extend(i18n::LANGUAGES.iter().map(|l| (l.locale.to_owned(), i18n::name(l.locale))));
+    let loc = locale();
+    let song_languages = LANGUAGES.iter().map(|l| (l.0.to_owned(), crate::locale::language_label(l))).collect();
+    let countries = COUNTRIES.iter().map(|c| (c.0.to_owned(), i18n::country_name(c.0))).collect();
+    let start = START_PAGES.iter().find(|(k, ..)| Some(*k) == get("start_page").as_deref()).map_or(Page::Home, |(.., p)| p.clone());
+    let pages = START_PAGES
+        .iter()
+        // Podcasts is a Library tab only with Settings › Content › Show podcasts on.
+        .filter(|(_, p)| *p != Page::Library(LibTab::Podcasts) || podcasts() || start == *p)
+        .map(|(k, p)| ((*k).to_owned(), start_page_label(p)))
+        .collect();
+    let start_key = START_PAGES.iter().find(|(.., p)| *p == start).map_or("home", |(k, ..)| k);
+    vec![
+        section(
+            tr!("settings-language"),
+            vec![row("language", tr!("settings-language"), Some(tr!("settings-language-desc")), choice(&language().unwrap_or_default(), languages, 210))],
+        ),
+        section(
+            tr!("settings-song-info"),
+            vec![
+                row("content_language", tr!("settings-song-info-language"), Some(tr!("settings-song-info-language-desc")), choice(loc.hl, song_languages, 210)),
+                row("content_country", tr!("settings-song-info-country"), Some(tr!("settings-song-info-country-desc")), choice(loc.gl, countries, 210)),
+            ],
+        ),
+        section(tr!("settings-window"), vec![row("start_page", tr!("settings-open-on"), Some(tr!("settings-open-on-desc")), choice(start_key, pages, 200))]),
+    ]
+}
+
+fn proxy_key(s: &Setting) -> &'static str {
+    match s {
+        Setting::System => "system",
+        Setting::Off => "off",
+        Setting::Custom(_) => "custom",
+    }
+}
+
+/// Settings › Advanced: of it, Network and Storage (the rest is how the desktop's window
+/// is drawn).
+fn advanced(s: &Sources) -> Vec<Section> {
+    let p = player_settings(s);
+    let (mode, url, saved, error, test) = passing(|ps| {
+        let saved = ps.proxy_saved.get_or_insert_with(|| proxy::active().clone()).clone();
+        let mode = ps.proxy_mode.clone().unwrap_or_else(|| saved.clone());
+        let url = ps.proxy_url.get_or_insert_with(|| if let Setting::Custom(u) = &saved { u.clone() } else { String::new() }).clone();
+        (mode, url, saved, ps.proxy_error.clone(), ps.proxy_test.clone())
+    });
+    let modes = [Setting::System, Setting::Off, Setting::Custom(String::new())].iter().map(|m| (proxy_key(m).to_owned(), m.label().to_owned())).collect();
+    let mut net = section(
+        tr!("settings-network"),
+        vec![
+            row("backup_stream", tr!("settings-backup-stream"), Some(tr!("settings-backup-stream-desc")), toggle(p.backup_stream)),
+            row("proxy", tr!("settings-proxy"), Some(tr!("settings-proxy-desc")), choice(proxy_key(&mode), modes, 220)),
+        ],
+    );
+    match &mode {
+        Setting::System => {
+            let desc = match proxy::system() {
+                Some(p) => tr!("settings-proxy-environment-sets", proxy = proxy::redact(&p)),
+                None => tr!("settings-proxy-environment-none").to_owned(),
+            };
+            net.rows.push(row("system_proxy", tr!("settings-system-proxy"), Some(&desc), none()));
+        }
+        // The address, Save and its note, across the card (`text_field`).
+        Setting::Custom(_) => {
+            let done = saved == Setting::Custom(url.trim().to_owned());
+            net.rows.push(row(
+                "proxy_url",
+                tr!("settings-proxy-address"),
+                None,
+                json!({
+                    "kind": "field", "label": tr!("settings-address"), "value": url,
+                    "hint": "http://127.0.0.1:8080 or socks5://user:pass@host:1080",
+                    "save": { "label": if done { tr!("settings-saved") } else { tr!("settings-save") }, "primary": !done },
+                    "note": tr!("settings-proxy-password-note-system"),
+                }),
+            ));
+        }
+        Setting::Off => {}
+    }
+    if let Some(e) = error {
+        net.rows.push(row("proxy_error", &e, None, json!({ "kind": "error" })));
+    }
+    let (desc, control) = match &test {
+        Some(None) => (tr!("settings-checking").to_owned(), busy()),
+        Some(Some(msg)) => (msg.clone(), pills(vec![pill(tr!("settings-test"), None, false, "test")])),
+        None => (tr!("settings-proxy-test-desc").to_owned(), pills(vec![pill(tr!("settings-test"), None, false, "test")])),
+    };
+    net.rows.push(row("proxy_test", tr!("settings-test-connection"), Some(&desc), control));
+    let cache = passing(|ps| ps.cache);
+    if matches!(cache, Cache::Unknown) {
+        measure_cache(s.backend);
+    }
+    let desc = match cache {
+        Cache::Clearing => tr!("settings-clearing").to_owned(),
+        Cache::Known(n) => crate::cache::size_text(n),
+        Cache::Unknown | Cache::Measuring => tr!("settings-measuring").to_owned(),
+    };
+    let storage = section(tr!("settings-storage"), vec![row("cache", tr!("settings-cache"), Some(&desc), pills(vec![pill(tr!("settings-clear-cache"), None, false, "clear")]))]);
+    vec![net, storage]
+}
+
+fn measure_cache(backend: &Backend) {
+    passing(|ps| ps.cache = Cache::Measuring);
+    let dir = backend.data_dir().to_owned();
+    std::thread::spawn(move || {
+        let n = crate::cache::size(&dir);
+        passing(|ps| {
+            if matches!(ps.cache, Cache::Measuring) {
+                ps.cache = Cache::Known(n);
+            }
+        });
+        changed();
+    });
+}
+
+/// Clear the cache (the confirm dialog's Clear): the toast says what it freed.
+pub(crate) fn clear_cache(backend: &Backend) {
+    passing(|ps| ps.cache = Cache::Clearing);
+    changed();
+    let dir = backend.data_dir().to_owned();
+    std::thread::spawn(move || {
+        let freed = crate::cache::clear(&dir, true);
+        passing(|ps| ps.cache = Cache::Unknown);
+        emit(Event::Player { json: json!({ "type": "Toast", "text": tr!("settings-cache-cleared", size = crate::cache::size_text(freed)) }).to_string() });
+        changed();
+    });
+}
+
+/// The cache's size as last measured, for the dialog asking to clear it.
+pub(crate) fn cache_known() -> Option<u64> {
+    passing(|ps| if let Cache::Known(n) = ps.cache { Some(n) } else { None })
+}
+
+/// Settings › About (`settings_about`): the version, and the credits. There are no log
+/// files to open: Android keeps the app's log.
+fn about() -> Section {
+    let version = crate::update::build_version();
+    let mut rows = vec![row("version", &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), pills(vec![pill(tr!("settings-copy"), Some("COPY"), false, "copy")]))];
+    for (title, desc) in [
+        (tr!("settings-lyrics"), tr!("settings-about-lyrics-sources")),
+        (tr!("settings-themes"), tr!("settings-about-themes-credit")),
+        (tr!("settings-background"), tr!("settings-about-background-credit")),
+        (tr!("settings-fonts-and-icons"), tr!("settings-about-fonts-credit")),
+    ] {
+        rows.push(row("credit", title, Some(desc), none()));
+    }
+    section(tr!("settings-about"), rows)
+}
+
+/// Why a restart is needed to apply what's picked (`restart_reasons`): the language, and
+/// the proxy.
+fn restart_reasons() -> Vec<&'static str> {
+    let mut reasons = Vec::new();
+    if crate::i18n::resolve(language().as_deref()) != crate::i18n::current() {
+        reasons.push(tr!("settings-language-restart-desc"));
+    }
+    if passing(|ps| ps.proxy_saved.clone()).is_some_and(|s| s != *proxy::active()) {
+        reasons.push(tr!("settings-proxy-restart-desc"));
+    }
+    reasons
+}
+
+fn sections_json(tab: Tab, sections: &[Section], searching: bool) -> Vec<Value> {
+    sections
+        .iter()
+        .enumerate()
+        .map(|(i, sec)| {
+            // The tab's own first section is named by the header already (`section_label`).
+            let heading = !sec.title.is_empty() && !(i == 0 && sec.title == tab.label() && !searching);
+            let value = (searching && sec.title != tab.label()).then(|| tab.label());
+            json!({
+                "title": sec.title, "heading": heading, "value": value, "note": sec.note,
+                "rows": sec.rows.iter().map(Row::json).collect::<Vec<_>>(),
+                "below": sec.below,
+            })
+        })
+        .collect()
+}
+
+/// Settings as the app shows it: the categories, `tab`'s page, or what `query` finds in
+/// all of them (`settings_body`).
+pub(crate) fn view(tab: Option<&str>, query: &str, s: &mut Sources) -> Value {
+    let restart = restart_reasons();
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    if !words.is_empty() {
+        let mut found = Vec::new();
+        for tab in Tab::ALL {
+            let mut sections = pages_of(tab, s);
+            for sec in &mut sections {
+                let title = sec.title.clone();
+                sec.rows.retain(|r| crate::find::words_match(&words, &title, &format!("{} {}", r.title, r.desc.as_deref().unwrap_or(""))));
+            }
+            sections.retain(|sec| !sec.rows.is_empty());
+            found.extend(sections_json(tab, &sections, true));
+        }
+        let none = tr!("settings-no-match", query = query.trim());
+        return json!({ "kind": "search", "sections": found, "restart": restart, "noMatch": none });
+    }
+    match tab.and_then(Tab::of) {
+        Some(tab) => json!({ "kind": "page", "tab": tab.id(), "title": tab.label(), "sections": sections_json(tab, &pages_of(tab, s), false), "restart": restart }),
+        None => {
+            let groups: Vec<Value> = Tab::groups()
+                .iter()
+                .map(|(title, tabs)| json!({ "title": title, "tabs": tabs.iter().map(|t| json!({ "id": t.id(), "label": t.label(), "icon": t.icon() })).collect::<Vec<_>>() }))
+                .collect();
+            json!({ "kind": "list", "groups": groups, "restart": restart })
+        }
+    }
+}
+
+/// The page's name, for the header: a category's, or Settings' own.
+pub(crate) fn title(tab: Option<&str>) -> &'static str {
+    tab.and_then(Tab::of).map_or(tr!("settings-title"), Tab::label)
+}
+
+fn player_setting(play: &Play, key: &str, value: Value) -> anyhow::Result<()> {
+    play.command(&json!({ "type": "Settings", key: value }).to_string())
+}
+
+/// A row's control changed (`key`, as the view names it, and its new `value`). What the
+/// app's left to do comes back: `{copy}` (put on the clipboard), `{toast}`, `{restart}`.
+pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<Value> {
+    let on = value.as_bool().unwrap_or(false);
+    let text = value.as_str().unwrap_or_default();
+    let mut out = json!({});
+    match key {
+        // The player's own, kept with it (`play.rs`).
+        "autoplay" => player_setting(s.play, "autoplay", value.clone())?,
+        "pick_up_queue" => player_setting(s.play, "pickUpQueue", value.clone())?,
+        "smart_shuffle" => player_setting(s.play, "smartShuffle", value.clone())?,
+        "gapless" => player_setting(s.play, "gapless", value.clone())?,
+        "crossfade" => player_setting(s.play, "crossfade", value.clone())?,
+        "crossfade_secs" => player_setting(s.play, "crossfadeSecs", json!(value.as_f64().unwrap_or(5.0).round() as u64))?,
+        "crossfade_skips" => player_setting(s.play, "crossfadeSkips", value.clone())?,
+        "play_songs" => player_setting(s.play, "playSongs", value.clone())?,
+        "backup_stream" => player_setting(s.play, "backupStream", value.clone())?,
+        // With Restricted Mode as it's set (`play.rs`).
+        "hide_explicit" => player_setting(s.play, "hideExplicit", value.clone())?,
+        "restricted_mode" => {
+            put_flag(key, on);
+            s.backend.set_hide_explicit(player_settings(s).hide_explicit, on);
+        }
+        "resume_on_open" | "hide_search_videos" | "ratings_skip_disliked" | "ratings_dislike_notices" | "ratings_unlike_notices" => put_flag(key, on),
+        "keep_screen_on" => {
+            put_flag(key, on);
+            // How the player stands says whether the screen stays on.
+            s.play.with(|_| ());
+        }
+        "skip_silence" => {
+            put_flag(key, on);
+            s.audio.set_skip_silence(on);
+        }
+        "pause_fade" => {
+            put_flag(key, on);
+            s.audio.set_pause_fade(on);
+        }
+        "high_quality" => {
+            put_flag(key, on);
+            s.backend.set_high_quality(on);
+        }
+        "normalize" => {
+            let level = Normalize::from_key(text);
+            put(key, level.key());
+            s.audio.set_normalize(level);
+        }
+        "crossfeed" | "mono" | "balance" => {
+            match key {
+                "crossfeed" => put(key, Crossfeed::from_key(text).key()),
+                "mono" => put_flag(key, on),
+                _ => put(key, ((value.as_f64().unwrap_or(0.0) / 5.0).round() * 5.0).clamp(-100.0, 100.0).to_string()),
+            }
+            s.audio.set_stereo(stereo());
+        }
+        "podcasts" => {
+            put_flag(key, on);
+            crate::ytm::set_podcasts(on);
+            s.content.podcasts_changed();
+        }
+        "language" => put(key, text),
+        "content_language" | "content_country" => {
+            put(key, text);
+            s.backend.set_locale(locale());
+            s.content.locale_changed();
+        }
+        "start_page" => put(key, text),
+        "proxy" => {
+            let picked = match text {
+                "off" => Setting::Off,
+                "custom" => Setting::Custom(String::new()),
+                _ => Setting::System,
+            };
+            passing(|ps| {
+                ps.proxy_error = None;
+                ps.proxy_test = None;
+                ps.proxy_mode = Some(picked.clone());
+            });
+            // System and Off take effect as picked; a custom address once it's saved.
+            if !matches!(picked, Setting::Custom(_)) {
+                save_proxy(s.backend, picked);
+            }
+        }
+        "proxy_url" => passing(|ps| ps.proxy_url = Some(text.to_owned())),
+        "proxy_url_save" => {
+            let url = passing(|ps| ps.proxy_url.clone().unwrap_or_default());
+            save_proxy(s.backend, Setting::Custom(url.trim().to_owned()));
+        }
+        "proxy_test" => test_proxy(s.backend),
+        "cache" => s.content.ask_clear_cache(),
+        "version" => {
+            out["copy"] = json!(crate::update::build_version());
+            out["toast"] = json!(tr!("settings-version-copied"));
+        }
+        "account" => match text {
+            "signOut" => {
+                s.content.act(&json!({ "type": "SignOut" }).to_string(), s.play)?;
+            }
+            _ => {
+                s.content.act(&json!({ "type": "SignIn" }).to_string(), s.play)?;
+            }
+        },
+        "restart" => {
+            s.play.save();
+            out["restart"] = json!(true);
+        }
+        other => anyhow::bail!("unknown setting {other}"),
+    }
+    Ok(out)
+}
+
+fn save_proxy(backend: &Backend, s: Setting) {
+    let result = proxy::save(backend.data_dir(), &s);
+    passing(|ps| match result {
+        Ok(()) => {
+            ps.proxy_saved = Some(s);
+            ps.proxy_error = None;
+        }
+        Err(e) => ps.proxy_error = Some(format!("{e:#}")),
+    });
+}
+
+/// Test connection (`network`): through the proxy shown, the custom one as typed.
+fn test_proxy(backend: &Backend) {
+    let s = passing(|ps| {
+        ps.proxy_test = Some(None);
+        match ps.proxy_mode.clone().unwrap_or_else(|| proxy::active().clone()) {
+            Setting::Custom(_) => Setting::Custom(ps.proxy_url.clone().unwrap_or_default().trim().to_owned()),
+            other => other,
+        }
+    });
+    backend.spawn(async move {
+        let msg = match proxy::test(&s).await {
+            Ok(t) => tr!("settings-test-working", ms = t.as_millis() as u64),
+            Err(e) => tr!("settings-test-failed", error = format!("{e:#}")),
+        };
+        passing(|ps| ps.proxy_test = Some(Some(msg)));
+        changed();
+    });
+}

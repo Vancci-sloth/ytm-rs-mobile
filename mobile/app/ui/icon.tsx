@@ -9,6 +9,7 @@ export const I = {
   LIBRARY: '\u{e100}',
   USERS: '\u{e1a4}',
   SETTINGS: '\u{e154}',
+  VOLUME_2: '\u{e1ab}',
   CIRCLE_USER: '\u{e461}',
   USER: '\u{e19f}',
   SEARCH: '\u{e151}',

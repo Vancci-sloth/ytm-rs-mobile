@@ -108,6 +108,10 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.themeList()
     }
 
+    Function("iconPng") { path: String, px: Int ->
+      uniffi.ytm_mobile.iconPng(path, px.toUInt())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
+    }
+
     Function("themeCover") { id: String ->
       uniffi.ytm_mobile.themeCover(id)?.let { "data:image/jpeg;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
     }
@@ -138,6 +142,41 @@ class YtmCoreModule : Module() {
 
     Function("menu") { json: String ->
       uniffi.ytm_mobile.menu(json)
+    }
+
+    Function("settingsView") { tab: String?, query: String ->
+      uniffi.ytm_mobile.settingsView(tab, query)
+    }
+
+    Function("settingsSet") { key: String, value: String ->
+      uniffi.ytm_mobile.settingsSet(key, value)
+    }
+
+    // Settings › Playback › Keep screen on, while playing (the desktop's `awake`).
+    Function("keepScreenOn") { on: Boolean ->
+      val activity = appContext.currentActivity ?: return@Function
+      activity.runOnUiThread {
+        if (on) {
+          activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+          activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+      }
+    }
+
+    // Settings' Restart to apply (a language, a proxy): the app starts again, as the
+    // desktop's does, its session kept first.
+    Function("restart") {
+      val context = appContext.reactContext ?: return@Function null
+      uniffi.ytm_mobile.savePlayer()
+      val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return@Function null
+      launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+      val pending = android.app.PendingIntent.getActivity(context, 0, launch, android.app.PendingIntent.FLAG_CANCEL_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+      val alarms = context.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager
+      alarms.set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 300, pending)
+      context.stopService(android.content.Intent(context, PlaybackService::class.java))
+      Runtime.getRuntime().exit(0)
+      null
     }
 
     // Copy link: the desktop puts it on the clipboard, and so does the phone.

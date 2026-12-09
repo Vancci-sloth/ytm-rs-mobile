@@ -1,7 +1,7 @@
 //! The app's frame, as the desktop window keeps it (`ui::App::go`, `nav_back`): the page
 //! shown and the way back to it (`crate::nav`), Settings open over it, and Now playing
-//! with its tab. What's kept across launches (the page to open on, whether Now playing
-//! shows just the artwork) goes in `shell.json`, as the desktop's in app.ron.
+//! with its tab. What's kept across launches (whether Now playing shows just the artwork,
+//! the time shown) goes in `shell.json`, as the desktop's in app.ron.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,8 @@ use crate::nav::{History, NpTab, Page, opened, start_choice, start_page};
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 struct Kept {
-    /// Settings › General › Window › Open on, by its key (`nav::START_PAGES`).
+    /// Settings › General › Window › Open on, by its key (`nav::START_PAGES`), as it was
+    /// kept before Settings kept it (`settings.rs`).
     start_page: String,
     /// Now playing showed just the artwork.
     np_art: bool,
@@ -24,8 +25,10 @@ struct Kept {
 pub(crate) struct Shell {
     page: Page,
     trail: History,
-    /// Settings, over the page (not a page of the history).
+    /// Settings, over the page (not a page of the history), and the category shown: none
+    /// for the list of them (the desktop's narrow window, `settings_page`).
     settings_open: bool,
+    settings_tab: Option<String>,
     np_open: bool,
     np_tab: NpTab,
     kept: Kept,
@@ -40,13 +43,14 @@ impl Shell {
     pub(crate) fn new(data_dir: &Path, logged_in: bool) -> Self {
         let file = data_dir.join("shell.json");
         let kept: Kept = std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        // Settings › Playback › Show podcasts comes with Settings (docs/mobile/PLAN.md,
-        // milestone 9): off, as the desktop starts.
-        let page = start_page(&start_choice(&kept.start_page), logged_in, false);
+        // Settings › General › Open on, kept here before Settings kept it.
+        let choice = crate::settings::get("start_page").unwrap_or_else(|| kept.start_page.clone());
+        let page = start_page(&start_choice(&choice), logged_in, crate::settings::podcasts());
         Self {
             page,
             trail: History::default(),
             settings_open: false,
+            settings_tab: None,
             np_open: false,
             np_tab: if kept.np_art { NpTab::Art } else { NpTab::Lyrics },
             kept,
@@ -81,6 +85,8 @@ impl Shell {
             "page": self.page,
             "canGoBack": self.trail.can_go_back(),
             "settingsOpen": self.settings_open,
+            "settingsTab": self.settings_tab,
+            "settingsTitle": crate::settings::title(self.settings_tab.as_deref()),
             "npOpen": self.np_open,
             "npTab": self.np_tab,
             "timeLeft": self.kept.time_left,
@@ -102,6 +108,14 @@ impl Shell {
             "Swap" => {
                 self.page = opened(serde_json::from_value(v["page"].clone())?);
                 self.visits += 1;
+            }
+            // Settings at a category (`settings_open`), or at the list of them (null).
+            "SettingsTab" => {
+                self.settings_tab = v["tab"].as_str().map(str::to_owned);
+                if v["open"].as_bool() == Some(true) {
+                    self.np_open = false;
+                    self.settings_open = true;
+                }
             }
             "OpenNowPlaying" => {
                 if current {
@@ -131,6 +145,7 @@ impl Shell {
         self.np_open = false;
         if page == Page::Settings {
             self.settings_open = true;
+            self.settings_tab = None;
             return;
         }
         self.settings_open = false;
@@ -146,6 +161,9 @@ impl Shell {
     fn back(&mut self) -> bool {
         if self.np_open {
             self.np_open = false;
+        } else if self.settings_open && self.settings_tab.is_some() {
+            // A category goes back to the list of them, as its header's back does.
+            self.settings_tab = None;
         } else if self.settings_open {
             self.settings_open = false;
         } else if self.trail.back(&mut self.page) {

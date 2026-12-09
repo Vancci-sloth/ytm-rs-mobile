@@ -13,6 +13,7 @@ use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, Link, ShelfKind, Target, Track, browse_label};
+use crate::find::{theme_match, words_match};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
 
@@ -1809,19 +1810,6 @@ enum TabIcon {
     Path(&'static str),
 }
 
-/// Lucide 0.460's outlines (ISC, as the icon font), as path data in its 24-unit box.
-mod tab_icons {
-    pub const SLIDERS: &str = "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4";
-    pub const CLAPPERBOARD: &str = "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3ZM6.2 5.3l3.1 3.9M12.4 3.4l3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z";
-    pub const SHIELD: &str = "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z";
-    pub const PALETTE: &str = "M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2zM13 6.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M17 10.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M8 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M6 12.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0";
-    pub const PAINTBRUSH: &str = "M14.622 17.897l-10.68-2.913M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0zM9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15";
-    pub const IMAGE: &str = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21";
-    pub const GAMEPAD: &str = "M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z";
-    pub const KEYBOARD: &str = "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
-    pub const WRENCH: &str = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
-    pub const INFO: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 16v-4M12 8h.01";
-}
 
 impl SettingsTab {
     /// In the order they're listed.
@@ -1886,22 +1874,22 @@ impl SettingsTab {
         match self {
             Self::Playback => Glyph(icon::PLAY),
             Self::Sound => Glyph(icon::VOLUME_2),
-            Self::Equalizer => Path(tab_icons::SLIDERS),
+            Self::Equalizer => Path(theme::lucide::SLIDERS),
             Self::Lyrics => Glyph(icon::MIC_VOCAL),
-            Self::Videos => Path(tab_icons::CLAPPERBOARD),
-            Self::Content => Path(tab_icons::SHIELD),
-            Self::Themes => Path(tab_icons::PALETTE),
-            Self::Appearance => Path(tab_icons::PAINTBRUSH),
+            Self::Videos => Path(theme::lucide::CLAPPERBOARD),
+            Self::Content => Path(theme::lucide::SHIELD),
+            Self::Themes => Path(theme::lucide::PALETTE),
+            Self::Appearance => Path(theme::lucide::PAINTBRUSH),
             Self::Mini => Glyph(icon::PICTURE_IN_PICTURE),
-            Self::AppIcon => Path(tab_icons::IMAGE),
+            Self::AppIcon => Path(theme::lucide::IMAGE),
             Self::Account => Glyph(icon::CIRCLE_USER),
             Self::Connections => Glyph(icon::LINK),
-            Self::Discord => Path(tab_icons::GAMEPAD),
+            Self::Discord => Path(theme::lucide::GAMEPAD),
             Self::General => Glyph(icon::SETTINGS),
             Self::Downloads => Glyph(icon::DOWNLOAD),
-            Self::Shortcuts => Path(tab_icons::KEYBOARD),
-            Self::Advanced => Path(tab_icons::WRENCH),
-            Self::About => Path(tab_icons::INFO),
+            Self::Shortcuts => Path(theme::lucide::KEYBOARD),
+            Self::Advanced => Path(theme::lucide::WRENCH),
+            Self::About => Path(theme::lucide::INFO),
         }
     }
 
@@ -1928,45 +1916,6 @@ struct SettingsFilter {
 
 thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
-}
-
-/// Every word is in `text` or the name of its section, as it's spelt there or in either
-/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
-/// lowercase.
-fn words_match(words: &[String], section: &str, text: &str) -> bool {
-    words_in(words, section, text, false)
-}
-
-/// [`words_match`] for a theme's card. Its description is prose, which has a short word
-/// inside a longer one often ("mini" in "Minimal"), so there a short word must be a
-/// whole one.
-fn theme_match(words: &[String], section: &str, text: &str) -> bool {
-    words_in(words, section, text, true)
-}
-
-fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
-    let (section, text) = (section.to_lowercase(), text.to_lowercase());
-    let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
-    words.iter().enumerate().all(|(i, w)| {
-        let (one, last) = (one_spelling(w), i + 1 == words.len());
-        let found = |s: &&String, w: &str| if whole { word_in(s, w, last) } else { s.contains(w) };
-        [&section, &text].iter().any(|s| found(s, w)) || [&section_one, &text_one].iter().any(|s| found(s, &one))
-    })
-}
-
-/// Whether `w` is in `s`, a short word as a whole one there, or with an "s", unless it's
-/// the `last` word, which may be half typed: then as the start of one.
-fn word_in(s: &str, w: &str, last: bool) -> bool {
-    if w.len() > 4 || !w.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return s.contains(w);
-    }
-    s.split(|c: char| !c.is_alphanumeric()).any(|t| if last { t.starts_with(w) } else { t == w || t.strip_suffix('s') == Some(w) })
-}
-
-/// British and American spellings as one, so "centred" finds "Centered" and "color"
-/// finds "Colours".
-fn one_spelling(s: &str) -> String {
-    s.replace("centred", "centered").replace("centre", "center").replace("colour", "color")
 }
 
 pub(super) fn filtering() -> bool {

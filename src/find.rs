@@ -282,6 +282,45 @@ pub fn has_words(text: &str, query: &str) -> bool {
     fold(query).split_whitespace().all(|w| text.contains(w))
 }
 
+/// Settings' search: every word is in `text` or the name of its section, as it's spelt there or in either
+/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
+/// lowercase.
+pub fn words_match(words: &[String], section: &str, text: &str) -> bool {
+    words_in(words, section, text, false)
+}
+
+/// [`words_match`] for a theme's card. Its description is prose, which has a short word
+/// inside a longer one often ("mini" in "Minimal"), so there a short word must be a
+/// whole one.
+pub fn theme_match(words: &[String], section: &str, text: &str) -> bool {
+    words_in(words, section, text, true)
+}
+
+fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
+    let (section, text) = (section.to_lowercase(), text.to_lowercase());
+    let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
+    words.iter().enumerate().all(|(i, w)| {
+        let (one, last) = (one_spelling(w), i + 1 == words.len());
+        let found = |s: &&String, w: &str| if whole { word_in(s, w, last) } else { s.contains(w) };
+        [&section, &text].iter().any(|s| found(s, w)) || [&section_one, &text_one].iter().any(|s| found(s, &one))
+    })
+}
+
+/// Whether `w` is in `s`, a short word as a whole one there, or with an "s", unless it's
+/// the `last` word, which may be half typed: then as the start of one.
+fn word_in(s: &str, w: &str, last: bool) -> bool {
+    if w.len() > 4 || !w.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return s.contains(w);
+    }
+    s.split(|c: char| !c.is_alphanumeric()).any(|t| if last { t.starts_with(w) } else { t == w || t.strip_suffix('s') == Some(w) })
+}
+
+/// British and American spellings as one, so "centred" finds "Centered" and "color"
+/// finds "Colours".
+fn one_spelling(s: &str) -> String {
+    s.replace("centred", "centered").replace("centre", "center").replace("colour", "color")
+}
+
 /// Every word (folded) is somewhere in the song's title, artists or album, accents aside.
 fn matches(t: &Track, words: &[&str]) -> bool {
     let title = fold(&t.title);

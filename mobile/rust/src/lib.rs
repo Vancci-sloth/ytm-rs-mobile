@@ -22,6 +22,7 @@ mod shared {
     pub mod bidi;
     pub mod audio;
     pub mod autostart;
+    pub mod cache;
     pub mod backend;
     pub mod canvas;
     pub mod chromecast;
@@ -72,6 +73,8 @@ mod shared {
         pub mod loader;
         pub mod lyric_prefs;
         pub mod saved;
+        // The icons the icon font hasn't got, drawn as the desktop draws them.
+        pub mod vector;
         /// The desktop's middle-click autoscroll, which a phone hasn't: no scroll is its probe.
         pub mod autoscroll {
             pub(super) fn probing(_: &egui::Context) -> bool {
@@ -104,6 +107,7 @@ mod cast_tls;
 mod content;
 mod look;
 mod play;
+mod settings;
 mod shell;
 #[cfg(target_os = "android")]
 mod stage;

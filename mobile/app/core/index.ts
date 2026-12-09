@@ -33,6 +33,7 @@ export type Track = {
 };
 
 export type PlayerState = {
+  keepScreenOn?: boolean;
   queue: Track[];
   index: number | null;
   generation: number;
@@ -57,6 +58,9 @@ export type Shell = {
   page: Page;
   canGoBack: boolean;
   settingsOpen: boolean;
+  /** The Settings category shown, or null for the list of them; and the header's title. */
+  settingsTab: string | null;
+  settingsTitle: string;
   npOpen: boolean;
   npTab: NpTab;
   timeLeft: boolean;
@@ -92,6 +96,8 @@ const players = new Store<PlayerState | null>(null);
 let shells: Store<Shell>;
 const toasts = new Store<Toast | null>(null);
 const revisions = new Store(0);
+/** Counts what changed in Settings that the app didn't ask for (a measure, a test). */
+const settingsChanges = new Store(0);
 const responses = new Set<(r: any) => void>();
 
 /** Starts the core and listens to it: before anything draws (the look comes from it). */
@@ -102,6 +108,8 @@ export function startCore() {
     if (e.kind === 'player') {
       const p = JSON.parse(e.json);
       if (p.type === 'State') {
+        // Settings › Playback › Keep screen on, while playing.
+        if (!!p.keepScreenOn !== !!players.get()?.keepScreenOn) YtmCore.keepScreenOn(!!p.keepScreenOn);
         players.set(p);
         // No song any more: Now playing has nothing to show (`OpenNowPlaying` needs one).
         if (p.index == null && shells.get().npOpen) shell({ type: 'OpenNowPlaying', open: false });
@@ -112,6 +120,8 @@ export function startCore() {
       } else if (p.type === 'Frame') {
         // The core went to a page itself (a playlist just made).
         shells.set(readShell());
+      } else if (p.type === 'Settings') {
+        settingsChanges.set(settingsChanges.get() + 1);
       } else if (p.type === 'ToastGone') {
         if (toasts.get()?.undo) toasts.set(null);
       }
@@ -141,6 +151,9 @@ export function shell(cmd: object): boolean {
 
 export const go = (page: Page) => shell({ type: 'Go', page });
 
+/** Settings, at a category (or the list of them, `null`). */
+export const openSettings = (tab: string | null) => shell({ type: 'SettingsTab', tab, open: true });
+
 /** Something tapped on a page, as the desktop's `ui::Action` (mobile/rust/src/content.rs). */
 export function act(a: object) {
   const out = JSON.parse(YtmCore.contentAct(JSON.stringify(a)));
@@ -165,6 +178,54 @@ export type MenuItem = { divider: true } | { glyph: string | null; label: string
 
 /** A song's or a card's menu, as the core lists it. */
 export const menuOf = (of: { track: Track; album?: string | null } | { card: Card }): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+
+/** Settings as the core lays it out (mobile/rust/src/settings.rs). */
+export type SettingControl =
+  | { kind: 'toggle'; on: boolean }
+  | { kind: 'choice'; value: string; label: string; options: { value: string; label: string }[]; width: number }
+  | { kind: 'slider'; value: number; min: number; max: number; step: number; fillFrom: number | null; home: number | null; label: string; lo: string; hi: string; labels: string[] }
+  | { kind: 'pills'; pills: { label: string; glyph: string | null; primary: boolean; act: string }[] }
+  | { kind: 'field'; label: string; value: string; hint: string; save: { label: string; primary: boolean }; note: string }
+  | { kind: 'error' }
+  | { kind: 'busy' }
+  | { kind: 'none' };
+export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl };
+export type SettingSection = { title: string; heading: boolean; value: string | null; note: string | null; rows: SettingRow[]; below: string | null };
+export type SettingsTabRow = { id: string; label: string; icon: { glyph: string } | { path: string } };
+export type SettingsView =
+  | { kind: 'list'; groups: { title: string; tabs: SettingsTabRow[] }[]; restart: string[] }
+  | { kind: 'page'; tab: string; title: string; sections: SettingSection[]; restart: string[] }
+  | { kind: 'search'; noMatch: string; sections: SettingSection[]; restart: string[] };
+
+let settingsCache: { key: string; view: SettingsView } | null = null;
+function readSettings(tab: string | null, query: string): SettingsView {
+  const key = `${revisions.get()}/${settingsChanges.get()}/${players.get()?.index ?? ''}/${tab}/${query}`;
+  if (settingsCache?.key !== key) settingsCache = { key, view: JSON.parse(YtmCore.settingsView(tab, query)) };
+  return settingsCache.view;
+}
+const subscribeSettings = (f: () => void) => {
+  const a = revisions.subscribe(f);
+  const b = settingsChanges.subscribe(f);
+  const c = players.subscribe(f);
+  return () => {
+    a();
+    b();
+    c();
+  };
+};
+/** Settings at `tab` (null: the categories), or what `query` finds. */
+export const useSettings = (tab: string | null, query: string) => useSyncExternalStore(subscribeSettings, () => readSettings(tab, query));
+
+/** A setting changed (a row's key, its new value or a pill's act). */
+export function setSetting(key: string, value: unknown) {
+  const out = JSON.parse(YtmCore.settingsSet(key, JSON.stringify(value)));
+  if (out.copy) YtmCore.copy(out.copy);
+  if (out.toast) toasts.set({ text: out.toast, at: Date.now() });
+  if (out.restart) YtmCore.restart();
+  settingsChanges.set(settingsChanges.get() + 1);
+  // What a page shows may have changed with it (Song info, podcasts).
+  shells.set(readShell());
+}
 
 export type PageState = { loading: boolean; failed: boolean; offline: boolean; signedIn: boolean };
 export type Content<T> = { state: PageState; data: T | null; revision: number };
@@ -206,7 +267,11 @@ export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAc
  * "stays" (added here), "off", or "unknown" while YouTube Music is asked. */
 export type PickRow = { id: string; title: string; thumbs: Thumb[]; tick: 'on' | 'stays' | 'off' | 'unknown' };
 /** The dialog open over the pages (mobile/rust/src/content.rs, `dialog_view`). */
-export type Dialog = null | { kind: 'NewPlaylist' } | { kind: 'PickPlaylist'; rows: PickRow[]; empty: boolean };
+export type Dialog =
+  | null
+  | { kind: 'NewPlaylist' }
+  | { kind: 'PickPlaylist'; rows: PickRow[]; empty: boolean }
+  | { kind: 'Confirm'; title: string; body: string; ok: string; name: string; act: object };
 
 let dialogView: { revision: number; query: string; view: Dialog } | null = null;
 function readDialog(query: string): Dialog {

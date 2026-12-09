@@ -1,6 +1,7 @@
 // The dialogs over the pages (`dialogs::show_dialog`), as the core keeps them: Add to
-// playlist, its playlists ticked where the song already is, and New playlist. Each tick
-// applies at once, so Add to playlist has only Done; Back or a tap outside closes either.
+// playlist, its playlists ticked where the song already is; New playlist; and a question
+// to confirm (`dialogs::confirm`: Clear cache). Each tick applies at once, so Add to
+// playlist has only Done; Back or a tap outside closes any of them.
 import { useEffect, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { act, tr, useDialog, type PickRow } from '../core';
@@ -38,8 +39,14 @@ export function DialogLayer() {
     <View style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}>
       <Pressable style={{ position: 'absolute', inset: 0, backgroundColor: t.shade(0.55) }} onPress={close} />
       <View style={{ width: Math.min(440, width - 48), borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, paddingLeft: 26, paddingRight: 26, paddingTop: 24, paddingBottom: 22, elevation: 16 }}>
-        <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: 18 }]}>{tr(d.kind === 'PickPlaylist' ? 'ui-add-playlist' : 'ui-new-playlist')}</Text>
-        {d.kind === 'PickPlaylist' ? <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} /> : <NewPlaylist />}
+        <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: d.kind === 'Confirm' ? 10 : 18 }]}>{d.kind === 'Confirm' ? d.title : tr(d.kind === 'PickPlaylist' ? 'ui-add-playlist' : 'ui-new-playlist')}</Text>
+        {d.kind === 'PickPlaylist' ? (
+          <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />
+        ) : d.kind === 'Confirm' ? (
+          <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} />
+        ) : (
+          <NewPlaylist />
+        )}
       </View>
     </View>
   );
@@ -127,6 +134,26 @@ function Row({ thumbs, glyph, label, tick, onPress }: { thumbs?: Pick<PickRow, '
         </View>
       ) : null}
     </Pressable>
+  );
+}
+
+/** A question (`dialogs::confirm`): what it does, Cancel, and its answer in red. */
+function Confirm({ body, ok, name, act: then }: { body: string; ok: string; name: string; act: object }) {
+  const t = useTheme();
+  return (
+    <>
+      <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{body}</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 22, columnGap: 10 }}>
+        <Pill label={tr('ui-cancel')} onPress={close} />
+        <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={() => act(then)}>
+          {({ pressed }) => (
+            <View style={{ height: 38, borderRadius: 19, paddingHorizontal: 20, justifyContent: 'center', backgroundColor: pressed ? 'rgb(236,56,72)' : 'rgb(214,40,57)' }}>
+              <Text style={[t.font('semibold', 14), { color: '#ffffff' }]}>{ok}</Text>
+            </View>
+          )}
+        </Pressable>
+      </View>
+    </>
   );
 }
 

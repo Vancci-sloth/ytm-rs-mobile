@@ -4,7 +4,7 @@
 // for it.
 import { Image, Pressable, Text, View } from 'react-native';
 import { Triangle } from './shapes';
-import { go, shell, tr, useAccount, useShell, type Page } from '../core';
+import { go, openSettings, shell, tr, useAccount, useShell, type Page } from '../core';
 import { useTheme } from '../theme';
 import { css, lerpColor, parse } from '../theme/color';
 import { I, Icon } from './icon';
@@ -53,7 +53,7 @@ function AccountButton() {
   const r = 18;
   const initial = a.name ? [...a.name][0] : '?';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={tr('settings-account')} onPress={() => go({ kind: 'Settings' })} hitSlop={4} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={tr('settings-account')} onPress={() => openSettings('Account')} hitSlop={4} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
       <View
         style={{
           width: 2 * r,
@@ -83,7 +83,7 @@ export function TopBar() {
   const page = frame.page;
   const logo = t.tokens.preset.app.top_bar ?? {};
   const back = frame.settingsOpen || frame.canGoBack;
-  const title = frame.settingsOpen ? tr('settings-title') : pageTitle(page);
+  const title = frame.settingsOpen ? frame.settingsTitle : pageTitle(page);
   return (
     <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
       {back ? <Button glyph={I.CHEVRON_LEFT} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 8 }} />}

@@ -37,15 +37,18 @@ declare class YtmCoreModule extends NativeModule<Events> {
   setLook(json: string): void;
   /** The themes, as JSON: `[{ id, name, creators, blurb, source, hasCover }]`. */
   themeList(): string;
+  /** A Lucide outline the icon font hasn't got, drawn `px` pixels square in white, as a
+   * `data:` URI to tint. */
+  iconPng(path: string, px: number): string | null;
   /** A theme's cover, as a `data:` URI, or null. */
   themeCover(id: string): string | null;
   /** Reads the phone's accent again (it follows the wallpaper). */
   readSystemAccent(): void;
-  /** The app's frame, as JSON: `{ page, canGoBack, settingsOpen, npOpen, npTab, timeLeft, visits, refreshes }`
+  /** The app's frame, as JSON: `{ page, canGoBack, settingsOpen, settingsTab, settingsTitle, npOpen, npTab, timeLeft, visits, refreshes }`
    * (mobile/rust/src/shell.rs). */
   shell(): string;
   /** Tell the frame something: `{ type: 'Go', page }`, `{ type: 'Back' }`, `{ type: 'OpenNowPlaying', open }`,
-   * `{ type: 'PickNpTab', tab }`, `{ type: 'ToggleTimeLeft' }`. Whether it did something (Back with nowhere to go doesn't). */
+   * `{ type: 'PickNpTab', tab }`, `{ type: 'ToggleTimeLeft' }`, `{ type: 'SettingsTab', tab, open }`. Whether it did something (Back with nowhere to go doesn't). */
   shellCommand(json: string): boolean;
   /** What a page shows now, as JSON `{ state, data, revision }` (mobile/rust/src/content.rs). */
   content(page: string): string;
@@ -53,11 +56,20 @@ declare class YtmCoreModule extends NativeModule<Events> {
   contentAct(json: string): string;
   /** The account, as JSON: `{ signedIn, signingIn, name, avatar, revision }`. */
   account(): string;
-  /** The dialog open over the pages, as JSON: null, or `{ kind, rows, empty }` with the
-   * playlists `query` finds. */
+  /** The dialog open over the pages, as JSON: null, `{ kind: 'PickPlaylist', rows, empty }` with
+   * the playlists `query` finds, `{ kind: 'NewPlaylist' }` or `{ kind: 'Confirm', title, body, ok, name, act }`. */
   dialog(query: string): string;
   /** A song's (`{ track, album }`) or a card's (`{ card }`) menu, as JSON rows. */
   menu(json: string): string;
+  /** Settings, as JSON (mobile/rust/src/settings.rs): the categories (`tab` null), a
+   * category's sections and rows, or what `query` finds in all of them. */
+  settingsView(tab: string | null, query: string): string;
+  /** A row's control changed: its `key` and new value as JSON; answers `{ copy, toast, restart }`. */
+  settingsSet(key: string, value: string): string;
+  /** Keeps the screen on, or lets it go off again. */
+  keepScreenOn(on: boolean): void;
+  /** Starts the app again (Settings' Restart to apply). */
+  restart(): void;
   /** Puts text on the clipboard. */
   copy(text: string): void;
   /** Where the song is, as JSON: `{ pos, total, playing, buffering }`, seconds. */

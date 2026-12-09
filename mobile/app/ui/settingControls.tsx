@@ -1,0 +1,238 @@
+// Settings' controls (`pages::toggle`, `dropdown_button` and its popup, `step_slider_home`),
+// drawn as the desktop draws them; a press stands in for the hover a finger hasn't.
+import { useRef, useState, type ComponentRef } from 'react';
+import { Animated, Image, Modal, PixelRatio, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import YtmCore from '../modules/ytm-core';
+import { useTheme } from '../theme';
+import { useAnimBool } from './anim';
+import { I, Icon } from './icon';
+
+const drawn = new Map<string, string | null>();
+
+/** A Lucide outline the icon font hasn't got (`vector::lucide`): path data in its 24-unit
+ * box, drawn by the core as the desktop draws it, in `color`. */
+export function PathIcon({ d, size, color }: { d: string; size: number; color: string }) {
+  const px = Math.round(size * PixelRatio.get());
+  const key = `${px}:${d}`;
+  if (!drawn.has(key)) drawn.set(key, YtmCore.iconPng(d, px));
+  const uri = drawn.get(key);
+  return uri ? <Image source={{ uri, width: px, height: px }} style={{ width: size, height: size, tintColor: color }} /> : null;
+}
+
+/** A switch (`toggle`): the theme's size (44×26), its knob sliding over in 0.16 s as the
+ * track takes the accent. Faded while it can't be used. */
+export function Toggle({ on, enabled = true, label, onChange }: { on: boolean; enabled?: boolean; label: string; onChange(on: boolean): void }) {
+  const t = useTheme();
+  const tl = t.tokens.preset.app?.toggle_look ?? {};
+  const [w, h] = tl.size ?? [44, 26];
+  const knob = (tl.knob ?? 20) / 2;
+  const v = useAnimBool(on, t.dur(0.16), !!t.tokens.preset.app?.controls?.spring);
+  const fade = enabled ? 1 : 0.4;
+  const accent = t.color.accent;
+  const off = tl.outline ? 'rgba(0,0,0,0)' : t.glass(0.16);
+  // On a pale accent a white knob would vanish into its track.
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(accent);
+  const pale = !!m && parseInt(m[1], 16) + parseInt(m[2], 16) + parseInt(m[3], 16) > 620 && !tl.on_outline;
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: on, disabled: !enabled }}
+      disabled={!enabled}
+      onPress={() => onChange(!on)}
+      hitSlop={8}
+      style={{ width: w, height: h, opacity: fade }}
+    >
+      <Animated.View style={{ position: 'absolute', inset: 0, borderRadius: h / 2, backgroundColor: v.interpolate({ inputRange: [0, 1], outputRange: [off, accent], extrapolate: 'clamp' }) }} />
+      {tl.outline ? (
+        <Animated.View
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: h / 2,
+            borderWidth: tl.off_outline ? tl.off_outline[0] : 1.5,
+            borderColor: tl.off_outline ? (t.light ? `rgba(0,0,0,${tl.off_outline[1]})` : `rgba(255,255,255,${tl.off_outline[1]})`) : t.color.textDim,
+            opacity: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0], extrapolate: 'clamp' }),
+          }}
+        />
+      ) : null}
+      {tl.on_outline ? (
+        <Animated.View style={{ position: 'absolute', inset: 0, borderRadius: h / 2, backgroundColor: t.shade(1), borderWidth: 2, borderColor: '#ffffff', opacity: v }} />
+      ) : null}
+      <Animated.View
+        style={{
+          position: 'absolute',
+          top: h / 2 - knob,
+          left: h / 2 - knob,
+          width: 2 * knob,
+          height: 2 * knob,
+          transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [0, w - h] }) }],
+        }}
+      >
+        <View style={{ position: 'absolute', top: 1, width: 2 * knob, height: 2 * knob, borderRadius: knob, backgroundColor: t.shade(0.25) }} />
+        <View style={{ width: 2 * knob, height: 2 * knob, borderRadius: knob, backgroundColor: on ? (pale ? 'rgb(24,24,24)' : '#ffffff') : tl.outline ? t.color.textDim : '#ffffff' }} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+type Option = { value: string; label: string };
+
+/** A dropdown (`dropdown_button`): the value chosen and a chevron on a glass pill 36 tall;
+ * a tap opens its options (`option_row`, 34 each, the chosen one ticked), scrolling to it. */
+export function Dropdown({ value, label, options, width, name, enabled = true, onPick }: { value: string; label: string; options: Option[]; width: number; name: string; enabled?: boolean; onPick(v: string): void }) {
+  const t = useTheme();
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const [at, setAt] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const screen = useWindowDimensions();
+  const open = () =>
+    ref.current?.measureInWindow((x, y, w, h) => {
+      setAt({ x, y, w, h });
+    });
+  const rowH = 34;
+  const popW = Math.min(Math.max(width, 200), screen.width - 16);
+  const listH = Math.min(options.length * (rowH + 2) + 12, 320);
+  const chosen = Math.max(0, options.findIndex((o) => o.value === value));
+  let top = 0;
+  if (at) {
+    const below = at.y + at.h + 4;
+    top = below + listH <= screen.height - 24 ? below : Math.max(24, at.y - 4 - listH);
+  }
+  return (
+    <>
+      <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={name} accessibilityValue={{ text: label }} disabled={!enabled} onPress={open} style={{ opacity: enabled ? 1 : 0.4 }}>
+        {({ pressed }) => (
+          <View style={{ width: Math.min(width, screen.width - 72), height: 36, borderRadius: t.corner(10), backgroundColor: t.glass(0.08 + 0.05 * (pressed || at ? 1 : 0)), justifyContent: 'center' }}>
+            <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text, marginLeft: 14, marginRight: 30 }]}>
+              {label}
+            </Text>
+            <Icon glyph={at ? I.CHEVRON_UP : I.CHEVRON_DOWN} size={15} color={at ? t.color.text : t.color.textDim} style={{ position: 'absolute', right: 18 - 7.5, width: 15 }} />
+          </View>
+        )}
+      </Pressable>
+      <Modal transparent visible={!!at} animationType="fade" onRequestClose={() => setAt(null)} statusBarTranslucent>
+        <Pressable style={{ position: 'absolute', inset: 0 }} onPress={() => setAt(null)} />
+        {at ? (
+          <View
+            style={{
+              position: 'absolute',
+              left: Math.max(8, Math.min(at.x + at.w - popW, screen.width - popW - 8)),
+              top,
+              width: popW,
+              maxHeight: listH,
+              padding: t.tokens.radius.menuInset ?? 6,
+              borderRadius: t.tokens.radius.menu,
+              backgroundColor: t.color.menuSolid,
+              elevation: 12,
+              shadowColor: '#000',
+              shadowOpacity: t.color.popupShadow,
+              shadowRadius: 24,
+              shadowOffset: { width: 0, height: 8 },
+            }}
+          >
+            <ScrollView contentOffset={{ x: 0, y: Math.max(0, chosen * (rowH + 2) - listH / 2 + rowH) }}>
+              {options.map((o) => {
+                const sel = o.value === value;
+                return (
+                  <Pressable
+                    key={o.value}
+                    accessibilityRole="menuitem"
+                    accessibilityState={{ selected: sel }}
+                    onPress={() => {
+                      setAt(null);
+                      if (!sel) onPick(o.value);
+                    }}
+                    style={({ pressed }) => ({ height: rowH, marginVertical: 1, borderRadius: t.tokens.radius.menuItem ?? 8, justifyContent: 'center', backgroundColor: pressed ? t.glass(0.08) : sel ? t.glass(0.05) : 'transparent' })}
+                  >
+                    <Text numberOfLines={1} style={[t.font(sel ? 'semibold' : 'regular', 14), { color: t.color.text, marginLeft: 12, marginRight: sel ? 32 : 12 }]}>
+                      {o.label}
+                    </Text>
+                    {sel ? <Icon glyph={I.CHECK} size={15} color={t.color.text} style={{ position: 'absolute', right: 16 - 7.5, width: 15 }} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+      </Modal>
+    </>
+  );
+}
+
+export type SliderSpec = { value: number; min: number; max: number; step: number; fillFrom: number | null; home: number | null; lo: string; hi: string; labels: string[] };
+
+/** A step slider (`step_slider_home`): the low end's label, a 4-point track filled in the
+ * accent from `fillFrom` to the knob, the high end's, then the value. A tap or a drag
+ * sets it to the nearest step; a double tap goes home. While it's held, the page doesn't
+ * scroll (`hold`). */
+export function StepSlider({ spec, name, enabled = true, hold, onChange }: { spec: SliderSpec; name: string; enabled?: boolean; hold?(held: boolean): void; onChange(v: number): void }) {
+  const t = useTheme();
+  const { min, max, step } = spec;
+  const [dragging, setDragging] = useState<number | null>(null);
+  const shown = dragging ?? spec.value;
+  const box = useRef({ x: 0, w: 1 });
+  const track = useRef<ComponentRef<typeof View>>(null);
+  const lastTap = useRef(0);
+  const sent = useRef(spec.value);
+  const snap = (v: number) => Math.min(max, Math.max(min, Math.round((v - min) / step) * step + min));
+  const at = (pageX: number) => snap(min + ((pageX - box.current.x - 8) / Math.max(1, box.current.w - 16)) * (max - min));
+  const send = (v: number) => {
+    setDragging(v);
+    if (v !== sent.current) {
+      sent.current = v;
+      onChange(v);
+    }
+  };
+  const done = () => {
+    hold?.(false);
+    setDragging(null);
+  };
+  const handlers = {
+    onStartShouldSetResponder: () => enabled,
+    onMoveShouldSetResponder: () => enabled,
+    onResponderTerminationRequest: () => false,
+    onResponderGrant: (e: GestureResponderEvent) => {
+      hold?.(true);
+      sent.current = spec.value;
+      const now = e.nativeEvent.timestamp;
+      if (spec.home != null && now - lastTap.current < 300) {
+        lastTap.current = 0;
+        send(spec.home);
+        return;
+      }
+      lastTap.current = now;
+      const pageX = e.nativeEvent.pageX;
+      track.current?.measure((_x, _y, w, _h, px) => {
+        box.current = { x: px, w };
+        send(at(pageX));
+      });
+    },
+    onResponderMove: (e: GestureResponderEvent) => send(at(e.nativeEvent.pageX)),
+    onResponderRelease: done,
+    onResponderTerminate: done,
+  };
+  const frac = (v: number) => (v - min) / (max - min);
+  const from = frac(spec.fillFrom ?? min);
+  const k = frac(shown);
+  const i = Math.round((shown - min) / step);
+  const label = spec.labels[i] ?? '';
+  const r = 7 + (dragging != null ? 1 : 0);
+  return (
+    <View accessibilityRole="adjustable" accessibilityLabel={name} accessibilityValue={{ text: label }} style={{ flexDirection: 'row', alignItems: 'center', height: 26, flexShrink: 1, opacity: enabled ? 1 : 0.45 }}>
+      <Text style={[t.font('regular', 12), { color: t.color.textDim }]}>{spec.lo}</Text>
+      <View ref={track} {...handlers} style={{ width: 170, minWidth: 60, flexShrink: 1, height: 26, marginHorizontal: 6, justifyContent: 'center' }}>
+        <View style={{ marginHorizontal: 8, height: 4, borderRadius: 2, backgroundColor: t.glass(0.15) }}>
+          <View style={{ position: 'absolute', top: 0, bottom: 0, left: `${Math.min(from, k) * 100}%`, width: `${Math.abs(k - from) * 100}%`, borderRadius: 2, backgroundColor: t.color.accent }} />
+        </View>
+        <View pointerEvents="none" style={{ position: 'absolute', left: 8, right: 8, top: 0, bottom: 0 }}>
+          <View style={{ position: 'absolute', left: `${k * 100}%`, top: 13 - r + 1, marginLeft: -r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: t.shade(0.25) }} />
+          <View style={{ position: 'absolute', left: `${k * 100}%`, top: 13 - r, marginLeft: -r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor: '#ffffff' }} />
+        </View>
+      </View>
+      <Text style={[t.font('regular', 12), { color: t.color.textDim }]}>{spec.hi}</Text>
+      <Text numberOfLines={1} style={[t.font('semibold', 13), { color: t.color.text, width: 52, marginLeft: 6, textAlign: 'right' }]}>
+        {label}
+      </Text>
+    </View>
+  );
+}

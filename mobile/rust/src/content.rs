@@ -96,6 +96,8 @@ enum Dialog {
     PickPlaylist { tracks: Vec<Track>, ticks: Ticks },
     /// New playlist, with these songs in it.
     NewPlaylist { tracks: Vec<Track> },
+    /// Settings › Storage › Clear cache, asked first (`Dialog::ConfirmClearCache`).
+    ConfirmClearCache,
 }
 
 /// The signed-in account as the app shows it: its name and picture, and its playlists
@@ -322,7 +324,7 @@ impl Content {
             find: ListFind::default(),
             play_pending: None,
             queue_pending: Vec::new(),
-            hl: crate::locale::Locale::from_codes(None, None).hl,
+            hl: crate::settings::locale().hl,
         }
     }
 
@@ -394,6 +396,12 @@ impl Content {
             return;
         }
         self.rating(|id| targets.iter().any(|t| t == id));
+        // Settings › Song ratings › Unlike notices off: no toast, and no Undo to wait for.
+        if !crate::settings::flag("ratings_unlike_notices", true) {
+            self.set_liked(&tracks, false);
+            self.backend.request(send);
+            return;
+        }
         let liked = tracks.iter().filter(|t| self.liked.contains(&t.id)).map(|t| t.id.clone()).collect();
         let was = self.lists.unliking(&tracks);
         self.set_liked(&tracks, false);
@@ -440,6 +448,16 @@ impl Content {
         match &self.dialog {
             None => Value::Null,
             Some(Dialog::NewPlaylist { .. }) => json!({ "kind": "NewPlaylist" }),
+            Some(Dialog::ConfirmClearCache) => {
+                let body = match crate::settings::cache_known() {
+                    Some(n) => crate::tr!("dialog-cache-freed-size", size = crate::cache::size_text(n)),
+                    None => crate::tr!("dialog-cache-frees-space").to_owned(),
+                };
+                json!({
+                    "kind": "Confirm", "title": crate::tr!("dialog-clear-cache-title"), "body": body,
+                    "ok": crate::tr!("settings-clear"), "name": crate::tr!("settings-clear-cache"), "act": { "type": "ClearCache" },
+                })
+            }
             Some(Dialog::PickPlaylist { ticks, .. }) => {
                 let rows: Vec<Value> = self
                     .playlists_to_add_to(query)
@@ -788,6 +806,42 @@ impl Content {
         false
     }
 
+    /// Settings › Storage › Clear cache: it's asked first.
+    pub(crate) fn ask_clear_cache(&mut self) {
+        self.dialog = Some(Dialog::ConfirmClearCache);
+        self.changed();
+    }
+
+    /// Settings › Content › Show podcasts changed (`set_show_podcasts`): Home and the
+    /// library come again, and Library's Podcasts tab goes with them.
+    pub(crate) fn podcasts_changed(&mut self) {
+        if !crate::settings::podcasts() && self.page == Page::Library(LibTab::Podcasts) {
+            self.page = Page::Library(LibTab::Playlists);
+        }
+        self.search = None;
+        self.home_mood = false;
+        self.request_home(None);
+        if self.logged_in {
+            self.backend.request(Req::Library);
+        }
+        self.changed();
+    }
+
+    /// Settings › Song info changed (`set_locale`): what's on screen is asked for again in
+    /// the new language.
+    pub(crate) fn locale_changed(&mut self) {
+        self.hl = crate::settings::locale().hl;
+        self.search = None;
+        self.mood = None;
+        self.lists.outdate();
+        self.home_mood = false;
+        self.request_home(None);
+        if self.logged_in {
+            self.backend.request(Req::Library);
+        }
+        self.changed();
+    }
+
     fn request_home(&mut self, params: Option<String>) {
         self.home_load = self.next_load();
         self.backend.request_load(Req::Home(params), self.home_load);
@@ -981,12 +1035,23 @@ impl Content {
                 }
                 self.other_half_unliked(other);
             }
-            // Settings › Ratings' Skip disliked songs, off unless chosen, comes with milestone 9.
-            Resp::Disliked { video_id, ok, .. } => {
+            Resp::Disliked { video_id, skip_generation, ok } => {
                 let id = std::slice::from_ref(&video_id);
                 if ok {
                     self.lists.edits.confirm_likes(id, &[]);
-                    self.toast(crate::tr!("status-disliked"));
+                    if crate::settings::flag("ratings_dislike_notices", true) {
+                        self.toast(crate::tr!("status-disliked"));
+                    }
+                    // Settings › Song ratings › Skip disliked songs: the song disliked as it
+                    // played goes.
+                    let rated = Some(video_id.as_str());
+                    if crate::settings::flag("ratings_skip_disliked", false) {
+                        play.with(|p| {
+                            if skip_generation == Some(p.generation) && (p.current_id() == rated || p.playing_id() == rated) {
+                                p.skip_disliked();
+                            }
+                        });
+                    }
                 } else {
                     self.lists.edits.confirm_likes(&[], id);
                     self.request_liked(true);
@@ -1541,6 +1606,10 @@ impl Content {
                 }
             }
             "CloseDialog" => self.dialog = None,
+            "ClearCache" => {
+                self.dialog = None;
+                crate::settings::clear_cache(&self.backend);
+            }
             "SaveToLibrary" if !self.logged_in => self.toast(crate::tr!("status-sign-in-save")),
             "Subscribe" if !self.logged_in => self.toast(crate::tr!("status-sign-in-subscribe")),
             "Like" => {
@@ -2021,7 +2090,9 @@ fn queue_tracks(play: &Play, tracks: Vec<Track>, next: bool) {
 /// first songs, then the rest by kind. `all`: the Show all open.
 fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
     let tracks: Vec<&Track> = s.tracks.iter().filter(|t| shows(t)).collect();
-    let videos: Vec<&Track> = s.videos.iter().filter(|t| shows(t)).collect();
+    // Settings › Music videos › Hide videos in search.
+    let hide_videos = crate::settings::flag("hide_search_videos", false);
+    let videos: Vec<&Track> = s.videos.iter().filter(|t| !hide_videos && shows(t)).collect();
     let section = |sec: SearchSection| match sec {
         SearchSection::Songs => "Songs",
         SearchSection::Videos => "Videos",
@@ -2039,7 +2110,7 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
             "loadingMore": loading,
         });
     }
-    let empty = tracks.is_empty() && videos.is_empty() && s.albums.is_empty() && s.artists.is_empty() && s.playlists.is_empty() && s.community.is_empty() && s.podcasts.is_empty() && s.episodes.is_empty() && s.tracks_more.is_none() && s.videos_more.is_none();
+    let empty = tracks.is_empty() && videos.is_empty() && s.albums.is_empty() && s.artists.is_empty() && s.playlists.is_empty() && s.community.is_empty() && s.podcasts.is_empty() && s.episodes.is_empty() && s.tracks_more.is_none() && (hide_videos || s.videos_more.is_none());
     // The top result: the first artist when the query is their name, else the first song.
     let top = match s.artists.first().filter(|a| a.title.to_lowercase() == s.query.trim().to_lowercase()) {
         Some(a) => Some(a.clone()),
@@ -2062,7 +2133,7 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
         "artists": cards(&s.artists),
         "albums": cards(&s.albums),
         "videos": rows(videos.iter().take(10).copied()),
-        "videosShowAll": videos.len() > 10 || s.videos_more.is_some(),
+        "videosShowAll": !hide_videos && (videos.len() > 10 || s.videos_more.is_some()),
         "moreSongs": rows(tracks.iter().skip(4).copied()),
         "moreSongsShowAll": s.tracks_more.is_some(),
         "playlists": cards(&s.playlists),

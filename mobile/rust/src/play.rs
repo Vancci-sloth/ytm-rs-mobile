@@ -188,7 +188,7 @@ impl Play {
             apply_settings(&mut settings, v);
         }
         backend.set_backup_stream(settings.backup_stream);
-        backend.set_hide_explicit(settings.hide_explicit, false);
+        backend.set_hide_explicit(settings.hide_explicit, crate::settings::restricted_mode());
         let repeat = kept.repeat.as_deref().map_or(Repeat::Off, repeat_of);
         let resume = kept.resume_points.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default();
         let mut player = Player::new(backend.clone(), audio.clone(), settings, repeat, resume);
@@ -327,6 +327,14 @@ impl Play {
                     let before = p.settings.clone();
                     apply_settings(&mut p.settings, &v);
                     let s = p.settings.clone();
+                    // Smart shuffle on mixes a radio's songs in now; off takes them out.
+                    if s.smart_shuffle != before.smart_shuffle {
+                        if s.smart_shuffle {
+                            p.smart_mix();
+                        } else {
+                            p.queue.drop_mixed();
+                        }
+                    }
                     if s.gapless != before.gapless {
                         p.set_gapless();
                     }
@@ -334,7 +342,7 @@ impl Play {
                         p.set_crossfade();
                     }
                     if s.hide_explicit != before.hide_explicit {
-                        backend.set_hide_explicit(s.hide_explicit, false);
+                        backend.set_hide_explicit(s.hide_explicit, crate::settings::restricted_mode());
                         p.set_hide_explicit();
                     }
                     if s.backup_stream != before.backup_stream {
@@ -637,6 +645,8 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>) -> String {
         "ended": p.ended,
         "backupOffered": p.backup_prompt == crate::player::BackupPrompt::Open,
         "settings": settings_json(&p.settings),
+        // Settings › Playback › Keep screen on, while playing (`awake::Keep::of`).
+        "keepScreenOn": p.playing() && crate::settings::flag("keep_screen_on", false),
         // The cover's colours, which the look takes its accent from (`look::tokens`).
         "cover": cover,
         // The album, playlist or artist playing, while the song playing is one of it.
