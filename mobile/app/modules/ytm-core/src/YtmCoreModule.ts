@@ -66,6 +66,8 @@ declare class YtmCoreModule extends NativeModule<Events> {
   settingsView(tab: string | null, query: string): string;
   /** A row's control changed: its `key` and new value as JSON; answers `{ copy, toast, restart }`. */
   settingsSet(key: string, value: string): string;
+  /** The app's icon as the launcher shows it, `px` square, as a PNG `data:` URI. */
+  appIcon(px: number): string | null;
   /** Keeps the screen on, or lets it go off again. */
   keepScreenOn(on: boolean): void;
   /** Starts the app again (Settings' Restart to apply). */

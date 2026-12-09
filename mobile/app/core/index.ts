@@ -194,6 +194,7 @@ export type SettingControl =
   | { kind: 'pills'; pills: { label: string; glyph: string | null; primary: boolean; act: string }[] }
   | { kind: 'field'; label: string; value: string; hint: string; save: { label: string; primary: boolean }; note: string }
   | { kind: 'error' }
+  | { kind: 'signoff' }
   | { kind: 'busy' }
   | { kind: 'none' };
 export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl };

@@ -175,6 +175,11 @@ pub(crate) struct Content {
     /// Play next / Add to queue of a card, waiting for its songs.
     queue_pending: Vec<(Target, bool)>,
     hl: &'static str,
+    /// The channels the account can act as, when they were last asked for, and the one
+    /// being switched to (`App::channels`, `channels_asked`, `switching_to`).
+    channels: Option<crate::backend::Channels>,
+    channels_asked: Option<Instant>,
+    switching_to: Option<String>,
 }
 
 /// What an act asks of the frame around the pages.
@@ -325,6 +330,9 @@ impl Content {
             play_pending: None,
             queue_pending: Vec::new(),
             hl: crate::settings::locale().hl,
+            channels: None,
+            channels_asked: None,
+            switching_to: None,
         }
     }
 
@@ -630,6 +638,8 @@ impl Content {
     /// what's shown is asked for again as this one's.
     fn on_logged_in(&mut self, v: bool, play: &Play) {
         self.logged_in = v;
+        self.channels = None;
+        self.channels_asked = None;
         crate::ui::saved::reset(v);
         self.account_name = None;
         self.account_avatar = None;
@@ -804,6 +814,38 @@ impl Content {
             return true;
         }
         false
+    }
+
+    /// Settings › Account › Channel (`channel_picker`): the channels as (page id or "",
+    /// label), the one in use, and whether a switch is under way. Asked for again now and
+    /// then while Settings shows; none with only the account's own in use.
+    pub(crate) fn channel_choice(&mut self) -> Option<ChannelChoice> {
+        if self.logged_in && self.channels_asked.is_none_or(|at| at.elapsed() > Duration::from_secs(60)) {
+            self.channels_asked = Some(Instant::now());
+            self.backend.request(Req::Channels);
+        }
+        let c = self.channels.as_ref().filter(|_| self.logged_in)?;
+        // Also with one, when the one in use isn't it (a brand channel since deleted).
+        if c.list.len() <= 1 && c.list.iter().any(|l| l.page_id == c.current) {
+            return None;
+        }
+        let options = c.list.iter().map(|l| (l.page_id.clone().unwrap_or_default(), channel_label(l))).collect();
+        Some(ChannelChoice { options, current: c.current.clone().unwrap_or_default(), switching: self.switching_to.is_some() })
+    }
+
+    /// Act as another of the account's channels.
+    pub(crate) fn switch_channel(&mut self, page_id: &str) {
+        let Some(c) = &self.channels else { return };
+        let page_id = (!page_id.is_empty()).then(|| page_id.to_owned());
+        if page_id == c.current || self.switching_to.is_some() {
+            return;
+        }
+        let Some(pick) = c.list.iter().find(|l| l.page_id == page_id) else { return };
+        self.switching_to = Some(channel_label(pick));
+        let epoch = c.epoch;
+        self.settle_now();
+        self.backend.request(Req::SwitchChannel { page_id, epoch });
+        self.changed();
     }
 
     /// Settings › Storage › Clear cache: it's asked first.
@@ -1020,6 +1062,26 @@ impl Content {
                 return;
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, play),
+            Resp::Channels(c) => {
+                self.channels = Some(c);
+                self.changed();
+            }
+            Resp::SwitchedChannel { page_id, epoch, error } => {
+                let name = self.switching_to.take().unwrap_or_else(|| crate::tr!("status-another-channel").to_owned());
+                match error {
+                    Some(e) => self.toast(e),
+                    None => {
+                        // Everything reloads as after signing in, but it's the same sign-in
+                        // with the same channels: only which one is used changed.
+                        let channels = self.channels.take().map(|c| crate::backend::Channels { current: page_id, epoch, ..c });
+                        let asked = self.channels_asked;
+                        self.on_logged_in(true, play);
+                        (self.channels, self.channels_asked) = (channels, asked);
+                        self.toast(crate::tr!("status-switched-channel", name = name.as_str()));
+                    }
+                }
+                self.changed();
+            }
             Resp::Account { name, photo } => {
                 self.account_name = name.or(self.account_name.take());
                 self.account_avatar = photo.or(self.account_avatar.take());
@@ -2084,6 +2146,24 @@ fn queue_tracks(play: &Play, tracks: Vec<Track>, next: bool) {
             p.prefetch_next();
         }
     });
+}
+
+/// Settings › Account › Channel: the channels as (page id or "", label), the one in use,
+/// and whether a switch is under way.
+pub(crate) struct ChannelChoice {
+    pub options: Vec<(String, String)>,
+    pub current: String,
+    pub switching: bool,
+}
+
+/// A channel as the picker names it: a brand channel often has the account's name, so its
+/// handle, or "No channel" as YouTube's switcher says, tells them apart.
+fn channel_label(c: &crate::ytm::Channel) -> String {
+    match (&c.handle, c.has_channel) {
+        (Some(h), _) => format!("{} ({h})", c.name),
+        (None, false) => crate::tr!("settings-no-channel", name = c.name.as_str()),
+        (None, true) => c.name.clone(),
+    }
 }
 
 /// The search page (`pages::search`), stacked as on a narrow window: the top result, the

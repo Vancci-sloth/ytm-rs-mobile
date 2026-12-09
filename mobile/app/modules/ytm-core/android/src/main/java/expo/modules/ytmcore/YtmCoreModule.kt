@@ -144,6 +144,19 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.menu(json)
     }
 
+    // The app's icon as the launcher shows it, as a PNG `data:` URI (Settings › About).
+    Function("appIcon") { px: Int ->
+      val context = appContext.reactContext ?: return@Function null
+      val drawable = context.packageManager.getApplicationIcon(context.packageName)
+      val bitmap = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+      val canvas = android.graphics.Canvas(bitmap)
+      drawable.setBounds(0, 0, px, px)
+      drawable.draw(canvas)
+      val out = java.io.ByteArrayOutputStream()
+      bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+      "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+
     Function("settingsView") { tab: String?, query: String ->
       uniffi.ytm_mobile.settingsView(tab, query)
     }

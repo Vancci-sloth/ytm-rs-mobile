@@ -424,7 +424,7 @@ fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
         Tab::Account => vec![account(s)],
         Tab::General => general(),
         Tab::Advanced => advanced(s),
-        Tab::About => vec![about()],
+        Tab::About => vec![about(), sign_off()],
     }
 }
 
@@ -836,16 +836,26 @@ fn appearance() -> Section {
 }
 
 /// Settings › Account (`settings_account`). Switching channels is still to come.
-fn account(s: &Sources) -> Section {
+fn account(s: &mut Sources) -> Section {
     let a = s.content.account();
     let signed_in = a["signedIn"].as_bool().unwrap_or(false);
     let signing_in = a["signingIn"].as_bool().unwrap_or(false);
     let mut sec = if signed_in {
         let name = a["name"].as_str().unwrap_or("YouTube Music");
-        section(
+        let mut sec = section(
             tr!("settings-account"),
             vec![row("account", name, Some(tr!("settings-signed-in-desc-android")), pills(vec![pill(tr!("settings-sign-out"), Some("LOG_OUT"), false, "signOut")]))],
-        )
+        );
+        if let Some(crate::content::ChannelChoice { options, current, switching }) = s.content.channel_choice() {
+            let mut picker = choice(&current, options, 220);
+            if switching {
+                picker["label"] = json!(tr!("settings-switching"));
+            } else if picker["label"] == "" {
+                picker["label"] = json!(tr!("settings-another-channel"));
+            }
+            sec.rows.push(row("channel", tr!("settings-channel"), Some(tr!("settings-channel-desc")), picker).enabled(!switching));
+        }
+        sec
     } else {
         let control = if signing_in { busy() } else { pills(vec![pill(tr!("settings-sign-in-with-google"), Some("CIRCLE_USER"), true, "signIn")]) };
         section(tr!("settings-account"), vec![row("account", tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), control)])
@@ -1020,6 +1030,30 @@ fn about() -> Section {
     section(tr!("settings-about"), rows)
 }
 
+/// The last thing on About (`settings_sign_off`): the app's icon, its name and how many
+/// times it's been downloaded, counted on GitHub as the desktop counts it.
+fn sign_off() -> Section {
+    static UPDATER: std::sync::OnceLock<crate::update::Updater> = std::sync::OnceLock::new();
+    let updater = UPDATER.get_or_init(|| crate::update::Updater::new(&crate::data_dir(), false, changed));
+    let text = match updater.downloads() {
+        Some(n) => {
+            let s = n.to_string();
+            let mut shown = String::new();
+            for (i, c) in s.chars().enumerate() {
+                if i > 0 && (s.len() - i).is_multiple_of(3) {
+                    shown.push(',');
+                }
+                shown.push(c);
+            }
+            tr!("settings-downloads-and-counting", count = n, shown = shown)
+        }
+        None => tr!("settings-counting-downloads").to_owned(),
+    };
+    let mut sec = section("", vec![row("sign_off", "ytm-rs", Some(&text), json!({ "kind": "signoff" }))]);
+    sec.title.clear();
+    sec
+}
+
 /// Why a restart is needed to apply what's picked (`restart_reasons`): the language, and
 /// the proxy.
 fn restart_reasons() -> Vec<&'static str> {
@@ -1068,6 +1102,7 @@ pub(crate) fn view(tab: Option<&str>, query: &str, s: &mut Sources) -> Value {
                     }
                     sec.note = None;
                 }
+                sec.rows.retain(|r| r.control["kind"] != "signoff");
                 sec.rows.retain(|r| match r.control["cards"].as_array() {
                     Some(cards) => !cards.is_empty(),
                     None => crate::find::words_match(&words, &title, &format!("{} {}", r.title, r.desc.as_deref().unwrap_or(""))),
@@ -1189,6 +1224,7 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         }
         "proxy_test" => test_proxy(s.backend),
         "cache" => s.content.ask_clear_cache(),
+        "channel" => s.content.switch_channel(text),
         "version" => {
             out["copy"] = json!(crate::update::build_version());
             out["toast"] = json!(tr!("settings-version-copied"));

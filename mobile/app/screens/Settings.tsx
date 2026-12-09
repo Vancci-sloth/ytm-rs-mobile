@@ -4,7 +4,7 @@
 // (docs/mobile/ui-spec.md §4). The core lays every row out (mobile/rust/src/settings.rs);
 // this draws them.
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, PixelRatio, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { openSettings, setSetting, tr, useSettings, useShell, type SettingRow as Row, type SettingSection, type SettingsTabRow, type ThemeCard } from '../core';
 import YtmCore from '../modules/ytm-core';
 import { ColorSwatch } from '../ui/colorPick';
@@ -196,6 +196,24 @@ function ThemeGrid({ cards, onPick }: { cards: ThemeCard[]; onPick(id: string): 
   );
 }
 
+const appIcons = new Map<number, string | null>();
+
+/** The last thing on About (`settings_sign_off`): the app's icon, its name and how many
+ * times it's been downloaded, centred. */
+function SignOff({ name, text }: { name: string; text: string }) {
+  const t = useTheme();
+  const px = Math.round(44 * PixelRatio.get());
+  if (!appIcons.has(px)) appIcons.set(px, YtmCore.appIcon(px));
+  const appIcon = appIcons.get(px);
+  return (
+    <View style={{ marginTop: 40, height: 96, alignItems: 'center' }}>
+      {appIcon ? <Image source={{ uri: appIcon, width: 44, height: 44 }} style={{ width: 44, height: 44 }} /> : <View style={{ height: 44 }} />}
+      <Text style={[t.font('bold', 17), { color: t.color.text, marginTop: 4 }]}>{name}</Text>
+      <Text style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 4 }]}>{text}</Text>
+    </View>
+  );
+}
+
 /** The custom proxy's address (`text_field`), its Save and the note beside it. */
 function Field({ row }: { row: Row & { control: { kind: 'field' } } }) {
   const t = useTheme();
@@ -262,6 +280,7 @@ function Sections({ sections, hold }: { sections: SettingSection[]; hold(held: b
       {sections.map((s, i) => {
         // The theme gallery isn't a card of rows: its cards stand on the page.
         const grid = s.rows.length === 1 && s.rows[0].control.kind === 'themes' ? s.rows[0] : null;
+        if (s.rows.length === 1 && s.rows[0].control.kind === 'signoff') return <SignOff key="sign-off" name={s.rows[0].title} text={s.rows[0].desc ?? ''} />;
         return (
           <SettingsSection key={`${s.title}-${i}`} title={s.title} heading={s.heading} value={s.value} note={s.note} below={s.below} first={i === 0} bare={!!grid}>
             {grid && grid.control.kind === 'themes' ? <ThemeGrid cards={grid.control.cards} onPick={(id) => setSetting(grid.key, id)} /> : <Rows rows={s.rows} hold={hold} />}
