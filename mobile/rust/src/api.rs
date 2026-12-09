@@ -161,7 +161,11 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
                     default(crate::play::TICK) => {}
                 }
                 core.play.tick();
-                core.content.lock().unwrap().tick();
+                {
+                    let mut content = core.content.lock().unwrap();
+                    content.tick();
+                    content.sync_ratings(&core.play);
+                }
             }
         })
         .map_err(|e| CoreError::Failed(e.to_string()))?;
@@ -287,8 +291,28 @@ pub fn theme_list() -> String {
 #[uniffi::export]
 pub fn icon_png(path: String, px: u32) -> Option<Vec<u8>> {
     let icon = crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: path, flip: false, stroke: 2.0 };
-    let px = (px as usize).clamp(8, 256);
-    let img = crate::ui::vector::rasterize(&icon, px);
+    png(crate::ui::vector::rasterize(&icon, (px as usize).clamp(8, 256)))
+}
+
+/// The desktop's drawn shapes, `px` pixels square, as white PNGs to tint (`vector::heart`,
+/// `vector::dislike`): "heart" and "heartFill" (the heart takes `vector::HEART_ROOM` of
+/// the square, its outline 1.7 points at `density`), "dislike" and "dislikeFill".
+#[uniffi::export]
+pub fn shape_png(kind: String, px: u32, density: f32) -> Option<Vec<u8>> {
+    use crate::ui::vector::{DISLIKE_CUFF, DISLIKE_HAND, heart_image, rasterize};
+    let px = (px as usize).clamp(8, 320);
+    let icon = |d: String, stroke| crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d, flip: false, stroke };
+    png(match kind.as_str() {
+        "heart" => heart_image(px, false, 1.7 * density),
+        "heartFill" => heart_image(px, true, 0.0),
+        "dislike" => rasterize(&icon(format!("{DISLIKE_CUFF}{DISLIKE_HAND}"), 2.0), px),
+        "dislikeFill" => rasterize(&icon(DISLIKE_HAND.to_owned(), 0.0), px),
+        _ => return None,
+    })
+}
+
+fn png(img: egui::ColorImage) -> Option<Vec<u8>> {
+    let px = img.size[0];
     let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     let buf = image::RgbaImage::from_raw(px as u32, px as u32, rgba)?;
     let mut out = std::io::Cursor::new(Vec::new());
@@ -417,6 +441,15 @@ pub fn settings_set(key: String, value: String) -> Result<String, CoreError> {
         crate::settings::set(&key, &value, &mut s)?
     };
     Ok(out.to_string())
+}
+
+/// Song ratings, as JSON (`content::Content::ratings_view`): of `rows` (their songs'
+/// ids, the rows now on show, which are asked about), and of the song heard, with
+/// Settings › Song ratings' switches. Read again on `Event::Content`.
+#[uniffi::export]
+pub fn ratings(rows: Vec<String>) -> Result<String, CoreError> {
+    let core = core()?;
+    Ok(core.content.lock().unwrap().ratings_view(rows, &core.play).to_string())
 }
 
 /// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from

@@ -22,6 +22,8 @@ export type Track = {
   explicit?: boolean;
   video?: boolean;
   music_video?: boolean;
+  /** A song version standing in for a music video: the video's id, which is what's rated. */
+  stands_for?: string | null;
   track_nr?: number | null;
   plays?: number | null;
   /** Added by the core for rows: the plays as the desktop words them. */
@@ -96,6 +98,43 @@ const players = new Store<PlayerState | null>(null);
 let shells: Store<Shell>;
 const toasts = new Store<Toast | null>(null);
 const revisions = new Store(0);
+/** Song ratings as the core has them (`content::Content::ratings_view`). */
+export type Ratings = {
+  signedIn: boolean;
+  icons: boolean;
+  dim: boolean;
+  player: boolean;
+  confirm: boolean;
+  holdMs: number;
+  rows: Record<string, 'like' | 'dislike' | 'none'>;
+  heard: { track: Track; liked: boolean; disliked: boolean } | null;
+};
+const ratingsStore = new Store<Ratings | null>(null);
+/** The rows on show, by their song: what the core asks ratings for. */
+const rowsShown = new Map<string, number>();
+let ratingsSoon: ReturnType<typeof setTimeout> | null = null;
+/** The ratings read again, once things settle (rows come and go as a list scrolls). */
+function readRatingsSoon() {
+  if (ratingsSoon) return;
+  ratingsSoon = setTimeout(() => {
+    ratingsSoon = null;
+    ratingsStore.set(JSON.parse(YtmCore.ratings([...rowsShown.keys()])));
+  }, 150);
+}
+/** A song's row is on show while mounted: its rating is asked for. */
+export function useRowShown(id: string) {
+  useEffect(() => {
+    rowsShown.set(id, (rowsShown.get(id) ?? 0) + 1);
+    readRatingsSoon();
+    return () => {
+      const n = (rowsShown.get(id) ?? 1) - 1;
+      if (n > 0) rowsShown.set(id, n);
+      else rowsShown.delete(id);
+    };
+  }, [id]);
+}
+export const useRatings = () => useSyncExternalStore(ratingsStore.subscribe, ratingsStore.get);
+
 /** Counts what changed in Settings that the app didn't ask for (a measure, a test). */
 const settingsChanges = new Store(0);
 const responses = new Set<(r: any) => void>();
@@ -107,6 +146,7 @@ export function startCore() {
   YtmCore.addListener('onCoreEvent', (e: CoreEvent) => {
     if (e.kind === 'player') {
       const p = JSON.parse(e.json);
+      if (p.type === 'State' || p.type === 'Settings') readRatingsSoon();
       if (p.type === 'State') {
         // Settings › Playback › Keep screen on, while playing.
         if (!!p.keepScreenOn !== !!players.get()?.keepScreenOn) YtmCore.keepScreenOn(!!p.keepScreenOn);
@@ -128,6 +168,7 @@ export function startCore() {
       else if (p.type === 'LyricMenu') lyricMenus.forEach((f) => f(p.items));
     } else if (e.kind === 'content') {
       revisions.set(e.revision);
+      readRatingsSoon();
     } else if (e.kind === 'response') {
       const r = JSON.parse(e.json);
       responses.forEach((f) => f(r));
@@ -231,6 +272,7 @@ export function setSetting(key: string, value: unknown) {
   if (out.toast) toasts.set({ text: out.toast, at: Date.now() });
   if (out.restart) YtmCore.restart();
   settingsChanges.set(settingsChanges.get() + 1);
+  readRatingsSoon();
   // What a page shows may have changed with it (Song info, podcasts).
   shells.set(readShell());
 }

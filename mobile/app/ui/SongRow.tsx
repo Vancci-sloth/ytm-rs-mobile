@@ -3,11 +3,12 @@
 // a long press opens the menu, as a right click does on the desktop.
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
-import { act, usePlayer, type Track } from '../core';
+import { act, tr, usePlayer, useRatings, useRowShown, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openMenu } from './Menu';
+import { Heart, Shape } from './Rating';
 import { fmtTime } from './time';
 
 /** The bars of a song playing (`widgets::equalizer`): two slow waves each, resting when paused. */
@@ -104,6 +105,14 @@ export function SongRow({ track, onPress, album, numbered }: RowProps) {
   const sub = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
   const menu = (e: GestureResponderEvent) => openMenu({ track, album }, e.nativeEvent.pageX, e.nativeEvent.pageY);
   const titleColor = current ? c.accent : c.text;
+  // Its rating (`ratings::row`): what's rated is the video a song version stands in for.
+  const rated = track.stands_for ?? track.id;
+  useRowShown(rated);
+  const ratings = useRatings();
+  const rating = ratings?.rows[rated] ?? 'none';
+  const showRating = !!ratings?.icons && rating !== 'none';
+  // A disliked song's row dims (Settings › Song ratings › Dim disliked).
+  const opacity = ratings?.dim && rating === 'dislike' ? 0.58 : 1;
   return (
     <View style={{ height, marginBottom: 6, flexDirection: 'row', alignItems: 'center' }}>
       <Pressable
@@ -123,7 +132,7 @@ export function SongRow({ track, onPress, album, numbered }: RowProps) {
             {current ? <Equalizer side={16} playing={playing} color={c.accent} /> : <Text style={[t.font('regular', 14), { color: c.textDim }]}>{track.number}</Text>}
           </View>
         ) : (
-          <View pointerEvents="none" style={{ width: thumb, height: thumb, marginRight: 14 }}>
+          <View pointerEvents="none" style={{ width: thumb, height: thumb, marginRight: 14, opacity }}>
             <Cover thumbs={track.thumbs} side={thumb} radius={t.tokens.radius.thumb} />
             {current ? (
               <View style={{ position: 'absolute', inset: 0, borderRadius: t.tokens.radius.thumb, backgroundColor: t.shade(0.45), alignItems: 'center', justifyContent: 'center' }}>
@@ -132,7 +141,7 @@ export function SongRow({ track, onPress, album, numbered }: RowProps) {
             ) : null}
           </View>
         )}
-        <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center' }}>
+        <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', opacity }}>
           <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: titleColor, flexShrink: 1 }]}>
               {track.title}
@@ -141,6 +150,25 @@ export function SongRow({ track, onPress, album, numbered }: RowProps) {
           </View>
           {sub ? <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 13)} color={c.textDim} /> : null}
         </View>
+        {showRating ? (
+          rating === 'like' ? (
+            <Heart
+              liked
+              confirm={!!ratings?.confirm}
+              holdMs={ratings?.holdMs ?? 600}
+              size={14}
+              hit={28}
+              color={c.textDim}
+              fill={c.textDim}
+              label={tr('ui-unlike')}
+              onRate={() => act({ type: 'Like', track: { ...track, id: rated, stands_for: null }, like: false })}
+            />
+          ) : (
+            <Pressable accessibilityRole="button" accessibilityLabel={tr('ui-remove-dislike')} onPress={() => act({ type: 'RemoveDislike', id: rated })} hitSlop={4} style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
+              <Shape kind="dislikeFill" size={14} color={c.textDim} />
+            </Pressable>
+          )
+        ) : null}
         {track.duration ? (
           <Text pointerEvents="none" style={[t.font('regular', 13), { color: c.textDim, marginLeft: 8, minWidth: 40, textAlign: 'right' }]}>
             {fmtTime(track.duration)}

@@ -180,6 +180,12 @@ pub(crate) struct Content {
     channels: Option<crate::backend::Channels>,
     channels_asked: Option<Instant>,
     switching_to: Option<String>,
+    /// Song ratings for the rows on show and the song playing (`App::ratings`), and the
+    /// rows' songs the app last said were on show.
+    song_ratings: crate::song_ratings::Ratings,
+    rows_shown: Vec<String>,
+    /// When the ratings may next ask for one: the event loop looks then.
+    ratings_wake: Option<Instant>,
 }
 
 /// What an act asks of the frame around the pages.
@@ -333,6 +339,9 @@ impl Content {
             channels: None,
             channels_asked: None,
             switching_to: None,
+            song_ratings: Default::default(),
+            rows_shown: Vec::new(),
+            ratings_wake: None,
         }
     }
 
@@ -638,6 +647,7 @@ impl Content {
     /// what's shown is asked for again as this one's.
     fn on_logged_in(&mut self, v: bool, play: &Play) {
         self.logged_in = v;
+        self.song_ratings.reset();
         self.channels = None;
         self.channels_asked = None;
         crate::ui::saved::reset(v);
@@ -846,6 +856,82 @@ impl Content {
         self.settle_now();
         self.backend.request(Req::SwitchChannel { page_id, epoch });
         self.changed();
+    }
+
+    /// Seconds on the ratings' clock.
+    fn clock(&self) -> f64 {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64()
+    }
+
+    /// The ratings the app shows (`ratings::row`, `player_button`): of the songs in `rows`,
+    /// now on show, and of the song heard, with Settings › Song ratings' switches. Liked
+    /// songs are known to be liked; an unlike waiting on its Undo shows as none.
+    pub(crate) fn ratings_view(&mut self, rows: Vec<String>, play: &Play) -> Value {
+        use crate::ytm::SongRating;
+        self.rows_shown = rows;
+        self.sync_ratings(play);
+        let name = |r: Option<SongRating>| match r {
+            Some(SongRating::Like) => "like",
+            Some(SongRating::Dislike) => "dislike",
+            _ => "none",
+        };
+        let pending = self.pending_unlikes().to_vec();
+        let rating = |id: &str| if pending.iter().any(|p| p == id) { Some(SongRating::Indifferent) } else { self.song_ratings.get(id).or(self.liked.contains(id).then_some(SongRating::Like)) };
+        let rows: serde_json::Map<String, Value> = self.rows_shown.iter().map(|id| (id.clone(), json!(name(rating(id))))).collect();
+        // What's heard, as the player bar's heart likes it: a song version standing in for
+        // the music video.
+        let heard = play.with(|p| p.playing_as().or_else(|| p.current()).cloned());
+        let heard = heard.map(|t| {
+            let liked = play.with(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id)));
+            let disliked = self.song_ratings.get(&t.id) == Some(SongRating::Dislike);
+            json!({ "track": t, "liked": liked && !pending.contains(&t.id), "disliked": disliked })
+        });
+        json!({
+            "signedIn": self.logged_in,
+            "icons": crate::settings::flag("ratings_list_icons", true),
+            "dim": crate::settings::flag("ratings_dim_disliked", true),
+            "player": crate::settings::flag("ratings_player_button", true),
+            "confirm": crate::settings::flag("ratings_confirm_unlike", true),
+            "holdMs": crate::settings::get("ratings_unlike_hold_ms").and_then(|v| v.parse::<f32>().ok()).unwrap_or(600.0).round().clamp(200.0, 3000.0),
+            "rows": rows,
+            "heard": heard,
+        })
+    }
+
+    /// Ask for the ratings still wanted (`sync_ratings`): the song playing first, with the
+    /// player's button on, then the rows on show, with their icons or dimming on. A liked
+    /// song can't also be disliked, so Liked Music's rows aren't asked about.
+    pub(crate) fn sync_ratings(&mut self, play: &Play) {
+        if self.ratings_wake.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        self.ratings_wake = None;
+        let enabled = self.logged_in && (crate::settings::flag("ratings_list_icons", true) || crate::settings::flag("ratings_dim_disliked", true));
+        let player = self.logged_in && crate::settings::flag("ratings_player_button", true);
+        let (playing, generation) = play.with(|p| (p.playing_id().filter(|id| player && !id.is_empty()).map(str::to_owned), p.generation));
+        let changed = playing.as_ref().map(|id| (id.as_str(), generation)) != self.song_ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
+        if changed {
+            self.song_ratings.playing = playing.map(|id| (id, generation));
+            if let Some((id, _)) = &self.song_ratings.playing
+                && !matches!(self.song_ratings.entries.get(id), Some(crate::song_ratings::Entry::Confirmed(_)))
+            {
+                self.song_ratings.entries.remove(id);
+            }
+        }
+        let mut wanted = Vec::new();
+        if let Some((id, _)) = &self.song_ratings.playing {
+            wanted.push(id.clone());
+        }
+        if enabled {
+            wanted.extend(self.rows_shown.iter().cloned());
+        }
+        let first_playing = self.song_ratings.playing.is_some();
+        let fetch: Vec<String> = wanted.iter().enumerate().filter(|(i, id)| (*i == 0 && first_playing) || !self.liked.contains(*id)).map(|(_, id)| id.clone()).collect();
+        let now = self.clock();
+        if let Some(after) = self.song_ratings.sync(&self.backend, now, &fetch) {
+            self.ratings_wake = Some(Instant::now() + Duration::from_secs_f64(after.max(0.0)));
+        }
     }
 
     /// Settings › Storage › Clear cache: it's asked first.
@@ -1062,6 +1148,10 @@ impl Content {
                 return;
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, play),
+            Resp::SongRating { video_id, round, rating } => {
+                self.song_ratings.finish(video_id, round, rating, self.clock());
+                self.changed();
+            }
             Resp::Channels(c) => {
                 self.channels = Some(c);
                 self.changed();
@@ -1101,6 +1191,7 @@ impl Content {
                 let id = std::slice::from_ref(&video_id);
                 if ok {
                     self.lists.edits.confirm_likes(id, &[]);
+                    self.song_ratings.confirm(&video_id, crate::ytm::SongRating::Dislike);
                     if crate::settings::flag("ratings_dislike_notices", true) {
                         self.toast(crate::tr!("status-disliked"));
                     }
@@ -1122,6 +1213,7 @@ impl Content {
             }
             Resp::RatingRemoved { video_id, was_disliked, ok } => {
                 if ok {
+                    self.song_ratings.confirm(&video_id, crate::ytm::SongRating::Indifferent);
                     if was_disliked {
                         self.toast(crate::tr!("status-undisliked"));
                     } else {
@@ -1693,6 +1785,10 @@ impl Content {
                     let send = Req::Like { video_id: t.id.clone(), like: false };
                     self.unlike_soon(vec![t], send);
                 }
+            }
+            "RemoveDislike" => {
+                let id = str_of(&v, "id")?.to_owned();
+                self.backend.request(Req::RemoveRating { video_id: id, was_disliked: true });
             }
             "Dislike" => {
                 let t: Track = of(&v, "track")?;

@@ -56,6 +56,7 @@ mod shared {
     pub mod scene;
     pub mod shader;
     pub mod signin;
+    pub mod song_ratings;
     pub mod sponsorblock;
     pub mod stream;
     pub mod theme;

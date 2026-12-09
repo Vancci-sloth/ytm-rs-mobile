@@ -4,11 +4,12 @@
 // previous, play, next, repeat, with the time each side) and the line becomes seekable.
 import { useEffect, useMemo, useState } from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
-import { go, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
+import { act, go, player, shell, useCurrent, usePlayer, usePosition, useRatings, useShell, tr } from '../core';
 import { useTheme } from '../theme';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { PlayButton } from './PlayButton';
+import { DislikeButton, Heart, RED } from './Rating';
 import { SeekLine } from './SeekLine';
 import { tap, type Swipe } from './swipe';
 import { fmtEnd, fmtTime } from './time';
@@ -57,6 +58,7 @@ export function Bar({ np, swipe }: { np: Animated.AnimatedInterpolation<number>;
   const p = usePosition(!!state?.playing || frame.npOpen);
   const [shownPos, hold] = useHeldSeek(p.pos);
   const [width, setWidth] = useState(0);
+  const ratings = useRatings();
   const open = frame.npOpen;
 
   const seek = (secs: number) => {
@@ -108,6 +110,26 @@ export function Bar({ np, swipe }: { np: Animated.AnimatedInterpolation<number>;
             ) : null}
           </Text>
         </View>
+        {/* Like the song heard (`shell::player_bar`), and dislike it with the player's button on. */}
+        <Heart
+          liked={!!ratings?.heard?.liked}
+          confirm={!!ratings?.confirm}
+          holdMs={ratings?.holdMs ?? 600}
+          size={19}
+          hit={36}
+          color={RED}
+          fill={RED}
+          label={tr(ratings?.heard?.liked ? 'ui-unlike' : 'ui-like')}
+          onRate={(like) => act({ type: 'Like', track: ratings?.heard?.track ?? track, like })}
+        />
+        {ratings?.player && ratings.signedIn && ratings.heard ? (
+          <DislikeButton
+            disliked={ratings.heard.disliked}
+            size={19}
+            hit={34}
+            onPress={() => act(ratings.heard!.disliked ? { type: 'RemoveDislike', id: ratings.heard!.track.id } : { type: 'Dislike', track: ratings.heard!.track })}
+          />
+        ) : null}
         <PlayButton playing={!!state?.playing} buffering={!!state?.buffering} onPress={toggle} />
         <View style={{ width: 8 }} />
         <IconButton glyph={I.SKIP_FORWARD} size={22} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />

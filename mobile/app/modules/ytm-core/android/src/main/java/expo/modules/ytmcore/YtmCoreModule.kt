@@ -108,6 +108,14 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.themeList()
     }
 
+    Function("shapePng") { kind: String, px: Int, density: Double ->
+      uniffi.ytm_mobile.shapePng(kind, px.toUInt(), density.toFloat())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
+    }
+
+    Function("ratings") { rows: List<String> ->
+      uniffi.ytm_mobile.ratings(rows)
+    }
+
     Function("iconPng") { path: String, px: Int ->
       uniffi.ytm_mobile.iconPng(path, px.toUInt())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
     }

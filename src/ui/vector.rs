@@ -300,8 +300,8 @@ pub fn paint(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32) -> bo
 
 /// Lucide's thumbs-down (ISC, the licence of the icon font the app ships, whose glyph the
 /// song menu shows): the line across its cuff, and the hand.
-const DISLIKE_CUFF: &str = "M17 14V2";
-const DISLIKE_HAND: &str = "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
+pub const DISLIKE_CUFF: &str = "M17 14V2";
+pub const DISLIKE_HAND: &str = "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
 
 /// The thumbs-down, `filled` once the song is disliked, as the heart fills once it's liked.
 pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
@@ -335,10 +335,10 @@ fn heart_curve() -> &'static [[f32; 2]] {
 
 /// How much bigger than the heart its texture is: the outline lies on the curve, and half
 /// of it would be cut off at the widest point.
-const HEART_ROOM: f32 = 1.25;
+pub const HEART_ROOM: f32 = 1.25;
 
 /// The heart in a texture `px` wide, its inside or its outline `line` pixels wide.
-fn heart_image(px: usize, filled: bool, line: f32) -> ColorImage {
+pub fn heart_image(px: usize, filled: bool, line: f32) -> ColorImage {
     let s = px as f32 / HEART_ROOM / 34.0;
     let mut pts: Vec<[f32; 2]> = heart_curve().iter().map(|p| [p[0] * s + px as f32 / 2.0, p[1] * s + px as f32 / 2.0]).collect();
     let polys = if filled {

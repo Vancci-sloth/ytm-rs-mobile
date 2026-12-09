@@ -691,13 +691,21 @@ fn videos(s: &Sources) -> Section {
 }
 
 /// Settings › Content & ratings (`settings_content`). Show comments comes with comments
-/// (milestone 10); of Song ratings, what a phone does so far.
+/// (milestone 10).
 fn content(s: &Sources) -> Vec<Section> {
     let p = player_settings(s);
+    let hold = get("ratings_unlike_hold_ms").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(600.0, |v| v.round().clamp(200.0, 3000.0));
+    let safe = flag("ratings_confirm_unlike", true);
     let ratings = vec![
+        row("ratings_player_button", tr!("settings-ratings-player-button"), Some(tr!("settings-ratings-player-button-desc")), toggle(flag("ratings_player_button", true))),
+        row("ratings_list_icons", tr!("settings-ratings-list-icons"), Some(tr!("settings-ratings-list-icons-desc")), toggle(flag("ratings_list_icons", true))),
+        row("ratings_dim_disliked", tr!("settings-ratings-dim-disliked"), Some(tr!("settings-ratings-dim-disliked-desc")), toggle(flag("ratings_dim_disliked", true))),
         row("ratings_skip_disliked", tr!("settings-ratings-skip-disliked"), Some(tr!("settings-ratings-skip-disliked-desc")), toggle(flag("ratings_skip_disliked", false))),
         row("ratings_dislike_notices", tr!("settings-ratings-dislike-notices"), Some(tr!("settings-ratings-dislike-notices-desc")), toggle(flag("ratings_dislike_notices", true))),
         row("ratings_unlike_notices", tr!("settings-ratings-unlike-notices"), Some(tr!("settings-ratings-unlike-notices-desc")), toggle(flag("ratings_unlike_notices", true))),
+        row("ratings_confirm_unlike", tr!("settings-ratings-safe-likes"), Some(tr!("settings-ratings-safe-likes-desc")), toggle(safe)),
+        // Only with Safe likes on (`settings_content`): how long the heart is held.
+        row("ratings_unlike_hold_ms", tr!("settings-ratings-hold-to-remove"), None, slider(hold, (200.0, 3000.0, 50.0), Some(600.0), Some(600.0), |v| format!("{v:.0} ms"))).enabled(safe),
     ];
     vec![
         section(
@@ -1158,7 +1166,8 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
             put_flag(key, on);
             s.backend.set_hide_explicit(player_settings(s).hide_explicit, on);
         }
-        "resume_on_open" | "hide_search_videos" | "ratings_skip_disliked" | "ratings_dislike_notices" | "ratings_unlike_notices" => put_flag(key, on),
+        "resume_on_open" | "hide_search_videos" | "ratings_skip_disliked" | "ratings_dislike_notices" | "ratings_unlike_notices" | "ratings_player_button" | "ratings_list_icons" | "ratings_dim_disliked" | "ratings_confirm_unlike" => put_flag(key, on),
+        "ratings_unlike_hold_ms" => put(key, ((value.as_f64().unwrap_or(600.0) / 50.0).round() * 50.0).clamp(200.0, 3000.0).to_string()),
         "keep_screen_on" => {
             put_flag(key, on);
             // How the player stands says whether the screen stays on.
