@@ -112,6 +112,10 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.shapePng(kind, px.toUInt(), density.toFloat())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
     }
 
+    Function("setNpBottom") { points: Double ->
+      uniffi.ytm_mobile.setNpBottom(points.toFloat())
+    }
+
     Function("ratings") { rows: List<String> ->
       uniffi.ytm_mobile.ratings(rows)
     }

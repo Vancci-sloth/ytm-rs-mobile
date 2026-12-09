@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Animated, BackHandler, Easing, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { shell, startCore, useCurrent, useInsets, useShell } from './core';
+import YtmCore from './modules/ytm-core';
 import { PageView } from './screens/Pages';
 import { ThemeProvider, ForceDark, useTheme } from './theme';
 import { curve, easeBack, easeOut, useLinear } from './ui/anim';
@@ -53,6 +54,8 @@ function usePageIn(visits: number) {
 function Frame() {
   const t = useTheme();
   const insets = useInsets();
+  // Where Now playing's content ends, over the player bar: the visualizer stands there.
+  useEffect(() => YtmCore.setNpBottom(insets.bottom + BAR_H), [insets.bottom]);
   const frame = useShell();
   const track = useCurrent();
   const open = frame.npOpen && !!track;

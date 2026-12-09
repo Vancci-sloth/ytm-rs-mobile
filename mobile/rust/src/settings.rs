@@ -125,6 +125,7 @@ pub(crate) fn apply_at_start(audio: &AudioHandle, backend: &Backend) {
     backend.set_high_quality(flag("high_quality", true));
     backend.set_locale(locale());
     crate::ytm::set_podcasts(podcasts());
+    audio.set_spectrum(flag("visualizer", false));
     set_eq(audio);
     sync_tempo(audio);
 }
@@ -804,7 +805,7 @@ fn themes() -> Vec<Section> {
 
 /// Settings › Appearance (`settings_appearance`): what a phone draws of it. The window's
 /// material, title bar, centred search bar, zoom and smooth scrolling are the desktop's;
-/// Frosted glass and the visualizer come with their drawing.
+/// Frosted glass comes with its drawing.
 fn appearance() -> Section {
     use crate::scene::{BG_BRIGHTNESS, BG_SPEED};
     let c = crate::look::choices();
@@ -836,6 +837,7 @@ fn appearance() -> Section {
             row("bg_brightness", tr!("settings-background-brightness"), Some(tr!("settings-background-brightness-desc")), stepper(bg_brightness, BG_BRIGHTNESS, tr!("settings-brighter"), tr!("settings-darker"))),
             row("flat_bg", tr!("settings-flat-background"), Some(tr!("settings-flat-background-desc")), flat),
             row("reactive_bg", tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), toggle(c.reactive_bg.unwrap_or(true))),
+            row("visualizer", tr!("settings-visualizer"), Some(tr!("settings-visualizer-desc")), toggle(flag("visualizer", false))),
             row("dim_bright", tr!("settings-dim-bright-covers"), Some(tr!("settings-dim-bright-covers-desc")), toggle(c.dim_bright.unwrap_or(true))),
             row("font", tr!("settings-font"), Some(tr!("settings-font-desc-android")), choice(&c.font, fonts, 220)),
             row("anim_speed", tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), anim_step),
@@ -1168,6 +1170,11 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         }
         "resume_on_open" | "hide_search_videos" | "ratings_skip_disliked" | "ratings_dislike_notices" | "ratings_unlike_notices" | "ratings_player_button" | "ratings_list_icons" | "ratings_dim_disliked" | "ratings_confirm_unlike" => put_flag(key, on),
         "ratings_unlike_hold_ms" => put(key, ((value.as_f64().unwrap_or(600.0) / 50.0).round() * 50.0).clamp(200.0, 3000.0).to_string()),
+        "visualizer" => {
+            put_flag(key, on);
+            s.audio.set_spectrum(on);
+            crate::look::changed();
+        }
         "keep_screen_on" => {
             put_flag(key, on);
             // How the player stands says whether the screen stays on.

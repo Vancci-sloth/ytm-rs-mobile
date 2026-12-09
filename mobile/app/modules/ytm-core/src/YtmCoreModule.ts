@@ -74,6 +74,8 @@ declare class YtmCoreModule extends NativeModule<Events> {
   settingsSet(key: string, value: string): string;
   /** The app's icon as the launcher shows it, `px` square, as a PNG `data:` URI. */
   appIcon(px: number): string | null;
+  /** How far up from the bottom Now playing's content ends, in points (the player bar's over the rest). */
+  setNpBottom(points: number): void;
   /** Keeps the screen on, or lets it go off again. */
   keepScreenOn(on: boolean): void;
   /** Starts the app again (Settings' Restart to apply). */

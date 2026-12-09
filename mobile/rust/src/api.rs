@@ -326,6 +326,16 @@ pub fn theme_cover(id: String) -> Option<Vec<u8>> {
     crate::preset::cover(&id).map(<[u8]>::to_vec)
 }
 
+/// How far up from the bottom Now playing's content ends, in points: the player bar is
+/// over the rest (the visualizer stands on it).
+#[uniffi::export]
+pub fn set_np_bottom(points: f32) {
+    #[cfg(target_os = "android")]
+    crate::stage::set_np_bottom(points);
+    #[cfg(not(target_os = "android"))]
+    let _ = points;
+}
+
 /// The phone's accent colours (Material You's) for dark and light pages, `#rrggbb`, or
 /// none where the phone has none: what Accent colour › System and a theme's "system"
 /// accent use.

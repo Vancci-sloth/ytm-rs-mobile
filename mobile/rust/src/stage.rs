@@ -372,6 +372,11 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                             let d = NpDim::new(&s, false, false);
                             let moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
                             scene::np_over(&p, screen, &s);
+                            // Settings › Appearance › Visualizer, while a song plays.
+                            if s.playing && crate::settings::flag("visualizer", false) {
+                                visualizer(&p, screen, s.accent, &play.spectrum());
+                                animated = true;
+                            }
                             moves
                         }
                         Kind::Lyrics => {
@@ -417,6 +422,28 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     // Done with the surface before the app lets it go.
     unsafe { gl.gl.finish() };
     Ok(())
+}
+
+/// How far up from the bottom Now playing's content ends: the player bar is over the
+/// rest (in points, set by the app).
+static NP_BOTTOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn set_np_bottom(points: f32) {
+    NP_BOTTOM.store(points.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Settings › Appearance › Visualizer (`nowplaying::visualizer`): a bar per band along the
+/// content's bottom, in the accent, faint enough for the lyrics and art over it.
+fn visualizer(painter: &egui::Painter, rect: Rect, accent: Color32, bars: &[f32]) {
+    let bottom = rect.bottom() - f32::from_bits(NP_BOTTOM.load(std::sync::atomic::Ordering::Relaxed));
+    let (gap, max_h) = (4.0, rect.height() * 0.22);
+    let w = (rect.width() - gap * (bars.len() + 1) as f32) / bars.len() as f32;
+    let color = crate::theme::with_alpha(accent, 0.35);
+    for (i, v) in bars.iter().enumerate() {
+        let h = (v * max_h).max(2.0);
+        let x = rect.left() + gap + i as f32 * (w + gap);
+        painter.rect_filled(Rect::from_min_max(egui::pos2(x, bottom - h), egui::pos2(x + w, bottom)), w.min(6.0) / 2.0, color);
+    }
 }
 
 /// Now playing's lyrics panel over `rect`, as the desktop's `lyrics_panel`: loading,

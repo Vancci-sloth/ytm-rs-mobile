@@ -562,6 +562,11 @@ impl Play {
         self.cover.lock().unwrap().art.accent
     }
 
+    /// The visualizer's bands, as the audio engine has them now.
+    pub(crate) fn spectrum(&self) -> Vec<f32> {
+        self.audio.status.spectrum().to_vec()
+    }
+
     /// Seconds since the core started: the clock the background is drawn on.
     pub(crate) fn now(&self) -> f64 {
         self.started.elapsed().as_secs_f64()

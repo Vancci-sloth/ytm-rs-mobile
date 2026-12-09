@@ -140,11 +140,11 @@ mobile/
    desktop's. Still to come, each with what it sets: Play on and Find speakers (Cast and
    AirPlay, 10), Show and play music videos, their quality, Ambient light, Animated
    covers and SponsorBlock (music videos, 10), Show comments (10), Connections and
-   Downloads (10), Frosted glass and the visualizer (with their drawing), and App icon
+   Downloads (10), Frosted glass (with its drawing), and App icon
    (launcher icons). With it came the ratings' drawing (the bar's heart with its hold
    to take a like away, its dislike button, and the rows' hearts and dislikes, the
-   ratings asked for as the desktop's, now `src/song_ratings.rs`), switching channels,
-   and About's sign-off)*
+   ratings asked for as the desktop's, now `src/song_ratings.rs`), the visualizer under
+   Now playing, switching channels, and About's sign-off)*
 10. **The rest** — Listen together, Spotify transfer, downloads, comments, Last.fm and
     ListenBrainz, Recognize song, music videos, AirPlay and Cast.
 
