@@ -72,8 +72,8 @@ declare class YtmCoreModule extends NativeModule<Events> {
   settingsView(tab: string | null, query: string): string;
   /** A row's control changed: its `key` and new value as JSON; answers `{ copy, toast, restart }`. */
   settingsSet(key: string, value: string): string;
-  /** The app's icon as the launcher shows it, `px` square, as a PNG `data:` URI. */
-  appIcon(px: number): string | null;
+  /** Switches the launcher's icon to alias `id` of `ids` (Settings › App icon). */
+  setAppIcon(id: string, ids: string[]): void;
   /** How far up from the bottom Now playing's content ends, in points (the player bar's over the rest). */
   setNpBottom(points: number): void;
   /** Keeps the screen on, or lets it go off again. */

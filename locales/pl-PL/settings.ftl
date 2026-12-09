@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = Okno zmieni się przy następnym uru
 
 settings-app-icon-note-linux = Zmienia ikonę w menu aplikacji, w oknie i w zasobniku systemowym.
 settings-app-icon-note = Zmienia ikonę w oknie, na pasku zadań, w zasobniku i w menu Start.
+settings-app-icon-note-android = Zmienia ikonę na ekranie głównym i na liście aplikacji po wyjściu z aplikacji.
 settings-app-icon = Ikona aplikacji
 settings-preview = Podgląd
 settings-preview-desc = Tak wygląda ikona na pasku zadań i w zasobniku.

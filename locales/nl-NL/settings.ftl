@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = Het venster verandert bij de volgend
 
 settings-app-icon-note-linux = Wijzigt het pictogram in het appmenu, op het venster en in het systeemvak.
 settings-app-icon-note = Wijzigt het pictogram op het venster, op de taakbalk, in het systeemvak en in het startmenu.
+settings-app-icon-note-android = Verandert het pictogram op het startscherm en in de app-lijst zodra je de app verlaat.
 settings-app-icon = App-pictogram
 settings-preview = Voorbeeld
 settings-preview-desc = Zo ziet het pictogram eruit op de taakbalk en in het systeemvak.

@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = विंडो अगली शु�
 
 settings-app-icon-note-linux = ऐप मेनू, विंडो और ट्रे में आइकन बदलता है
 settings-app-icon-note = विंडो, टास्कबार, ट्रे और स्टार्ट मेनू पर आइकन बदलता है
+settings-app-icon-note-android = ऐप से बाहर निकलते ही होम स्क्रीन और ऐप सूची में आइकन बदल देता है।
 settings-app-icon = ऐप आइकन
 settings-preview = पूर्वावलोकन
 settings-preview-desc = यह टास्कबार और ट्रे में कैसा दिखता है।

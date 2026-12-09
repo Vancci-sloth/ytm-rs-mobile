@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = หน้าต่างจะเป
 
 settings-app-icon-note-linux = เปลี่ยนไอคอนในเมนูแอพ บนหน้าต่าง และในถาด
 settings-app-icon-note = เปลี่ยนไอคอนบนหน้าต่าง แถบงาน ถาด และเมนู Start
+settings-app-icon-note-android = เปลี่ยนไอคอนบนหน้าจอหลักและในรายการแอปเมื่อคุณออกจากแอป
 settings-app-icon = ไอคอนแอป
 settings-preview = ดูตัวอย่าง
 settings-preview-desc = ลักษณะที่ปรากฏบนทาสก์บาร์และในถาด

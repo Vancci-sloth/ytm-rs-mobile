@@ -331,6 +331,7 @@ settings-keep-on-top-wayland-restart-desc = 下次啟動時視窗才換。
 
 settings-app-icon-note-linux = 換應用程式選單、視窗和系統匣裡的圖示
 settings-app-icon-note = 換視窗、工作列、系統匣和開始功能表上的圖示
+settings-app-icon-note-android = 離開 App 後，變更主畫面和 App 清單中的圖示。
 settings-app-icon = 應用程式圖示
 settings-preview = 預覽
 settings-preview-desc = 在工作列和系統匣裡長這樣。

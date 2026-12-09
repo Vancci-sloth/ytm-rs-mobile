@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = Pencere bir sonraki başlangıçtan 
 
 settings-app-icon-note-linux = Uygulama menüsündeki, penceredeki ve tepsideki simgeyi değiştirir
 settings-app-icon-note = Pencere, görev çubuğu, tepsi ve Başlat menüsündeki simgeyi değiştirir
+settings-app-icon-note-android = Uygulamadan çıktığınızda ana ekrandaki ve uygulama listesindeki simgeyi değiştirir.
 settings-app-icon = Uygulama simgesi
 settings-preview = Önizleme
 settings-preview-desc = Görev çubuğunda ve tepside nasıl göründüğü.

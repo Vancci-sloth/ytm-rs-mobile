@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = Вікно зміниться під
 
 settings-app-icon-note-linux = Змінює піктограму в меню застосунків, вікні та області сповіщень.
 settings-app-icon-note = Змінює піктограму у вікні, на панелі завдань, в області сповіщень і меню «Пуск».
+settings-app-icon-note-android = Змінює значок на головному екрані та в списку програм, щойно ви вийдете з програми.
 settings-app-icon = Піктограма застосунку
 settings-preview = Попередній перегляд
 settings-preview-desc = Вигляд піктограми на панелі завдань і в області сповіщень.

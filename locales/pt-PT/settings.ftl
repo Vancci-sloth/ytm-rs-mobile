@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = A janela muda no seguinte início.
 
 settings-app-icon-note-linux = Altera o ícone no menu de aplicações, na janela e no tabuleiro
 settings-app-icon-note = Altera o ícone na janela, na barra de tarefas, no tabuleiro e no menu Iniciar
+settings-app-icon-note-android = Muda o ícone no ecrã principal e na lista de apps quando sais da app.
 settings-app-icon = Ícone da aplicação
 settings-preview = Prévia
 settings-preview-desc = Como fica na barra de tarefas e no tabuleiro.

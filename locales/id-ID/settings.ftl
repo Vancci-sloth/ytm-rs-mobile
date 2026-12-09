@@ -323,6 +323,7 @@ settings-keep-on-top-wayland-restart-desc = Jendelanya berubah mulai peluncuran 
 
 settings-app-icon-note-linux = Mengubah ikon di menu aplikasi, di jendela, dan di tray
 settings-app-icon-note = Mengubah ikon di jendela, taskbar, tray, dan menu Start
+settings-app-icon-note-android = Mengubah ikon di layar utama dan di daftar aplikasi setelah Anda keluar dari aplikasi.
 settings-app-icon = Ikon aplikasi
 settings-preview = Pratinjau
 settings-preview-desc = Tampilannya di taskbar dan di tray.

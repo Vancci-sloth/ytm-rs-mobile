@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = Окно изменится при �
 
 settings-app-icon-note-linux = Меняет значок в меню приложений, окне и области уведомлений.
 settings-app-icon-note = Меняет значок в окне, на панели задач, в области уведомлений и меню «Пуск».
+settings-app-icon-note-android = Меняет значок на главном экране и в списке приложений, когда вы выходите из приложения.
 settings-app-icon = Значок приложения
 settings-preview = Предпросмотр
 settings-preview-desc = Как значок выглядит на панели задач и в области уведомлений.

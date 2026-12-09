@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = La finestra cambia al prossimo avvio
 
 settings-app-icon-note-linux = Cambia l’icona nel menu delle applicazioni, sulla finestra e nell’area di notifica.
 settings-app-icon-note = Cambia l’icona sulla finestra, nella barra delle applicazioni, nell’area di notifica e nel menu Start.
+settings-app-icon-note-android = Cambia l’icona nella schermata Home e nell’elenco delle app quando esci dall’app.
 settings-app-icon = Icona dell’app
 settings-preview = Anteprima
 settings-preview-desc = Aspetto sulla barra delle applicazioni e nell’area di notifica.

@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = La ventana cambia en el próximo ini
 
 settings-app-icon-note-linux = Cambia el icono en el menú de apps, en la ventana y en la bandeja
 settings-app-icon-note = Cambia el icono en la ventana, la barra de tareas, la bandeja y el menú Inicio
+settings-app-icon-note-android = Cambia el icono de la pantalla de inicio y de la lista de apps al salir de la app.
 settings-app-icon = Icono de la app
 settings-preview = Vista previa
 settings-preview-desc = Cómo se ve en la barra de tareas y en la bandeja.

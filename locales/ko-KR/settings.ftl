@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = 창은 다음 시작부터 바뀝니
 
 settings-app-icon-note-linux = 앱 메뉴, 창, 트레이의 아이콘을 변경합니다.
 settings-app-icon-note = 창, 작업 표시줄, 트레이 및 시작 메뉴의 아이콘을 변경합니다.
+settings-app-icon-note-android = 앱에서 나가면 홈 화면과 앱 목록의 아이콘이 바뀝니다.
 settings-app-icon = 앱 아이콘
 settings-preview = 시사
 settings-preview-desc = 작업 표시줄과 트레이에 표시되는 모습입니다.

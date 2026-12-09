@@ -176,7 +176,14 @@ export function startCore() {
   });
   // How the player stands, in case it played on while the JavaScript was away.
   player({ type: 'State' });
-  AppState.addEventListener('change', (s) => s !== 'active' && YtmCore.savePlayer());
+  AppState.addEventListener('change', (s) => {
+    if (s === 'active') return;
+    YtmCore.savePlayer();
+    if (s === 'background' && appIconSoon) {
+      YtmCore.setAppIcon(appIconSoon.id, appIconSoon.ids);
+      appIconSoon = null;
+    }
+  });
 }
 
 export const player = (cmd: object) => YtmCore.player(JSON.stringify(cmd));
@@ -235,7 +242,8 @@ export type SettingControl =
   | { kind: 'pills'; pills: { label: string; glyph: string | null; primary: boolean; act: string }[] }
   | { kind: 'field'; label: string; value: string; hint: string; save: { label: string; primary: boolean }; note: string }
   | { kind: 'error' }
-  | { kind: 'signoff' }
+  | { kind: 'signoff'; icon: string }
+  | { kind: 'appicons'; tiles: { id: string; name: string; selected: boolean }[] }
   | { kind: 'busy' }
   | { kind: 'none' };
 export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl };
@@ -265,12 +273,17 @@ const subscribeSettings = (f: () => void) => {
 /** Settings at `tab` (null: the categories), or what `query` finds. */
 export const useSettings = (tab: string | null, query: string) => useSyncExternalStore(subscribeSettings, () => readSettings(tab, query));
 
+let appIconSoon: { id: string; ids: string[] } | null = null;
+
 /** A setting changed (a row's key, its new value or a pill's act). */
 export function setSetting(key: string, value: unknown) {
   const out = JSON.parse(YtmCore.settingsSet(key, JSON.stringify(value)));
   if (out.copy) YtmCore.copy(out.copy);
   if (out.toast) toasts.set({ text: out.toast, at: Date.now() });
   if (out.restart) YtmCore.restart();
+  // The launcher's icon switches once the app is in the background: Android closes the
+  // app when the icon it was opened from goes.
+  if (out.appIcon) appIconSoon = { id: out.appIcon, ids: out.appIcons };
   settingsChanges.set(settingsChanges.get() + 1);
   readRatingsSoon();
   // What a page shows may have changed with it (Song info, podcasts).

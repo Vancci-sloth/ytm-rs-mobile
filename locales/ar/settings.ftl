@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = تتغيّر النافذة بدءً
 
 settings-app-icon-note-linux = يغيّر الأيقونة في قائمة التطبيقات وعلى النافذة وفي شريط النظام
 settings-app-icon-note = يغيّر الأيقونة على النافذة وشريط المهام وشريط النظام وقائمة ابدأ
+settings-app-icon-note-android = يغيّر الأيقونة على الشاشة الرئيسية وفي قائمة التطبيقات عند مغادرة التطبيق.
 settings-app-icon = أيقونة التطبيق
 settings-preview = معاينة
 settings-preview-desc = شكلها على شريط المهام وفي شريط النظام.

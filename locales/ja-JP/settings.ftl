@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = ウィンドウは次回の起動時
 
 settings-app-icon-note-linux = アプリ メニュー、ウィンドウ、通知領域のアイコンを変えます。
 settings-app-icon-note = ウィンドウ、タスクバー、通知領域、スタート メニューのアイコンを変えます。
+settings-app-icon-note-android = アプリを離れると、ホーム画面とアプリ一覧のアイコンが変わります。
 settings-app-icon = アプリアイコン
 settings-preview = プレビュー
 settings-preview-desc = タスクバーと通知領域での表示です。

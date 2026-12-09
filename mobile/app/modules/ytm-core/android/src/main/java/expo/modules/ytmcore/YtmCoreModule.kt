@@ -156,17 +156,16 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.menu(json)
     }
 
-    // The app's icon as the launcher shows it, as a PNG `data:` URI (Settings › About).
-    Function("appIcon") { px: Int ->
+    // Settings › App icon: the launcher's icon, one of the aliases plugins/withAppIcons.js
+    // adds (`id`), the others switched off.
+    Function("setAppIcon") { id: String, ids: List<String> ->
       val context = appContext.reactContext ?: return@Function null
-      val drawable = context.packageManager.getApplicationIcon(context.packageName)
-      val bitmap = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
-      val canvas = android.graphics.Canvas(bitmap)
-      drawable.setBounds(0, 0, px, px)
-      drawable.draw(canvas)
-      val out = java.io.ByteArrayOutputStream()
-      bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-      "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+      val pm = context.packageManager
+      for (other in ids) {
+        val state = if (other == id) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        pm.setComponentEnabledSetting(android.content.ComponentName(context.packageName, "${context.packageName}.AppIcon_$other"), state, android.content.pm.PackageManager.DONT_KILL_APP)
+      }
+      null
     }
 
     Function("settingsView") { tab: String?, query: String ->

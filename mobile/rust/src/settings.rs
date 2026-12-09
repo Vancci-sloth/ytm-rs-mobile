@@ -228,6 +228,7 @@ pub(crate) enum Tab {
     Content,
     Themes,
     Appearance,
+    AppIcon,
     Account,
     General,
     Advanced,
@@ -235,7 +236,7 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Playback,
         Self::Sound,
         Self::Equalizer,
@@ -244,6 +245,7 @@ impl Tab {
         Self::Content,
         Self::Themes,
         Self::Appearance,
+        Self::AppIcon,
         Self::Account,
         Self::General,
         Self::Advanced,
@@ -254,7 +256,7 @@ impl Tab {
         use Tab::*;
         [
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
-            (tr!("settings-group-look"), &[Themes, Appearance]),
+            (tr!("settings-group-look"), &[Themes, Appearance, AppIcon]),
             (tr!("settings-group-accounts"), &[Account]),
             (tr!("settings-group-app"), &[General, Advanced, About]),
         ]
@@ -270,6 +272,7 @@ impl Tab {
             Self::Content => "Content",
             Self::Themes => "Themes",
             Self::Appearance => "Appearance",
+            Self::AppIcon => "AppIcon",
             Self::Account => "Account",
             Self::General => "General",
             Self::Advanced => "Advanced",
@@ -291,6 +294,7 @@ impl Tab {
             Self::Content => tr!("settings-content-and-ratings"),
             Self::Themes => tr!("settings-themes"),
             Self::Appearance => tr!("settings-appearance"),
+            Self::AppIcon => tr!("settings-app-icon"),
             Self::Account => tr!("settings-account"),
             Self::General => tr!("settings-general"),
             Self::Advanced => tr!("settings-advanced"),
@@ -310,6 +314,7 @@ impl Tab {
             Self::Content => json!({ "path": lucide::SHIELD }),
             Self::Themes => json!({ "path": lucide::PALETTE }),
             Self::Appearance => json!({ "path": lucide::PAINTBRUSH }),
+            Self::AppIcon => json!({ "path": lucide::IMAGE }),
             Self::Account => json!({ "glyph": "CIRCLE_USER" }),
             Self::General => json!({ "glyph": "SETTINGS" }),
             Self::Advanced => json!({ "path": lucide::WRENCH }),
@@ -422,6 +427,7 @@ fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
         Tab::Content => content(s),
         Tab::Themes => themes(),
         Tab::Appearance => vec![appearance()],
+        Tab::AppIcon => vec![app_icon()],
         Tab::Account => vec![account(s)],
         Tab::General => general(),
         Tab::Advanced => advanced(s),
@@ -845,6 +851,40 @@ fn appearance() -> Section {
     )
 }
 
+/// The launcher's icons (`appicon::ALL`), with their names.
+const APP_ICONS: [&str; 10] = ["classic", "official", "smilering", "gear", "wave", "vinyl", "lyrics", "duet", "kawarp", "fluent"];
+
+fn app_icon_name(id: &str) -> &'static str {
+    match id {
+        "official" => "YT Music",
+        "smilering" => tr!("settings-app-icon-smile-ring"),
+        "gear" => tr!("settings-app-icon-rust-gear"),
+        "wave" => tr!("settings-app-icon-waveform"),
+        "vinyl" => tr!("settings-app-icon-record"),
+        "lyrics" => tr!("settings-app-icon-lit-line"),
+        "duet" => tr!("settings-app-icon-duet"),
+        "kawarp" => tr!("settings-app-icon-warp"),
+        "fluent" => "Fluent",
+        _ => tr!("settings-app-icon-classic"),
+    }
+}
+
+/// The launcher's icon picked (`app_icon`): the classic one until another is.
+pub(crate) fn app_icon_id() -> String {
+    get("app_icon").filter(|id| APP_ICONS.contains(&id.as_str())).unwrap_or_else(|| "classic".to_owned())
+}
+
+/// Settings › App icon (`settings_app_icon`): the launcher's icon, a tile each. There's
+/// no taskbar to preview it on.
+fn app_icon() -> Section {
+    let current = app_icon_id();
+    let tiles: Vec<Value> = APP_ICONS.iter().map(|id| json!({ "id": id, "name": app_icon_name(id), "selected": *id == current })).collect();
+    let mut sec = section(tr!("settings-app-icon"), vec![row("app_icon", tr!("settings-app-icon"), Some(tr!("settings-app-icon-note-android")), json!({ "kind": "appicons", "tiles": tiles }))]);
+    sec.note = Some(tr!("settings-app-icon-note-android").to_owned());
+    sec.value = Some(app_icon_name(&current).to_owned());
+    sec
+}
+
 /// Settings › Account (`settings_account`). Switching channels is still to come.
 fn account(s: &mut Sources) -> Section {
     let a = s.content.account();
@@ -1059,7 +1099,7 @@ fn sign_off() -> Section {
         }
         None => tr!("settings-counting-downloads").to_owned(),
     };
-    let mut sec = section("", vec![row("sign_off", "ytm-rs", Some(&text), json!({ "kind": "signoff" }))]);
+    let mut sec = section("", vec![row("sign_off", "ytm-rs", Some(&text), json!({ "kind": "signoff", "icon": app_icon_id() }))]);
     sec.title.clear();
     sec
 }
@@ -1146,7 +1186,8 @@ fn player_setting(play: &Play, key: &str, value: Value) -> anyhow::Result<()> {
 }
 
 /// A row's control changed (`key`, as the view names it, and its new `value`). What the
-/// app's left to do comes back: `{copy}` (put on the clipboard), `{toast}`, `{restart}`.
+/// app's left to do comes back: `{copy}` (put on the clipboard), `{toast}`, `{restart}`,
+/// `{appIcon, appIcons}` (the launcher's icon to switch to, of all of them).
 pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<Value> {
     let on = value.as_bool().unwrap_or(false);
     let text = value.as_str().unwrap_or_default();
@@ -1241,6 +1282,12 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "proxy_test" => test_proxy(s.backend),
         "cache" => s.content.ask_clear_cache(),
         "channel" => s.content.switch_channel(text),
+        "app_icon" if APP_ICONS.contains(&text) => {
+            put(key, text);
+            // The app switches the launcher's alias.
+            out["appIcon"] = json!(text);
+            out["appIcons"] = json!(APP_ICONS);
+        }
         "version" => {
             out["copy"] = json!(crate::update::build_version());
             out["toast"] = json!(tr!("settings-version-copied"));

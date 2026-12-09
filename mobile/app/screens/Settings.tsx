@@ -4,9 +4,10 @@
 // (docs/mobile/ui-spec.md §4). The core lays every row out (mobile/rust/src/settings.rs);
 // this draws them.
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, PixelRatio, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { openSettings, setSetting, tr, useSettings, useShell, type SettingRow as Row, type SettingSection, type SettingsTabRow, type ThemeCard } from '../core';
 import YtmCore from '../modules/ytm-core';
+import { APP_ICONS } from '../ui/appIcons';
 import { ColorSwatch } from '../ui/colorPick';
 import { useTheme } from '../theme';
 import { Pill } from '../ui/controls';
@@ -196,18 +197,52 @@ function ThemeGrid({ cards, onPick }: { cards: ThemeCard[]; onPick(id: string): 
   );
 }
 
-const appIcons = new Map<number, string | null>();
+/** Settings › App icon's tiles (`app_icons`): five across where they fit, else two, each
+ * the icon over its name; the one in use in the accent. */
+function AppIconGrid({ tiles, onPick }: { tiles: { id: string; name: string; selected: boolean }[]; onPick(id: string): void }) {
+  const t = useTheme();
+  const [avail, setAvail] = useState(0);
+  const gap = 12;
+  const cols = avail + gap >= 5 * (92 + gap) ? 5 : 2;
+  const w = Math.floor((avail + gap) / cols - gap);
+  return (
+    <View onLayout={(e) => setAvail(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
+      {avail
+        ? tiles.map((tile) => (
+            <Pressable
+              key={tile.id}
+              accessibilityRole="button"
+              accessibilityLabel={tile.name}
+              accessibilityState={{ selected: tile.selected }}
+              onPress={() => !tile.selected && onPick(tile.id)}
+              style={({ pressed }) => ({
+                width: w,
+                height: 112,
+                borderRadius: t.corner(12),
+                borderWidth: 2,
+                borderColor: tile.selected ? t.color.accent : t.glass(0.06),
+                backgroundColor: tile.selected ? t.color.accent + '24' : t.glass(0.03 + 0.04 * (pressed ? 1 : 0)),
+                alignItems: 'center',
+              })}
+            >
+              <Image source={APP_ICONS[tile.id]} style={{ width: 56, height: 56, marginTop: 46 - 28 - 2 }} />
+              <Text numberOfLines={1} style={[t.font('semibold', w < 108 ? 12 : 13), { color: t.color.text, position: 'absolute', top: 84 - 10, left: 6, right: 6, textAlign: 'center' }]}>
+                {tile.name}
+              </Text>
+            </Pressable>
+          ))
+        : null}
+    </View>
+  );
+}
 
 /** The last thing on About (`settings_sign_off`): the app's icon, its name and how many
  * times it's been downloaded, centred. */
-function SignOff({ name, text }: { name: string; text: string }) {
+function SignOff({ name, text, icon }: { name: string; text: string; icon: string }) {
   const t = useTheme();
-  const px = Math.round(44 * PixelRatio.get());
-  if (!appIcons.has(px)) appIcons.set(px, YtmCore.appIcon(px));
-  const appIcon = appIcons.get(px);
   return (
     <View style={{ marginTop: 40, height: 96, alignItems: 'center' }}>
-      {appIcon ? <Image source={{ uri: appIcon, width: 44, height: 44 }} style={{ width: 44, height: 44 }} /> : <View style={{ height: 44 }} />}
+      <Image source={APP_ICONS[icon] ?? APP_ICONS.classic} style={{ width: 44, height: 44 }} />
       <Text style={[t.font('bold', 17), { color: t.color.text, marginTop: 4 }]}>{name}</Text>
       <Text style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 4 }]}>{text}</Text>
     </View>
@@ -280,7 +315,16 @@ function Sections({ sections, hold }: { sections: SettingSection[]; hold(held: b
       {sections.map((s, i) => {
         // The theme gallery isn't a card of rows: its cards stand on the page.
         const grid = s.rows.length === 1 && s.rows[0].control.kind === 'themes' ? s.rows[0] : null;
-        if (s.rows.length === 1 && s.rows[0].control.kind === 'signoff') return <SignOff key="sign-off" name={s.rows[0].title} text={s.rows[0].desc ?? ''} />;
+        const only = s.rows.length === 1 ? s.rows[0] : null;
+        if (only?.control.kind === 'signoff') return <SignOff key="sign-off" name={only.title} text={only.desc ?? ''} icon={only.control.icon} />;
+        if (only?.control.kind === 'appicons') {
+          const tiles = only.control.tiles;
+          return (
+            <SettingsSection key={`${s.title}-${i}`} title={s.title} heading={s.heading} value={s.value} note={s.note} first={i === 0} bare>
+              <AppIconGrid tiles={tiles} onPick={(id) => setSetting(only.key, id)} />
+            </SettingsSection>
+          );
+        }
         return (
           <SettingsSection key={`${s.title}-${i}`} title={s.title} heading={s.heading} value={s.value} note={s.note} below={s.below} first={i === 0} bare={!!grid}>
             {grid && grid.control.kind === 'themes' ? <ThemeGrid cards={grid.control.cards} onPick={(id) => setSetting(grid.key, id)} /> : <Rows rows={s.rows} hold={hold} />}

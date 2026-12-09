@@ -295,6 +295,7 @@ settings-keep-on-top-wayland-restart-desc = Das Fenster ändert sich beim nächs
 
 settings-app-icon-note-linux = Ändert das Symbol im Anwendungsmenü, im Fenster und im Infobereich.
 settings-app-icon-note = Ändert das Symbol im Fenster, in der Taskleiste, im Infobereich und im Startmenü.
+settings-app-icon-note-android = Ändert das Symbol auf dem Startbildschirm und in der App-Liste, sobald du die App verlässt.
 settings-app-icon = App-Symbol
 settings-preview = Vorschau
 settings-preview-desc = So sieht das Symbol in der Taskleiste und im Infobereich aus.

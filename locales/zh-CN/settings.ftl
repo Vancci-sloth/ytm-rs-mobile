@@ -280,6 +280,7 @@ settings-keep-on-top-wayland-restart-desc = 窗口从下次启动起改变。
 
 settings-app-icon-note-linux = 更改应用程序菜单、窗口和托盘中的图标
 settings-app-icon-note = 更改窗口、任务栏、托盘和开始菜单上的图标
+settings-app-icon-note-android = 离开应用后，更改主屏幕和应用列表中的图标。
 settings-app-icon = 应用程序图标
 settings-preview = 预览
 settings-preview-desc = 它在任务栏和托盘中的外观。
