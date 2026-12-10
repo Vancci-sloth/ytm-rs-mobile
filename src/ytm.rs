@@ -1750,17 +1750,25 @@ fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
-/// Recently played, newest first, each song once.
-pub async fn history(api: &Api) -> anyhow::Result<Vec<Track>> {
+/// The days YouTube Music files what was played under (Today, Yesterday…), each with
+/// the row its songs start at.
+pub type HistoryDays = Vec<(usize, String)>;
+
+/// Recently played, newest first, each song once, and the days they're filed under.
+pub async fn history(api: &Api) -> anyhow::Result<(Vec<Track>, HistoryDays)> {
     let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_history", "params": "oggECgIIAQ%3D%3D" })).await?;
     let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
     let mut seen = std::collections::HashSet::new();
-    Ok(arr(sections)
-        .iter()
-        .flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]))
-        .filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]))
-        .filter(|t| seen.insert(t.id.clone()))
-        .collect())
+    let (mut tracks, mut days) = (Vec::new(), Vec::new());
+    for shelf in arr(sections).iter().map(|s| &s["musicShelfRenderer"]) {
+        let from = tracks.len();
+        tracks.extend(arr(&shelf["contents"]).iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).filter(|t| seen.insert(t.id.clone())));
+        // A day whose songs were all played since has nothing left under it.
+        if let Some(day) = text(&shelf["title"]).filter(|_| tracks.len() > from) {
+            days.push((from, day));
+        }
+    }
+    Ok((tracks, days))
 }
 
 /// Songs the account uploaded (Library > Uploads on music.youtube.com).

@@ -4,11 +4,11 @@
 // (mobile/rust/src/content/downloads.rs).
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { act, tr, type Thumb, type Track } from '../core';
+import { act, go, tr, type Thumb, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Cover } from '../ui/Cover';
 import { Chip, Pill } from '../ui/controls';
-import { I, Icon } from '../ui/icon';
+import { I, Icon, M, MIcon } from '../ui/icon';
 import { GUTTER } from '../ui/Shelf';
 import { SongRow } from '../ui/SongRow';
 import { FindTools, TrackList, type SongsData } from './Collection';
@@ -123,9 +123,34 @@ function OpenKept({ d, head }: { d: DownloadsData; head: ReactNode }) {
   );
 }
 
+/** Nothing downloaded: a tick, how to download, and the way to Search, in the middle of
+ * the page as YouTube Music's. */
+function Empty({ d, head }: { d: DownloadsData; head: ReactNode }) {
+  const t = useTheme();
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ paddingHorizontal: GUTTER }}>{head}</View>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingTop: 16 }}>
+        <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.color.textDim, alignItems: 'center', justifyContent: 'center' }}>
+          <MIcon glyph={M.CHECK} size={30} color={t.color.bg} />
+        </View>
+        <Text style={[t.font('regular', 14), { color: t.color.textDim, lineHeight: 20, textAlign: 'center', marginTop: 20 }]}>{d.empty}</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => go({ kind: 'Search', id: '' })}
+          style={({ pressed }) => ({ height: 36, borderRadius: 18, paddingHorizontal: 16, marginTop: 32, justifyContent: 'center', backgroundColor: t.color.text, opacity: pressed ? 0.85 : 1 })}
+        >
+          <Text style={[t.font('regular', 14), { color: t.color.bg }]}>{tr('nav-find-music')}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export function Downloads({ d, head }: { d: DownloadsData; head: ReactNode }) {
   if (d.open) return <OpenKept d={d} head={head} />;
   const tracks = d.tracks;
+  if (!tracks.length && !d.runs.length && !d.kept.length) return <Empty d={d} head={head} />;
   const header = (
     <View>
       {head}

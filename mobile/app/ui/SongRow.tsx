@@ -145,6 +145,8 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
   const height = big ? 72 : 64;
   const thumb = big ? 56 : 48;
   const pad = 0;
+  // How far the row's fill runs past its text: a list's gutter where rows are square.
+  const bleed = look.radius === 0 && !big ? 16 : 8;
   const c = t.color;
   const artists = track.albumArtists ? '' : track.artists.map((a) => a.name).join(', ');
   const by = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
@@ -171,13 +173,13 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
           position: 'absolute',
           top: 0,
           bottom: 0,
-          left: -8,
-          right: -8,
+          left: -bleed,
+          right: -bleed,
           borderRadius: look.radius ?? 8,
           backgroundColor: picked
             ? css(withAlpha(colorOf(c.accent), 0.14 + 0.06 * (pressed ? 1 : 0)))
             : current
-              ? t.glass(0.07 + 0.05 * (pressed ? 1 : 0))
+              ? t.glass((look.current ?? 0.07) + 0.05 * (pressed ? 1 : 0))
               : pressed
                 ? t.glass(look.hover ?? 0.07)
                 : 'transparent',

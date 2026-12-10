@@ -50,6 +50,8 @@ export type ListData = {
   select: Select | null;
   /** Your own playlist neither found in nor sorted: its rows can be dragged. */
   movable?: boolean;
+  /** History as played: the days it's filed under, each with the row it starts at. */
+  days?: { at: number; label: string }[] | null;
 };
 
 /** Songs picked to act on together (`Selection`): their rows, and what the bar shows. */
@@ -59,7 +61,7 @@ export type Select =
 
 /** Songs as a list shows them, found and sorted: an album's or playlist's, or a Library
  * tab's (History, Uploads). */
-export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'select' | 'movable' | 'complete' | 'receiving' | 'isAlbum'>;
+export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'select' | 'movable' | 'complete' | 'receiving' | 'isAlbum' | 'days'>;
 
 /** The list's Play: pause or go on while it's what plays; else all of it from the top, in
  * the order it's sorted (`play_pill`, `play_all`). */
@@ -391,6 +393,7 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
     if (d.tracks[i]) act({ type: 'PlaylistMove', from: i, gap: shown[gap] ?? d.tracks.length, id: d.tracks[i].id });
   });
   const movable = !!d.movable && !sel;
+  const days = !d.shown && d.days?.length ? new Map(d.days.map((day) => [day.at, day.label])) : null;
   return (
     <View ref={box} style={{ flex: 1 }}>
     <ArriveGroup style={{ flex: 1 }}>
@@ -419,6 +422,11 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
       windowSize={11}
       renderItem={({ item: i, index: k }) => (
           <Arrive seq={k} rise={10}>
+            {days?.has(i) ? (
+              <Text accessibilityRole="header" style={[t.font('bold', 22), { color: t.color.text, lineHeight: 29, marginTop: k ? 36 : 14, marginBottom: 14 }]}>
+                {days.get(i)}
+              </Text>
+            ) : null}
             <SongRow
               track={d.tracks[i]}
               numbered={d.isAlbum}

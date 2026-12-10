@@ -13,6 +13,7 @@ import { Chip, Pill } from '../ui/controls';
 import { Cover } from '../ui/Cover';
 import { I, M, MIcon } from '../ui/icon';
 import { openItems, openMenu } from '../ui/Menu';
+import { openChoices } from '../ui/Sheet';
 import { GUTTER, useCardWidth } from '../ui/Shelf';
 import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
 import { Downloads, type DownloadsData } from './Downloads';
@@ -28,21 +29,37 @@ const TABS: [LibTab, string][] = [
   ['Albums', 'nav-albums'],
   ['Artists', 'nav-artists'],
   ['Songs', 'nav-liked-songs'],
-  ['History', 'nav-history'],
   ['Uploads', 'nav-uploads'],
 ];
 
 /** The account's cards (Playlists, Albums, Artists, Podcasts), in the order sorted. */
 type CardsData = { cards: CardData[]; sort: ListData['sort']; newPlaylist: boolean };
 
+/** The tab Library opens on: the others are picked over it, and cleared back to it. */
+const FIRST: LibTab = 'Playlists';
+
 function Head({ tab }: { tab: LibTab }) {
+  const t = useTheme();
   const page: Page = { kind: 'Library', id: tab };
+  // One picked: a cross to clear it comes first and the chip itself next, as YouTube Music's.
+  const picked = tab !== FIRST;
+  const tabs = picked ? [...TABS.filter(([id]) => id === tab), ...TABS.filter(([id]) => id !== tab)] : TABS;
   return (
     <>
       <View style={{ height: 9 }} />
       <ArriveGroup>
         <ChipRow>
-          {TABS.map(([id, label], i) => (
+          {picked ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr('settings-clear')}
+              onPress={() => shell({ type: 'Swap', page: { kind: 'Library', id: FIRST } })}
+              style={{ width: 32, height: 32, borderRadius: t.tokens.preset.app?.chip_radius ?? 8, backgroundColor: t.color.text, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <MIcon glyph={M.CLOSE} size={18} color={t.color.onText} />
+            </Pressable>
+          ) : null}
+          {tabs.map(([id, label], i) => (
             <Arrive key={id} seq={i} rise={6}>
               <Chip label={tr(label)} selected={id === tab} onPress={() => (id === tab ? go(page) : shell({ type: 'Swap', page: { kind: 'Library', id } }))} />
             </Arrive>
@@ -155,14 +172,20 @@ function SortLine({ sort, grid, setGrid }: { sort: ListData['sort']; grid: boole
   );
 }
 
-/** New: a white pill over the page's foot, as YouTube Music's. */
+/** New: a white pill over the page's foot, as YouTube Music's; what can be made comes up
+ * as a sheet: a playlist, or yours from Spotify. */
 function NewButton() {
   const t = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={tr('ui-new-playlist')}
-      onPress={() => act({ type: 'NewPlaylist', tracks: [] })}
+      accessibilityLabel={tr('ui-new')}
+      onPress={() =>
+        openChoices(tr('ui-new'), [
+          { glyph: M.QUEUE_MUSIC, label: tr('transfer-playlist'), sub: tr('ui-new-playlist-desc'), onPress: () => act({ type: 'NewPlaylist', tracks: [] }) },
+          { glyph: M.SWAP, label: tr('transfer-title'), sub: tr('ui-new-transfer-desc'), onPress: () => go({ kind: 'Transfer' }) },
+        ])
+      }
       style={({ pressed }) => ({ position: 'absolute', right: GUTTER, bottom: 16, height: 48, borderRadius: 24, paddingLeft: 14, paddingRight: 20, flexDirection: 'row', alignItems: 'center', backgroundColor: t.light ? t.color.text : '#ffffff', opacity: pressed ? 0.85 : 1, elevation: 6 })}
     >
       <MIcon glyph={M.ADD} size={24} color={t.light ? t.color.bg : '#0f0f0f'} />
@@ -198,12 +221,12 @@ async function pickUploads() {
 }
 
 /** History and Uploads: their songs, found and sorted. Uploads has Upload music, and can
- * be shuffled. */
+ * be shuffled. History is a page of its own (the top bar names it), under each day's name. */
 function Listed({ tab, d }: { tab: LibTab; d: SongsData }) {
   const t = useTheme();
   const header = (
     <View>
-      <Head tab={tab} />
+      {tab === 'History' ? null : <Head tab={tab} />}
       {tab === 'Uploads' ? (
         <>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>

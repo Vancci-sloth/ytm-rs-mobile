@@ -528,7 +528,9 @@ pub enum Resp {
     Artist(ArtistPage),
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
-    History(Vec<Track>),
+    /// What was played, and the days it's filed under: the phone heads its list with
+    /// them, the desktop shows one list.
+    History(Vec<Track>, #[allow(dead_code)] ytm::HistoryDays),
     Uploads(Vec<Track>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
@@ -641,7 +643,7 @@ impl Resp {
                 | Resp::SearchIn(_)
                 | Resp::SearchMore { .. }
                 | Resp::Library(_)
-                | Resp::History(_)
+                | Resp::History(..)
                 | Resp::Uploads(_)
                 | Resp::Account { .. }
                 | Resp::Channels(_)
@@ -1550,7 +1552,10 @@ impl Backend {
                     Resp::ArtistReleases { id, asked, shelf, page: page.ok() }
                 },
                 Req::Library => self.library().await?,
-                Req::History => Resp::History(ytm::history(api).await?),
+                Req::History => {
+                    let (tracks, days) = ytm::history(api).await?;
+                    Resp::History(tracks, days)
+                }
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;

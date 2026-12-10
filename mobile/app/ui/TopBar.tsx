@@ -144,10 +144,12 @@ export function TopBar({ inset }: { inset: number }) {
   const logo = t.tokens.preset.app.top_bar ?? {};
   // The pages the tabs lead to have no way back shown (Android's Back still goes back):
   // they say what they are instead, Home with the logo.
-  const root = !frame.settingsOpen && ROOTS[page.kind];
+  // What was played is a page of its own, come to from Library or the account.
+  const history = !frame.settingsOpen && page.kind === 'Library' && page.id === 'History';
+  const root = frame.settingsOpen || history ? undefined : ROOTS[page.kind];
   const back = frame.settingsOpen || (frame.canGoBack && root == null);
   // The other pages name themselves (`useTopTitle`), or draw their own title.
-  const title = frame.settingsOpen ? frame.settingsTitle : root ? tr(root) : name;
+  const title = frame.settingsOpen ? frame.settingsTitle : history ? tr('nav-history') : root ? tr(root) : name;
   // Over a page's picture: clear, then filled in with its title as the picture leaves.
   const clear = !frame.settingsOpen && underTopBar(page.kind);
   const filled = over && clear ? heroY.interpolate({ inputRange: [Math.max(0, over.at - 48), Math.max(1, over.at)], outputRange: [0, 1], extrapolate: 'clamp' }) : null;
@@ -170,7 +172,7 @@ export function TopBar({ inset }: { inset: number }) {
           </Animated.Text>
         ) : (
           // A tab's page says its name big, bold and narrow; a page further in, plainly.
-          <Text numberOfLines={1} style={[t.font(root ? 'bold' : 'regular', root ? 24 : 20), { color: t.color.text, flexShrink: 1 }, root ? { letterSpacing: -0.6, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' } : { marginLeft: frame.settingsOpen ? 16 : 0 }]}>
+          <Text numberOfLines={1} style={[t.font(root ? 'bold' : 'regular', root ? 24 : 20), { color: t.color.text, flexShrink: 1 }, root ? { letterSpacing: -0.6, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' } : { marginLeft: frame.settingsOpen || history ? 16 : 0 }]}>
             {title}
           </Text>
         )}
@@ -184,9 +186,9 @@ export function TopBar({ inset }: { inset: number }) {
         ) : (
           <>
             {/* Library has what was played and searching beside the account, as YouTube Music's. */}
-            {page.kind === 'Library' ? (
+            {page.kind === 'Library' && !history ? (
               <>
-                <Button glyph={M.HISTORY} label={tr('nav-history')} onPress={() => shell({ type: 'Swap', page: { kind: 'Library', id: 'History' } })} />
+                <Button glyph={M.HISTORY} label={tr('nav-history')} onPress={() => go({ kind: 'Library', id: 'History' })} />
                 <Button glyph={M.SEARCH} label={tr('settings-search')} onPress={() => go({ kind: 'Search', id: '' })} />
               </>
             ) : null}

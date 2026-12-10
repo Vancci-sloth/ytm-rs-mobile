@@ -180,6 +180,8 @@ pub(crate) struct Content {
     playlists_cache: Option<Vec<Card>>,
     library: Option<Library>,
     history: Option<Vec<Track>>,
+    /// The days History is filed under, each with the row it starts at.
+    history_days: crate::ytm::HistoryDays,
     uploads: Option<Vec<Track>>,
     /// Songs picked on a list (`App::selection`).
     sel: select::Selection,
@@ -398,6 +400,7 @@ impl Content {
             playlists_cache: Some(cache.playlists).filter(|p| !p.is_empty()),
             library: None,
             history: None,
+            history_days: Vec::new(),
             uploads: None,
             sel: select::Selection::default(),
             liked: HashSet::new(),
@@ -644,7 +647,7 @@ impl Content {
     }
 
     /// The dialog open, as JSON for the app: `{kind: "PickPlaylist", rows: [{id, title,
-    /// thumbs, tick}], empty}`, `{kind: "NewPlaylist"}`, or null. `query`: the dialog's search.
+    /// sub, thumbs, tick}], empty}`, `{kind: "NewPlaylist"}`, or null. `query`: the dialog's search.
     pub(crate) fn dialog_view(&self, query: &str) -> Value {
         match &self.dialog {
             None => self.download_dialog().unwrap_or(Value::Null),
@@ -705,7 +708,7 @@ impl Content {
                     .playlists_to_add_to(query)
                     .into_iter()
                     .filter_map(|c| match &c.target {
-                        Target::Playlist(id) => Some(json!({ "id": id, "title": c.title, "thumbs": c.thumbs, "tick": ticks.tick(id) })),
+                        Target::Playlist(id) => Some(json!({ "id": id, "title": c.title, "sub": c.subtitle, "thumbs": c.thumbs, "tick": ticks.tick(id) })),
                         _ => None,
                     })
                     .collect();
@@ -915,6 +918,7 @@ impl Content {
         self.playlists_cache = None;
         self.library = None;
         self.history = None;
+        self.history_days.clear();
         self.uploads = None;
         self.scoped.clear();
         self.suggest_reset();
@@ -1661,8 +1665,9 @@ impl Content {
                 self.go = Some(Page::Playlist(id));
             }
             Resp::PlaylistChanged { id, change } => self.playlist_changed(id, change),
-            Resp::History(h) => {
+            Resp::History(h, days) => {
                 self.history = Some(h);
+                self.history_days = days;
                 self.loading = false;
             }
             Resp::UploadDeleted(t) => {
@@ -2601,7 +2606,14 @@ impl Content {
             Page::Library(LibTab::Saved) => self.list_view(page, LIBRARY_SONGS, hide),
             Page::Library(LibTab::History) => match self.history.clone() {
                 None => Value::Null,
-                Some(h) => self.songs_view(page, &h, hide),
+                Some(h) => {
+                    let mut v = self.songs_view(page, &h, hide);
+                    // As played, under each day's name; found or sorted, it's one list.
+                    if v["shown"].is_null() {
+                        v["days"] = self.history_days.iter().map(|(at, label)| json!({ "at": at, "label": label })).collect();
+                    }
+                    v
+                }
             },
             Page::Library(LibTab::Downloads) => {
                 let allow_song = play.with(|p| p.allows_song_versions());

@@ -305,7 +305,8 @@ impl App {
                 }
                 self.loading = false;
             }
-            Resp::History(h) => {
+            // The days it's filed under head the phone's list; here it's one list.
+            Resp::History(h, _) => {
                 self.history = Some(h);
                 self.loading = false;
             }
