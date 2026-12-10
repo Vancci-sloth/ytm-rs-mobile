@@ -51,7 +51,7 @@ export type PlayerState = {
   /** The music video on show (its id), and Now playing's Song/Video switch: whether it
    * shows and which side it has picked; the height it plays at and the one asked for;
    * whether the cover gets its animated clip. */
-  video?: { shown: string | null; picked: boolean; switch: boolean; height: number | null; quality: number; animatedCovers: boolean };
+  video?: { shown: string | null; picked: boolean; switch: boolean; height: number | null; quality: number; animatedCovers: boolean; fill: boolean };
   /** Now playing's "Play on" button: the speakers' kind, lit while the music goes to them. */
   playOn?: { glyph: string; lit: boolean; label: string };
 };

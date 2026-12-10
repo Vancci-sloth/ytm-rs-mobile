@@ -20,7 +20,7 @@ use crate::player::media::{MediaSync, Shown};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
 
 mod videos;
-pub(crate) use videos::{ambient_light, animated_covers, quality as video_quality};
+pub(crate) use videos::{ambient_light, animated_covers, fill as video_fill, quality as video_quality};
 
 pub(crate) struct Play {
     player: Mutex<Player>,
@@ -372,6 +372,11 @@ impl Play {
                     self.set_video_quality(h);
                     self.with(|_| ());
                 }
+            }
+            // The video's full screen: Fill the screen, or Fit to screen.
+            "VideoFill" => {
+                crate::settings::put_flag("video_fill", v.get("on").and_then(Value::as_bool).unwrap_or(false));
+                self.with(|_| ());
             }
             "PlayMusicVideo" => self.with(Player::play_music_video),
             "PlayListedUpload" => self.with(Player::play_listed_upload),
@@ -767,6 +772,8 @@ fn video_json(p: &mut Player, np_open: bool, height: Option<u32>) -> Value {
         "quality": videos::quality(),
         // Settings › Music videos › Animated covers: the cover gets a surface for its clip.
         "animatedCovers": videos::animated_covers(),
+        // Its full screen fills the screen rather than fitting the video whole.
+        "fill": videos::fill(),
     })
 }
 

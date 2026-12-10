@@ -6,7 +6,7 @@
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core,
 // with the Song/Video switch under the header.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Animated, Easing, FlatList, Image, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { go, onLyricMenu, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
@@ -19,6 +19,8 @@ import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openItems } from './Menu';
 import { openPlayOn } from './PlayOn';
+import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
+import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
 import { fmtTime } from './time';
 
@@ -123,25 +125,6 @@ function SongVideoSwitch({ picked }: { picked: boolean }) {
   );
 }
 
-/** While a video is on its way, or can't be shown: its own thumbnail in its place, the
- * whole 16:9 of it, sharp once YouTube's biggest one has loaded (`video_placeholder`). */
-function VideoPlaceholder({ track, w, h }: { track: Track; w: number; h: number }) {
-  const [big, setBig] = useState(false);
-  const best = track.thumbs.reduce<Track['thumbs'][number] | null>((a, b) => (!a || b.width > a.width ? b : a), null);
-  if (!best) return null;
-  const ratio = best.width / Math.max(best.height, 1);
-  // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
-  const boxed = ratio >= 1.2 && ratio < 1.6;
-  const id = best.url.split('i.ytimg.com/vi/')[1]?.split('/')[0];
-  const max = id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : null;
-  return (
-    <>
-      <Image source={{ uri: best.url }} fadeDuration={0} style={{ position: 'absolute', left: 0, width: w, top: boxed ? -h / 6 : 0, height: boxed ? (h * 4) / 3 : h }} />
-      {max ? <Image source={{ uri: max }} fadeDuration={0} onLoad={() => setBig(true)} style={{ position: 'absolute', inset: 0, opacity: big ? 1 : 0 }} /> : null}
-    </>
-  );
-}
-
 const Row = memo(function Row({ track, index, current }: { track: Track; index: number; current: boolean }) {
   const t = useTheme();
   return (
@@ -230,8 +213,19 @@ function videoPanelTop(content: Box, side: boolean) {
 
 /** The music video in the artwork's place: its thumbnail until the core's picture is up,
  * a tap playing or pausing it, the title under it. */
+/** A round button over a corner of the video (`corner_button`). */
+function CornerButton({ glyph, label, style, onPress }: { glyph: string; label: string; style: { top?: number; bottom?: number; right: number }; onPress(): void }) {
+  const t = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={6} style={({ pressed }) => [{ position: 'absolute', width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: t.shade(pressed ? 0.7 : 0.45) }, style]}>
+      <Icon glyph={glyph} size={18} color="#ffffff" />
+    </Pressable>
+  );
+}
+
 function VideoStage({ track, content, side, playing, onTap, tapped }: { track: Track; content: Box; side: boolean; playing: boolean; onTap(): void; tapped: Animated.Value }) {
   const t = useTheme();
+  const out = useVideoOut();
   const look = t.tokens.preset;
   const np = look.now_playing ?? {};
   const v = videoStage(content, side);
@@ -249,12 +243,17 @@ function VideoStage({ track, content, side, playing, onTap, tapped }: { track: T
         style={{ position: 'absolute', left: v.x, top: v.y, width: v.w, height: v.h, borderRadius: radius, overflow: 'hidden', backgroundColor: '#000' }}
       >
         <VideoPlaceholder key={track.id} track={track} w={v.w} h={v.h} />
-        <Stage kind="video" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />
+        {/* Full screen or in a corner, the video's drawn there instead. */}
+        {out.full || out.pip ? null : <Stage kind="video" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />}
         <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', opacity: tapped }}>
           <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: t.shade(0.58), alignItems: 'center', justifyContent: 'center' }}>
             <Icon glyph={playing ? I.PAUSE : I.PLAY} size={76 * 0.49} color="#ffffff" />
           </View>
         </Animated.View>
+        {/* Picture in picture at its top right, full screen at its bottom right (shown
+            while the pointer's over it on the desktop; a finger has no hover). */}
+        <CornerButton glyph={I.PICTURE_IN_PICTURE} label={tr('player-pip')} style={{ top: 10, right: 10 }} onPress={videoPip} />
+        <CornerButton glyph={I.EXPAND} label={tr('player-full-screen')} style={{ bottom: 10, right: 10 }} onPress={() => setVideoFull(true)} />
       </Pressable>
       {showTitle ? (
         <View style={{ position: 'absolute', left: v.x, width: v.w, top: v.y + v.h + 12, alignItems: align }}>

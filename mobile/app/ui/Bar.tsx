@@ -37,7 +37,7 @@ function IconButton({ glyph, size, label, onPress, color, dot }: { glyph: string
 
 /** Where the bar shows a seek until the song gets there (`seek_wheel_seeked`): within a
  * second of it, or two seconds on. */
-function useHeldSeek(pos: number) {
+export function useHeldSeek(pos: number) {
   const [held, setHeld] = useState<{ to: number; at: number } | null>(null);
   // There: let it go as it's drawn.
   if (held && Math.abs(pos - held.to) <= 1) setHeld(null);

@@ -171,9 +171,14 @@ mobile/
     it, its thumbnail until the first picture, a tap playing or pausing it, Ambient
     light, a theme's background following the picture, the line being sung over it
     where the theme has that, Animated covers over the still cover with their colours,
-    SponsorBlock's skipping, and Settings › Music videos with all its rows. The video's
-    full screen, picture in picture and its own quality menu (the desktop's are on its
-    full screen) aren't there yet; nor are the lyrics beside it, which need a wide window.
+    SponsorBlock's skipping, and Settings › Music videos with all its rows. Its full
+    screen (`mobile/app/ui/VideoFull.tsx`, drawn by the core's own surface): from the
+    video's corner button, on black with the phone on its side and the system's bars
+    hidden, fitted whole or filling the screen past its own black bars, the title and
+    controls up with a tap and gone after a moment, its quality menu, a double tap or
+    Back to leave. Picture in picture is Android's, from the video's other corner button
+    or full screen's (the desktop's mini player with a video). The lyrics beside the
+    video aren't there: they need a wide window.
     Play on (`mobile/rust/src/play_on.rs` over the desktop's `src/destination.rs`, with
     its AirPlay and Chromecast): the menu from Settings › Sound and from a button in Now
     playing's header, lit while the music goes to the speakers; this phone, the switch

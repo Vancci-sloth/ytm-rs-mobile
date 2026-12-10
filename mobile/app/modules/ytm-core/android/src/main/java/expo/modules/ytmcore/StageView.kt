@@ -11,8 +11,8 @@ import expo.modules.kotlin.views.ExpoView
 /**
  * A surface the Rust core draws on itself, with the desktop's code (mobile/rust/src/stage.rs):
  * the pages' background (`kind` 0), Now playing's (1), its lyrics (2, see-through, and
- * touched: the core gets the fingers as egui does), the music video (3) or the cover's
- * animated clip (4), both see-through where there's no picture yet. The core draws on a thread of its own;
+ * touched: the core gets the fingers as egui does), the music video (3), the cover's
+ * animated clip (4) or the video in full screen (5), see-through where there's no picture yet. The core draws on a thread of its own;
  * this only hands it the surface, its size, whether the pages are light, and touches.
  */
 class StageView(context: Context, appContext: AppContext) : ExpoView(context, appContext), TextureView.SurfaceTextureListener {

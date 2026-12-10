@@ -74,6 +74,12 @@ declare class YtmCoreModule extends NativeModule<Events> {
   settingsSet(key: string, value: string): string;
   /** Switches the launcher's icon to alias `id` of `ids` (Settings › App icon). */
   setAppIcon(id: string, ids: string[]): void;
+  /** The music video's full screen: the system's bars hidden, and a `wide` video with the phone on its side. */
+  videoFullScreen(on: boolean, wide: boolean): void;
+  /** Picture in picture, `width`×`height` in shape; false where the phone has none. */
+  pictureInPicture(width: number, height: number): boolean;
+  /** Whether the app is in picture in picture now. */
+  inPictureInPicture(): boolean;
   /** "Play on" (mobile/rust/src/play_on.rs), as JSON; `opened`, it's just been opened. */
   playOn(opened: boolean): string;
   /** Now playing's Comments panel for the song playing, as JSON, or null (mobile/rust/src/comments_view.rs). */

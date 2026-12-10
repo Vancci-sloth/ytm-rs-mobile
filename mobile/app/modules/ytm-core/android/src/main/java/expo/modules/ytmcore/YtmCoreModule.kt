@@ -53,6 +53,7 @@ class YtmCoreModule : Module() {
           "lyrics" -> 2
           "video" -> 3
           "coverClip" -> 4
+          "videoFull" -> 5
           else -> 0
         }
       }
@@ -221,6 +222,53 @@ class YtmCoreModule : Module() {
           activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
       }
+    }
+
+    // The music video's full screen: the system's bars hidden (a swipe from an edge shows
+    // them a moment), and a wide video with the phone on its side. Off, as it was.
+    Function("videoFullScreen") { on: Boolean, wide: Boolean ->
+      val activity = appContext.currentActivity ?: return@Function
+      activity.runOnUiThread {
+        val window = activity.window
+        val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        val types = androidx.core.view.WindowInsetsCompat.Type.systemBars()
+        if (on) {
+          bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+          bars.hide(types)
+        } else {
+          bars.show(types)
+        }
+        activity.requestedOrientation =
+          if (on && wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      }
+    }
+
+    // Picture in picture (the desktop's mini player with a video): the app shrinks to the
+    // video, `width`×`height` in shape, in a corner over other apps. False where the phone
+    // has none.
+    Function("pictureInPicture") { width: Int, height: Int ->
+      val activity = appContext.currentActivity ?: return@Function false
+      if (android.os.Build.VERSION.SDK_INT < 26 || !activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+        return@Function false
+      }
+      // Android takes shapes between 1:2.39 and 2.39:1.
+      val ratio = (width.coerceAtLeast(1).toDouble() / height.coerceAtLeast(1)).coerceIn(1 / 2.38, 2.38)
+      val params = android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational((ratio * 1000).toInt(), 1000)).build()
+      activity.runOnUiThread {
+        try {
+          activity.enterPictureInPictureMode(params)
+        } catch (e: IllegalStateException) {
+          android.util.Log.w("ytm-core", "picture in picture: $e")
+        }
+      }
+      true
+    }
+
+    // Whether the app is in picture in picture now: read as the window changes.
+    Function("inPictureInPicture") {
+      val activity = appContext.currentActivity ?: return@Function false
+      android.os.Build.VERSION.SDK_INT >= 24 && activity.isInPictureInPictureMode
     }
 
     // Settings' Restart to apply (a language, a proxy): the app starts again, as the

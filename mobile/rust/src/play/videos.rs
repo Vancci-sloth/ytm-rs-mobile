@@ -63,6 +63,12 @@ pub(crate) fn quality() -> u32 {
     get("video_quality").and_then(|v| v.parse().ok()).filter(|h| crate::video::QUALITIES.contains(h)).unwrap_or(720)
 }
 
+/// The video's full screen fills the screen, cutting its edges, or fits it whole
+/// (`video_fill`).
+pub(crate) fn fill() -> bool {
+    flag("video_fill", false)
+}
+
 /// Settings › Music videos › Ambient light.
 pub(crate) fn ambient_light() -> bool {
     flag("ambient_light", true)

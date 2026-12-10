@@ -46,7 +46,8 @@
           ]
         }
       ],
-      "./plugins/withAppIcons"
+      "./plugins/withAppIcons",
+      "./plugins/withPictureInPicture"
     ]
   }
 }

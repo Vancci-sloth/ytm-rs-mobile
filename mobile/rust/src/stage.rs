@@ -49,7 +49,19 @@ enum Kind {
     /// The cover's animated clip, over the still cover (`nowplaying::cover_clip`),
     /// fading in once it's moving.
     CoverClip,
+    /// The music video in full screen (`nowplaying::video_fullscreen`): on black, fitted
+    /// whole or filling the screen; see-through until its first picture.
+    VideoFull,
 }
+
+impl Kind {
+    fn video(self) -> bool {
+        matches!(self, Kind::Video | Kind::VideoFull)
+    }
+}
+
+/// The surfaces showing the video: the last to go stops its decoding.
+static VIDEO_SURFACES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// What the app asks of a surface, as it changes.
 #[derive(Clone, Copy, PartialEq)]
@@ -89,7 +101,8 @@ const IDLE: Duration = Duration::from_millis(100);
 
 /// Starts drawing on `surface` (an `android.view.Surface`), `width`×`height` pixels with
 /// `density` to a point; `kind` 0 for the pages' background, 1 for Now playing's, 2 for
-/// its lyrics, 3 for the music video, 4 for the cover's clip. A handle for the calls
+/// its lyrics, 3 for the music video, 4 for the cover's clip, 5 for the video in full
+/// screen. A handle for the calls
 /// below, or 0 when it can't.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNIEnv, _class: JClass, surface: JObject, kind: jint, width: jint, height: jint, density: jfloat, light: jboolean) -> jlong {
@@ -103,6 +116,7 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNI
         2 => Kind::Lyrics,
         3 => Kind::Video,
         4 => Kind::CoverClip,
+        5 => Kind::VideoFull,
         _ => Kind::Page,
     };
     let wanted = Wanted { size: (width.max(1) as u32, height.max(1) as u32), density: density.max(0.5), light: light != 0, shown: true, alive: true };
@@ -258,6 +272,8 @@ struct Drawn {
     live: Option<u64>,
     /// A video's Ambient light is up.
     glow: bool,
+    /// Full screen fills the screen with the video, and how much of it is picture.
+    fill: Option<Rect>,
     wanted: Wanted,
 }
 
@@ -308,6 +324,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     let mut chrome = None;
     let mut moving = true;
     let mut size = wanted.size;
+    // Frames still to draw after the window's size changed: the first one after goes
+    // into the buffer of the old size (Android swaps in the new one after it), so a
+    // still picture would stay drawn small in a corner.
+    let mut settling = 0u8;
     // The time of egui's last pass: a touch is never put before it.
     let mut passed = 0.0;
     // The video's or clip's picture as a texture, with its count.
@@ -316,6 +336,13 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     // The background following a video (`video_backdrop`), by its count: what was there
     // before this surface came isn't taken up.
     let mut live: Option<Option<u64>> = None;
+    // Full screen filling it: where the video's own black bars are (`video_content`), and
+    // when that was last looked at.
+    let mut content: Option<Rect> = None;
+    let mut content_at = f64::NEG_INFINITY;
+    if kind.video() {
+        VIDEO_SURFACES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     loop {
         let (input, touching) = {
             let (m, cv) = &**shared;
@@ -334,6 +361,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         if wanted.size != size {
             gl.resize(wanted.size);
             size = wanted.size;
+            settling = 2;
         }
         let Some(play) = crate::api::play() else {
             std::thread::sleep(IDLE);
@@ -341,18 +369,33 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         };
         let state = play.scene();
         let sung = matches!(kind, Kind::Lyrics | Kind::Video).then(|| play.sung());
+        let fill = kind == Kind::VideoFull && crate::play::video_fill();
         let now = play.now();
         // The picture due now, uploaded once per picture.
         let mut fade = 1.0;
         let due = match kind {
-            Kind::Video => play.video_frame(now),
+            Kind::Video | Kind::VideoFull => play.video_frame(now),
             Kind::CoverClip => play.cover_clip(size.0, now).map(|(p, shown)| {
                 fade = shown;
                 p
             }),
             _ => None,
         };
-        if matches!(kind, Kind::Video | Kind::CoverClip) {
+        // A few times a second, the picture widening as brighter frames show more of it;
+        // looked for afresh when the screen is filled again.
+        if !fill {
+            content = None;
+            content_at = f64::NEG_INFINITY;
+        } else if now - content_at > 0.5
+            && let Some((_, image)) = &due
+            && due.as_ref().map(|(n, _)| *n) != picture.as_ref().map(|(n, _)| *n)
+        {
+            content_at = now;
+            if let Some(seen) = crate::video::content_uv(image) {
+                content = Some(content.map_or(seen, |c| c.union(seen)));
+            }
+        }
+        if matches!(kind, Kind::Video | Kind::CoverClip | Kind::VideoFull) {
             match (&due, &mut picture) {
                 (None, _) => picture = None,
                 (Some((n, _)), Some((m, _))) if n == m => {}
@@ -389,6 +432,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             picture: picture.as_ref().map_or(0, |(n, _)| *n),
             live: live.flatten(),
             glow: glow.is_some(),
+            fill: fill.then(|| content.unwrap_or(Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)))),
             wanted,
         };
         if !moving && input.is_empty() && drawn == Some(this) {
@@ -474,6 +518,12 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                             }
                             false
                         }
+                        Kind::VideoFull => {
+                            if let Some((_, tex)) = &picture {
+                                video_full(ui, tex, screen, this.fill);
+                            }
+                            false
+                        }
                         Kind::CoverClip => {
                             if let Some((_, tex)) = &picture {
                                 // The cover's corners, as the still cover's under it.
@@ -493,7 +543,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             out
         });
         moving = fading || animated;
-        if matches!(kind, Kind::Video | Kind::CoverClip) {
+        if matches!(kind, Kind::Video | Kind::CoverClip | Kind::VideoFull) {
             // Every refresh while it moves (or fades in); paused, the picture holds.
             moving = (state.playing && due.is_some()) || fade < 1.0;
         }
@@ -506,12 +556,18 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                 crate::api::emit(crate::api::Event::Player { json: serde_json::json!({ "type": "LyricMenu", "items": items }).to_string() });
             }
         }
+        if settling > 0 {
+            settling -= 1;
+            moving = true;
+        }
         let mut textures = out.textures_delta;
         let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
         let px = [size.0, size.1];
         // The lyrics, the video and the clip are drawn over what's under them: what they
         // don't cover shows it.
-        let clear = if matches!(kind, Kind::Page | Kind::NowPlaying) { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
+        // Full screen is black around its picture once it has one.
+        let black = matches!(kind, Kind::Page | Kind::NowPlaying) || (kind == Kind::VideoFull && picture.is_some());
+        let clear = if black { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
         egui_glow::painter::clear(&gl.gl, px, clear);
         painter.paint_and_update_textures(px, out.pixels_per_point, &prims, &mut textures);
         if let Err(e) = gl.surface.swap_buffers(&gl.context) {
@@ -521,9 +577,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     }
     // Nothing shows the video or the clip now: they stop decoding (picked up from the
     // music's place when they show again).
+    let last_video = kind.video() && VIDEO_SURFACES.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1;
     if let Some(play) = crate::api::play() {
         match kind {
-            Kind::Video => play.drop_video(),
+            Kind::Video | Kind::VideoFull if last_video => play.drop_video(),
             Kind::CoverClip => play.drop_cover_clip(),
             _ => {}
         }
@@ -557,6 +614,19 @@ fn video_picture(ui: &egui::Ui, tex: &egui::TextureHandle, screen: Rect, look: &
     let radius = look.now_playing.video_radius.unwrap_or(look.cover.radius_pct.map_or(look.cover.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8;
     egui::Image::from_texture((tex.id(), fit)).corner_radius(radius).paint_at(ui, picture);
     picture
+}
+
+/// The video in full screen (`video_fullscreen`): fitted whole in `screen`, or with `fill`
+/// (the part of it that's picture) as large as covers the screen, its edges cut.
+fn video_full(ui: &egui::Ui, tex: &egui::TextureHandle, screen: Rect, fill: Option<Rect>) {
+    let [w, h] = tex.size();
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let content = fill.unwrap_or(Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
+    let (cw, ch) = ((w * content.width()).max(1.0), (h * content.height()).max(1.0));
+    let scale = if fill.is_some() { (screen.width() / cw).max(screen.height() / ch) } else { (screen.width() / cw).min(screen.height() / ch) };
+    let uv = Rect::from_center_size(content.center(), egui::vec2((screen.width() / scale / w).min(content.width()), (screen.height() / scale / h).min(content.height())));
+    let picture = Rect::from_center_size(screen.center(), egui::vec2(uv.width() * w * scale, uv.height() * h * scale));
+    ui.painter().image(tex.id(), picture, uv, Color32::WHITE);
 }
 
 /// The line being sung over the bottom of the video, in a small pill (`video_line_pill`;
