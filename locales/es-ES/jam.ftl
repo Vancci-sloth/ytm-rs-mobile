@@ -58,3 +58,6 @@ jam-queue-limit = Tu cola está llena ({ $count }). Añade otra canción cuando 
 jam-explicit-skipped = Se omitió una canción explícita añadida por { $name }
 jam-guest-added = { $name } añadió «{ $title }»
 jam-guest-queued-next = { $name } puso «{ $title }» a continuación
+jam-order-added = Como se añadieron
+jam-order-by-listener = Por oyente
+jam-shuffle-once = Mezclar una vez

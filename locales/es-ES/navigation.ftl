@@ -62,3 +62,4 @@ nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde 
 # The Android app's Library › Downloads note: the songs are on the phone.
 nav-offline-downloads-android = Canciones guardadas en este teléfono. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
 nav-no-downloads = Aún no hay descargas. Descarga una canción desde su menú ⋮, o un álbum o lista completos desde su página.
+nav-offline = Sin conexión
