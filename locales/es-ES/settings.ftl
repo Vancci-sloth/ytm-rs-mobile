@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps en lugar de 128 kbps, para cuentas c
 settings-output-device = Reproducir en
 settings-output-device-desc = Dónde suena la música: los altavoces o los auriculares de este equipo, o un altavoz de tu red (con Buscar altavoces en tu red activado). Uno elegido que no está pasa al predeterminado de Windows hasta que vuelva.
 settings-output-device-desc-system = Dónde suena la música: los altavoces o los auriculares de este equipo, o un altavoz de tu red (con Buscar altavoces en tu red activado). Uno elegido que no está pasa al predeterminado del sistema hasta que vuelva.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Dónde suena la música: este teléfono o un altavoz de tu red (con Buscar altavoces en tu red activado). Uno elegido que no está deja la música en este teléfono hasta que vuelva.
 settings-this-computer = Este equipo
+settings-this-phone = Este teléfono
 settings-on-your-network = En tu red
 settings-playing-on = Reproduciendo en { $name }
 settings-connecting-to = Conectando con { $name }…
 settings-couldnt-play-on = No se pudo reproducir en { $name }: reproduciendo en este equipo
+settings-couldnt-play-on-android = No se pudo reproducir en { $name }: reproduciendo en este teléfono
 settings-windows-default = Predeterminado de Windows
 settings-system-default = Predeterminado del sistema
 settings-not-connected = { $name } (no conectado)
@@ -371,6 +375,8 @@ settings-backup-stream = Flujo alternativo cuando se detiene la música
 settings-backup-stream-desc = Con la sesión iniciada, si YouTube detiene una canción para verificar que no eres un bot (puede ocurrir con una VPN), permite reproducirla mediante un flujo que incluye vídeo. Consume más datos.
 settings-local-network = Buscar altavoces en tu red
 settings-local-network-desc = Busca altavoces AirPlay en tu red para que la música pueda sonar en ellos. El cortafuegos puede pedir una vez que dejes pasar la app.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Busca altavoces AirPlay y Chromecast en tu Wi-Fi para que la música pueda sonar en ellos.
 settings-local-network-hint = El cortafuegos puede pedir que dejes pasar la app
 settings-airplay-searching = Buscando altavoces…
 settings-speakers-searching-more = Buscando más…

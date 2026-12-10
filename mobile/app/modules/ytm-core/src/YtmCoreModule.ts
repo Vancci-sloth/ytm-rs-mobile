@@ -74,6 +74,8 @@ declare class YtmCoreModule extends NativeModule<Events> {
   settingsSet(key: string, value: string): string;
   /** Switches the launcher's icon to alias `id` of `ids` (Settings › App icon). */
   setAppIcon(id: string, ids: string[]): void;
+  /** "Play on" (mobile/rust/src/play_on.rs), as JSON; `opened`, it's just been opened. */
+  playOn(opened: boolean): string;
   /** Now playing's Comments panel for the song playing, as JSON, or null (mobile/rust/src/comments_view.rs). */
   comments(): string;
   /** Something tapped or typed on the Comments panel, as JSON (`{ type: 'Toggle', id, token }`…). */

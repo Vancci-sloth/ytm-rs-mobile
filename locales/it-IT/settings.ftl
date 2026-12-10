@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps invece di 128 kbps per gli account c
 settings-output-device = Riproduci su
 settings-output-device-desc = Dove suona la musica: gli altoparlanti o le cuffie di questo computer, oppure un diffusore della tua rete (con Cerca diffusori nella tua rete attivo). Uno scelto che non c’è lascia il posto a quello predefinito di Windows finché non torna.
 settings-output-device-desc-system = Dove suona la musica: gli altoparlanti o le cuffie di questo computer, oppure un diffusore della tua rete (con Cerca diffusori nella tua rete attivo). Uno scelto che non c’è lascia il posto a quello predefinito di sistema finché non torna.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Dove suona la musica: questo telefono, oppure un diffusore della tua rete (con Cerca diffusori nella tua rete attivo). Uno scelto che non c’è lascia il posto a questo telefono finché non torna.
 settings-this-computer = Questo computer
+settings-this-phone = Questo telefono
 settings-on-your-network = Sulla tua rete
 settings-playing-on = Riproduzione su { $name }
 settings-connecting-to = Connessione a { $name }…
 settings-couldnt-play-on = Impossibile riprodurre su { $name }: riproduzione su questo computer
+settings-couldnt-play-on-android = Impossibile riprodurre su { $name }: riproduzione su questo telefono
 settings-windows-default = Predefinito di Windows
 settings-system-default = Predefinito di sistema
 settings-not-connected = { $name } (non collegato)
@@ -371,6 +375,8 @@ settings-backup-stream = Flusso alternativo se la musica si interrompe
 settings-backup-stream-desc = Se hai effettuato l'accesso e YouTube interrompe un brano per verificare che tu non sia un bot (può succedere con una VPN), usa un flusso che include il video. Consuma più dati.
 settings-local-network = Cerca diffusori nella tua rete
 settings-local-network-desc = Cerca diffusori AirPlay nella rete, così la musica può suonarci. Il firewall può chiedere una volta di lasciar passare l’app.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Cerca diffusori AirPlay e Chromecast nella rete Wi-Fi, così la musica può suonarci.
 settings-local-network-hint = Il firewall può chiedere di lasciar passare l’app
 settings-airplay-searching = Ricerca di diffusori…
 settings-speakers-searching-more = Ricerca di altri…

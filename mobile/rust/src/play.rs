@@ -265,7 +265,7 @@ impl Play {
             let clip = p.current_id().and_then(|id| self.clip_colours(id));
             let cover = self.cover.lock().unwrap().json(clip.as_ref());
             let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
-            (r, effects, state_json(&p, cover, source, video), media)
+            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio)), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -771,7 +771,7 @@ fn video_json(p: &mut Player, np_open: bool, height: Option<u32>) -> Value {
 }
 
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value) -> String {
+fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -801,6 +801,8 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value) ->
         // The album, playlist or artist playing, while the song playing is one of it.
         "source": source,
         "video": video,
+        // Now playing's "Play on" button (`play_on::button`).
+        "playOn": play_on,
     })
     .to_string()
 }

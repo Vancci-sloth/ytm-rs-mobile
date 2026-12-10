@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbit/s au lieu de 128 kbit/s avec YouTube
 settings-output-device = Lire sur
 settings-output-device-desc = Où la musique est lue : les haut-parleurs ou le casque de cet ordinateur, ou une enceinte de votre réseau (avec Chercher des enceintes sur votre réseau activé). Un choix qui n’est pas là laisse la place au périphérique par défaut de Windows jusqu’à son retour.
 settings-output-device-desc-system = Où la musique est lue : les haut-parleurs ou le casque de cet ordinateur, ou une enceinte de votre réseau (avec Chercher des enceintes sur votre réseau activé). Un choix qui n’est pas là laisse la place au périphérique par défaut du système jusqu’à son retour.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Où la musique est lue : ce téléphone, ou une enceinte de votre réseau (avec Chercher des enceintes sur votre réseau activé). Une enceinte choisie qui n’est pas là laisse la place à ce téléphone jusqu’à son retour.
 settings-this-computer = Cet ordinateur
+settings-this-phone = Ce téléphone
 settings-on-your-network = Sur votre réseau
 settings-playing-on = Lecture sur { $name }
 settings-connecting-to = Connexion à { $name }…
 settings-couldnt-play-on = Impossible de lire sur { $name } : lecture sur cet ordinateur
+settings-couldnt-play-on-android = Impossible de lire sur { $name } : lecture sur ce téléphone
 settings-windows-default = Par défaut (Windows)
 settings-system-default = Par défaut (système)
 settings-not-connected = { $name } (non connecté)
@@ -371,6 +375,8 @@ settings-backup-stream = Flux de secours en cas d'interruption
 settings-backup-stream-desc = Avec une session ouverte, si YouTube interrompt un titre pour vérifier que vous n'êtes pas un robot (cela peut arriver avec un VPN), utilise un flux incluant la vidéo. Consomme plus de données.
 settings-local-network = Chercher des enceintes sur votre réseau
 settings-local-network-desc = Cherche des enceintes AirPlay sur votre réseau, pour y jouer la musique. Le pare-feu peut demander une fois de laisser passer l’app.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Cherche des enceintes AirPlay et Chromecast sur votre Wi-Fi, pour y jouer la musique.
 settings-local-network-hint = Le pare-feu peut demander de laisser passer l’app
 settings-airplay-searching = Recherche d’enceintes…
 settings-speakers-searching-more = Recherche d’autres…

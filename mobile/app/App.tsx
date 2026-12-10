@@ -15,6 +15,7 @@ import { Bar, BAR_H } from './ui/Bar';
 import { DialogLayer } from './ui/Dialogs';
 import { MenuLayer } from './ui/Menu';
 import { NowPlaying } from './ui/NowPlaying';
+import { PlayOnLayer } from './ui/PlayOn';
 import { Snackbar } from './ui/Snackbar';
 import { useSwipe } from './ui/swipe';
 import { TAB_H, TabBar } from './ui/TabBar';
@@ -125,6 +126,8 @@ function Frame() {
       <DialogLayer />
       {/* A song's or card's menu, over the page and the bar. */}
       <MenuLayer />
+      {/* "Play on", from Settings › Sound or Now playing. */}
+      <PlayOnLayer />
       {/* Over everything, 18 points above the bar wherever it is. */}
       <Snackbar bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
     </View>

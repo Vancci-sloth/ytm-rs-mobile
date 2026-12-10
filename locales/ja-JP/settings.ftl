@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = YouTube Premium では 128 kbps の代わり�
 settings-output-device = 再生先
 settings-output-device-desc = 音楽の出力先です。このパソコンのスピーカーやヘッドホン、またはネットワーク上のスピーカー（ネットワーク上のスピーカーを探す をオン）。選んだものがないあいだは、戻るまで Windows の既定を使います。
 settings-output-device-desc-system = 音楽の出力先です。このパソコンのスピーカーやヘッドホン、またはネットワーク上のスピーカー（ネットワーク上のスピーカーを探す をオン）。選んだものがないあいだは、戻るまでシステムの既定を使います。
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = 音楽の出力先です。このスマートフォン、またはネットワーク上のスピーカー（ネットワーク上のスピーカーを探す をオン）。選んだものがないあいだは、戻るまでこのスマートフォンで再生します。
 settings-this-computer = このパソコン
+settings-this-phone = このスマートフォン
 settings-on-your-network = ネットワーク上
 settings-playing-on = { $name } で再生中
 settings-connecting-to = { $name } に接続しています…
 settings-couldnt-play-on = { $name } では再生できませんでした: このパソコンで再生しています
+settings-couldnt-play-on-android = { $name } では再生できませんでした: このスマートフォンで再生しています
 settings-windows-default = Windows の既定
 settings-system-default = システムの既定
 settings-not-connected = { $name }（未接続）
@@ -371,6 +375,8 @@ settings-backup-stream = 曲が停止したときに代替ストリームを使�
 settings-backup-stream-desc = ログイン中にYouTubeがボット確認で曲を停止した場合（VPN使用時など）、動画付きのストリームで再生します。データ通信量が増えます。
 settings-local-network = ネットワーク上のスピーカーを探す
 settings-local-network-desc = ネットワーク上の AirPlay スピーカーを探し、そこで音楽を再生できるようにします。ファイアウォールが一度、アプリの通過を尋ねることがあります。
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Wi-Fi 上の AirPlay と Chromecast のスピーカーを探し、そこで音楽を再生できるようにします。
 settings-local-network-hint = ファイアウォールがアプリの通過を尋ねることがあります
 settings-airplay-searching = スピーカーを探しています…
 settings-speakers-searching-more = さらに探しています…

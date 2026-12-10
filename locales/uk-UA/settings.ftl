@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 кбіт/с замість 128 кбіт/�
 settings-output-device = Грати на
 settings-output-device-desc = Де грає музика: динаміки або навушники цього комп’ютера чи колонка у вашій мережі (коли ввімкнено Шукати колонки у вашій мережі). Обране, якого немає, поступається типовому пристрою Windows, доки не повернеться.
 settings-output-device-desc-system = Де грає музика: динаміки або навушники цього комп’ютера чи колонка у вашій мережі (коли ввімкнено Шукати колонки у вашій мережі). Обране, якого немає, поступається типовому в системі, доки не повернеться.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Де грає музика: цей телефон або колонка у вашій мережі (коли ввімкнено Шукати колонки у вашій мережі). Обрана, якої немає, поступається цьому телефону, доки не повернеться.
 settings-this-computer = Цей комп’ютер
+settings-this-phone = Цей телефон
 settings-on-your-network = У вашій мережі
 settings-playing-on = Грає на { $name }
 settings-connecting-to = Підключення до { $name }…
 settings-couldnt-play-on = Не вдалося грати на { $name }: грає на цьому комп’ютері
+settings-couldnt-play-on-android = Не вдалося грати на { $name }: грає на цьому телефоні
 settings-windows-default = Типовий у Windows
 settings-system-default = Типовий у системі
 settings-not-connected = { $name } (не підключено)
@@ -371,6 +375,8 @@ settings-backup-stream = Резервний потік у разі зупинк�
 settings-backup-stream-desc = Якщо ви ввійшли в обліковий запис, а YouTube зупинив пісню для перевірки на бота (таке буває під час використання VPN), відтворити її з потоку з відео. Витрачає більше трафіку.
 settings-local-network = Шукати колонки у вашій мережі
 settings-local-network-desc = Шукає колонки AirPlay у мережі, щоб музика грала на них. Брандмауер може один раз запитати, чи пропускати застосунок.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Шукає колонки AirPlay і Chromecast у мережі Wi-Fi, щоб музика грала на них.
 settings-local-network-hint = Брандмауер може запитати, чи пропускати застосунок
 settings-airplay-searching = Пошук колонок…
 settings-speakers-searching-more = Шукаємо ще…

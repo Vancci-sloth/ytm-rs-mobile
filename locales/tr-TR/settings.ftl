@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = YouTube Premium'a sahip hesaplar için 128 kb
 settings-output-device = Şurada çal
 settings-output-device-desc = Müziğin çaldığı yer: bu bilgisayarın hoparlörü veya kulaklığı ya da ağınızdaki bir hoparlör (Ağınızdaki hoparlörleri bul açıkken). Seçilen yoksa, dönene kadar Windows varsayılanına bırakılır.
 settings-output-device-desc-system = Müziğin çaldığı yer: bu bilgisayarın hoparlörü veya kulaklığı ya da ağınızdaki bir hoparlör (Ağınızdaki hoparlörleri bul açıkken). Seçilen yoksa, dönene kadar sistem varsayılanına bırakılır.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Müziğin çaldığı yer: bu telefon ya da ağınızdaki bir hoparlör (Ağınızdaki hoparlörleri bul açıkken). Seçilen yoksa, dönene kadar bu telefonda çalar.
 settings-this-computer = Bu bilgisayar
+settings-this-phone = Bu telefon
 settings-on-your-network = Ağınızda
 settings-playing-on = { $name } üzerinde çalıyor
 settings-connecting-to = { $name } bağlantısı kuruluyor…
 settings-couldnt-play-on = { $name } üzerinde çalınamadı: bu bilgisayarda çalıyor
+settings-couldnt-play-on-android = { $name } üzerinde çalınamadı: bu telefonda çalıyor
 settings-windows-default = Windows varsayılan
 settings-system-default = Sistem varsayılanı
 settings-not-connected = { $name } (bağlı değil)
@@ -371,6 +375,8 @@ settings-backup-stream = Şarkı durduğunda yedek akış kullan
 settings-backup-stream-desc = Oturum açıkken YouTube bot kontrolü nedeniyle bir şarkıyı durdurursa (VPN kullanırken olabilir), videoyu da içeren bir akıştan çalar. Daha fazla veri kullanır.
 settings-local-network = Ağınızdaki hoparlörleri bul
 settings-local-network-desc = Müziğin onlarda çalması için ağınızdaki AirPlay hoparlörlerini arar. Güvenlik duvarı uygulamayı bir kez geçirmeyi sorabilir.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Müziğin onlarda çalması için Wi-Fi ağınızdaki AirPlay ve Chromecast hoparlörlerini arar.
 settings-local-network-hint = Güvenlik duvarı uygulamayı geçirmeyi sorabilir
 settings-airplay-searching = Hoparlörler aranıyor…
 settings-speakers-searching-more = Daha fazlası aranıyor…

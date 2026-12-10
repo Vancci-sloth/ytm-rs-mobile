@@ -5,7 +5,7 @@
 // panel; the one showing, picked again, leaves the artwork alone. Swiping down closes it.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core,
 // with the Song/Video switch under the header.
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Easing, FlatList, Image, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { go, onLyricMenu, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
@@ -18,6 +18,7 @@ import { CommentsPanel } from './Comments';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openItems } from './Menu';
+import { openPlayOn } from './PlayOn';
 import { tap, useSwipe } from './swipe';
 import { fmtTime } from './time';
 
@@ -91,6 +92,19 @@ function Chip({ label, on, disabled, onPress }: { label: string; on: boolean; di
       })}
     >
       <Text style={[t.font('semibold', 13.5), { color: on ? '#0f0f0f' : '#f2f0f5' }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** "Play on" (the player bar's button on the desktop): the speakers' kind, its name saying
+ * which, lit while the music goes (or is on its way) to them. Opens the menu under it. */
+function PlayOnButton({ on }: { on: { glyph: string; lit: boolean; label: string } }) {
+  const t = useTheme();
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const open = () => ref.current?.measureInWindow((x, y, w, h) => openPlayOn(x, y, w, h));
+  return (
+    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={on.label} onPress={open} hitSlop={8} style={{ width: 38, height: 38, marginLeft: 6, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon glyph={on.glyph} size={19} color={on.lit ? t.color.accent : undefined} />
     </Pressable>
   );
 }
@@ -329,6 +343,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
         <Pressable accessibilityRole="button" accessibilityLabel={tr('ui-close-now-playing')} onPress={() => shell({ type: 'OpenNowPlaying', open: false })} hitSlop={8} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}>
           <Icon glyph={I.CHEVRON_DOWN} size={22} />
         </Pressable>
+        {state?.playOn ? <PlayOnButton on={state.playOn} /> : null}
         <View style={{ flex: 1 }} />
         {/* Four chips may not fit beside the close button: they scroll then. */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ flexDirection: 'row', gap: 8 }}>

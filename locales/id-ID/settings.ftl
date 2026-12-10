@@ -108,13 +108,17 @@ settings-high-quality-audio-desc = 256 kbps, bukan 128 kbps, untuk akun YouTube 
 settings-output-device = Putar di
 settings-output-device-desc = Perangkat pemutaran musik: speaker atau headphone komputer ini, atau speaker di jaringan Anda (dengan Cari speaker di jaringan aktif). Jika perangkat yang dipilih tidak ada, sistem akan menggunakan perangkat default Windows hingga perangkat tersebut tersedia kembali.
 settings-output-device-desc-system = Tempat musik diputar: speaker atau headphone komputer ini, atau speaker di jaringanmu (dengan Cari speaker di jaringanmu nyala). Yang dipilih kalau tidak ada memakai default sistem sampai kembali.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Perangkat pemutaran musik: ponsel ini, atau speaker di jaringan Anda (dengan Cari speaker di jaringan aktif). Jika speaker yang dipilih tidak ada, musik diputar di ponsel ini hingga speaker tersebut tersedia kembali.
 settings-this-computer = Komputer ini
+settings-this-phone = Ponsel ini
 settings-on-your-network = Di jaringanmu
 settings-playing-on = Diputar di { $name }
 # The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
 settings-play-on-picked = Putar di: { $name }
 settings-connecting-to = Menyambung ke { $name }…
 settings-couldnt-play-on = Tidak dapat memutar di { $name }: diputar di komputer ini
+settings-couldnt-play-on-android = Tidak dapat memutar di { $name }: diputar di ponsel ini
 settings-windows-default = Default Windows
 settings-system-default = Default sistem
 settings-not-connected = { $name } (tidak tersambung)
@@ -438,6 +442,8 @@ settings-backup-stream = Stream cadangan saat lagu berhenti
 settings-backup-stream-desc = Saat sudah masuk, kalau YouTube menghentikan lagu karena cek bot (bisa terjadi kalau pakai VPN), lagu diputar dari stream bawaan videonya. Pakai lebih banyak data.
 settings-local-network = Cari speaker di jaringanmu
 settings-local-network-desc = Mencari speaker AirPlay di jaringan kamu, supaya musik bisa diputar di sana. Firewall mungkin sekali bertanya untuk mengizinkan aplikasi.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Mencari speaker AirPlay dan Chromecast di Wi-Fi kamu, supaya musik bisa diputar di sana.
 settings-local-network-hint = Firewall mungkin bertanya untuk mengizinkan aplikasi
 settings-airplay-searching = Mencari speaker…
 settings-speakers-searching-more = Mencari lagi…

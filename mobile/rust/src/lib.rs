@@ -111,6 +111,7 @@ mod comments_view;
 mod content;
 mod look;
 mod play;
+mod play_on;
 mod settings;
 mod shell;
 #[cfg(target_os = "android")]

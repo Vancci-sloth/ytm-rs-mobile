@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = YouTube प्रीमियम वाले
 settings-output-device = इस पर चलाएँ
 settings-output-device-desc = संगीत कहाँ बजता है: इस कंप्यूटर के स्पीकर या हेडफ़ोन, या आपके नेटवर्क पर एक स्पीकर (अपने नेटवर्क पर स्पीकर ढूँढें चालू होने पर)। जो चुना गया और वहाँ नहीं है, लौटने तक Windows डिफ़ॉल्ट पर छोड़ देता है।
 settings-output-device-desc-system = संगीत कहाँ बजता है: इस कंप्यूटर के स्पीकर या हेडफ़ोन, या आपके नेटवर्क पर एक स्पीकर (अपने नेटवर्क पर स्पीकर ढूँढें चालू होने पर)। जो चुना गया और वहाँ नहीं है, लौटने तक सिस्टम डिफ़ॉल्ट पर छोड़ देता है।
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = संगीत कहाँ बजता है: यह फ़ोन, या आपके नेटवर्क पर एक स्पीकर (अपने नेटवर्क पर स्पीकर ढूँढें चालू होने पर)। जो चुना गया और वहाँ नहीं है, लौटने तक इसी फ़ोन पर छोड़ देता है।
 settings-this-computer = यह कंप्यूटर
+settings-this-phone = यह फ़ोन
 settings-on-your-network = आपके नेटवर्क पर
 settings-playing-on = { $name } पर चल रहा है
 settings-connecting-to = { $name } से जुड़ रहा है…
 settings-couldnt-play-on = { $name } पर नहीं चला सके: इस कंप्यूटर पर चल रहा है
+settings-couldnt-play-on-android = { $name } पर नहीं चला सके: इस फ़ोन पर चल रहा है
 settings-windows-default = Windows डिफ़ॉल्ट
 settings-system-default = सिस्टम डिफ़ॉल्ट
 settings-not-connected = { $name } (कनेक्टेड नहीं)
@@ -371,6 +375,8 @@ settings-backup-stream = गाने रुकने पर वैकल्प�
 settings-backup-stream-desc = साइन इन करने पर, अगर YouTube यह जाँचने के लिए गाना रोक दे कि आप बॉट तो नहीं हैं (VPN पर ऐसा हो सकता है), तो वीडियो वाली स्ट्रीम से गाना चलाएँ। इसमें अधिक डेटा लगता है।
 settings-local-network = अपने नेटवर्क पर स्पीकर ढूँढें
 settings-local-network-desc = आपके नेटवर्क पर AirPlay स्पीकर ढूँढता है, ताकि संगीत उन पर चल सके। फ़ायरवॉल एक बार ऐप को जाने देने के लिए पूछ सकता है।
+# The Android app: no firewall asks.
+settings-local-network-desc-android = आपके Wi-Fi पर AirPlay और Chromecast स्पीकर ढूँढता है, ताकि संगीत उन पर चल सके।
 settings-local-network-hint = फ़ायरवॉल ऐप को जाने देने के लिए पूछ सकता है
 settings-airplay-searching = स्पीकर ढूँढ रहे हैं…
 settings-speakers-searching-more = और ढूँढ रहे हैं…

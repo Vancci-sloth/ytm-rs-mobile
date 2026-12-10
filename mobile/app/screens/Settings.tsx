@@ -3,8 +3,8 @@
 // sections; or, while searching, what's found in all of them under each category's name
 // (docs/mobile/ui-spec.md §4). The core lays every row out (mobile/rust/src/settings.rs);
 // this draws them.
-import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { openSettings, setSetting, tr, useSettings, useShell, type SettingRow as Row, type SettingSection, type SettingsTabRow, type ThemeCard } from '../core';
 import YtmCore from '../modules/ytm-core';
 import { APP_ICONS } from '../ui/appIcons';
@@ -14,6 +14,7 @@ import { SpotifyBadge } from '../ui/SpotifyBadge';
 import { Pill } from '../ui/controls';
 import { I, Icon, glyphOf } from '../ui/icon';
 import { Dropdown, EqBands, PathIcon, SourceRow, StepSlider, Toggle } from '../ui/settingControls';
+import { openPlayOn } from '../ui/PlayOn';
 import { GUTTER } from '../ui/Shelf';
 
 /** A section (`settings_section`): its heading (bold 17) unless the header names it
@@ -104,9 +105,32 @@ function Control({ row, hold }: { row: Row; hold(held: boolean): void }) {
       );
     case 'busy':
       return <ActivityIndicator color={t.color.text} />;
+    case 'playOn':
+      return <PlayOnButton label={c.label} name={row.title} />;
     default:
       return null;
   }
+}
+
+/** "Play on"'s button (`play_on_picker`): a dropdown named for where it plays, opening
+ * the menu (ui/PlayOn.tsx) under it. */
+function PlayOnButton({ label, name }: { label: string; name: string }) {
+  const t = useTheme();
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const screen = useWindowDimensions();
+  const open = () => ref.current?.measureInWindow((x, y, w, h) => openPlayOn(x, y, w, h));
+  return (
+    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={name} accessibilityValue={{ text: label }} onPress={open}>
+      {({ pressed }) => (
+        <View style={{ width: Math.min(210, screen.width - 72), height: 36, borderRadius: t.corner(10), backgroundColor: t.glass(0.08 + 0.05 * (pressed ? 1 : 0)), justifyContent: 'center' }}>
+          <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text, marginLeft: 14, marginRight: 30 }]}>
+            {label}
+          </Text>
+          <Icon glyph={I.CHEVRON_DOWN} size={15} color={t.color.textDim} style={{ position: 'absolute', right: 18 - 7.5, width: 15 }} />
+        </View>
+      )}
+    </Pressable>
+  );
 }
 
 /** A stepper (`percent_stepper`): −, the value, + (each 28×26), a press for a hint. */

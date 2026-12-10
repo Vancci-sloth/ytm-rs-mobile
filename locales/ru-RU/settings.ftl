@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 кбит/с вместо 128 кбит/с 
 settings-output-device = Играть на
 settings-output-device-desc = Где играет музыка: динамики или наушники этого компьютера либо колонка в вашей сети (при включённом Искать колонки в вашей сети). Выбранное, которого нет, уступает устройству Windows по умолчанию, пока не вернётся.
 settings-output-device-desc-system = Где играет музыка: динамики или наушники этого компьютера либо колонка в вашей сети (при включённом Искать колонки в вашей сети). Выбранное, которого нет, уступает системному по умолчанию, пока не вернётся.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Где играет музыка: этот телефон или колонка в вашей сети (при включённом Искать колонки в вашей сети). Выбранная, которой нет, уступает этому телефону, пока не вернётся.
 settings-this-computer = Этот компьютер
+settings-this-phone = Этот телефон
 settings-on-your-network = В вашей сети
 settings-playing-on = Играет на { $name }
 settings-connecting-to = Подключение к { $name }…
 settings-couldnt-play-on = Не удалось играть на { $name }: играет на этом компьютере
+settings-couldnt-play-on-android = Не удалось играть на { $name }: играет на этом телефоне
 settings-windows-default = По умолчанию в Windows
 settings-system-default = По умолчанию в системе
 settings-not-connected = { $name } (не подключено)
@@ -371,6 +375,8 @@ settings-backup-stream = Резервный поток при остановке
 settings-backup-stream-desc = Если вы вошли в аккаунт, а YouTube остановил песню для проверки на бота (такое бывает при использовании VPN), воспроизвести её из потока с видео. Расходует больше трафика.
 settings-local-network = Искать колонки в вашей сети
 settings-local-network-desc = Ищет колонки AirPlay в сети, чтобы музыка играла на них. Брандмауэр может один раз спросить, пускать ли приложение.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Ищет колонки AirPlay и Chromecast в сети Wi-Fi, чтобы музыка играла на них.
 settings-local-network-hint = Брандмауэр может спросить, пускать ли приложение
 settings-airplay-searching = Поиск колонок…
 settings-speakers-searching-more = Ищем ещё…

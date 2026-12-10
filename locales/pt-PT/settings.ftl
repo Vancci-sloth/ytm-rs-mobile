@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps em vez de 128 kbps, para contas com 
 settings-output-device = Tocar em
 settings-output-device-desc = Onde a música toca: os altifalantes ou os auscultadores deste computador, ou um altifalante na tua rede (com Procurar altifalantes na tua rede ligado). Um escolhido que não está lá fica no padrão do Windows até voltar.
 settings-output-device-desc-system = Onde a música toca: os altifalantes ou os auscultadores deste computador, ou um altifalante na tua rede (com Procurar altifalantes na tua rede ligado). Um escolhido que não está lá fica no padrão do sistema até voltar.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Onde a música toca: este telemóvel, ou um altifalante na tua rede (com Procurar altifalantes na tua rede ligado). Um escolhido que não está lá deixa a música neste telemóvel até voltar.
 settings-this-computer = Este computador
+settings-this-phone = Este telemóvel
 settings-on-your-network = Na tua rede
 settings-playing-on = A tocar em { $name }
 settings-connecting-to = A ligar a { $name }…
 settings-couldnt-play-on = Não foi possível tocar em { $name }: a tocar neste computador
+settings-couldnt-play-on-android = Não foi possível tocar em { $name }: a tocar neste telemóvel
 settings-windows-default = Padrão do Windows
 settings-system-default = Padrão do sistema
 settings-not-connected = { $name } (não ligado)
@@ -371,6 +375,8 @@ settings-backup-stream = Fluxo alternativo quando a música para
 settings-backup-stream-desc = Com sessão iniciada e o YouTube interromper uma música para verificar se é um robô (pode acontecer com VPN), usa um fluxo que inclui o vídeo. Consome mais dados.
 settings-local-network = Procurar altifalantes na tua rede
 settings-local-network-desc = Procura altifalantes AirPlay na tua rede, para a música tocar neles. O firewall pode pedir uma vez para deixar a aplicação passar.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Procura altifalantes AirPlay e Chromecast na tua rede Wi-Fi, para a música tocar neles.
 settings-local-network-hint = A firewall pode pedir para deixar a aplicação passar
 settings-airplay-searching = A procurar altifalantes…
 settings-speakers-searching-more = A procurar mais…

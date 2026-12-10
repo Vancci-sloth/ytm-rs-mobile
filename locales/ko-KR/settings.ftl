@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = YouTube Premium 계정의 경우 128kbps 대�
 settings-output-device = 재생 위치
 settings-output-device-desc = 음악이 나오는 곳입니다. 이 컴퓨터의 스피커나 헤드폰, 또는 네트워크의 스피커(네트워크에서 스피커 찾기 가 켜져 있을 때). 고른 장치가 없으면 돌아올 때까지 Windows 기본값을 씁니다.
 settings-output-device-desc-system = 음악이 나오는 곳입니다. 이 컴퓨터의 스피커나 헤드폰, 또는 네트워크의 스피커(네트워크에서 스피커 찾기 가 켜져 있을 때). 고른 장치가 없으면 돌아올 때까지 시스템 기본값을 씁니다.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = 음악이 나오는 곳입니다. 이 휴대전화, 또는 네트워크의 스피커(네트워크에서 스피커 찾기 가 켜져 있을 때). 고른 스피커가 없으면 돌아올 때까지 이 휴대전화에서 재생합니다.
 settings-this-computer = 이 컴퓨터
+settings-this-phone = 이 휴대전화
 settings-on-your-network = 네트워크에서
 settings-playing-on = { $name }에서 재생 중
 settings-connecting-to = { $name }에 연결하는 중…
 settings-couldnt-play-on = { $name }에서 재생하지 못했습니다. 이 컴퓨터에서 재생합니다
+settings-couldnt-play-on-android = { $name }에서 재생하지 못했습니다. 이 휴대전화에서 재생합니다
 settings-windows-default = Windows 기본값
 settings-system-default = 시스템 기본값
 settings-not-connected = { $name }(연결되지 않음)
@@ -371,6 +375,8 @@ settings-backup-stream = 노래가 멈추면 대체 스트림 사용
 settings-backup-stream-desc = 로그인한 상태에서 YouTube가 봇 확인으로 노래를 중지하면(VPN 사용 시 발생할 수 있음) 동영상이 포함된 스트림으로 재생합니다. 데이터를 더 많이 사용합니다.
 settings-local-network = 네트워크에서 스피커 찾기
 settings-local-network-desc = 네트워크에서 AirPlay 스피커를 찾아 거기서 음악을 재생합니다. 방화벽이 앱을 허용할지 한 번 물을 수 있습니다.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Wi-Fi에서 AirPlay와 Chromecast 스피커를 찾아 거기서 음악을 재생합니다.
 settings-local-network-hint = 방화벽이 앱을 허용할지 물을 수 있습니다
 settings-airplay-searching = 스피커를 찾는 중…
 settings-speakers-searching-more = 더 찾는 중…

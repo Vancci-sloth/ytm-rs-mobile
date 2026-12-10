@@ -52,6 +52,8 @@ export type PlayerState = {
    * shows and which side it has picked; the height it plays at and the one asked for;
    * whether the cover gets its animated clip. */
   video?: { shown: string | null; picked: boolean; switch: boolean; height: number | null; quality: number; animatedCovers: boolean };
+  /** Now playing's "Play on" button: the speakers' kind, lit while the music goes to them. */
+  playOn?: { glyph: string; lit: boolean; label: string };
 };
 
 /** `nav::Page`, as the core writes it. */
@@ -295,6 +297,18 @@ export const useComments = () => useSyncExternalStore(subscribeComments, readCom
 /** Something tapped or typed on the Comments panel. */
 export const commentsAct = (a: object) => YtmCore.commentsAct(JSON.stringify(a));
 
+/** "Play on" (mobile/rust/src/play_on.rs): this phone, and speakers on the network. */
+export type PlayOnSpeaker = { id: string; name: string; kind: string; glyph: string; picked: boolean; connecting: boolean; failed: string | null };
+export type PlayOn = {
+  phone: { label: string; path: string; picked: boolean };
+  network: string;
+  switch: { label: string; glyph: string; on: boolean };
+  speakers: PlayOnSpeaker[];
+  note: { text: string; looking: boolean } | null;
+};
+/** Reads "Play on" afresh; `opened`, it's just been opened and speakers are looked for again. */
+export const readPlayOn = (opened: boolean): PlayOn => JSON.parse(YtmCore.playOn(opened));
+
 /** The Spotify transfer's page (mobile/rust/src/transfer_view.rs), read again as the pages change. */
 let transferView: { revision: number; view: any } | null = null;
 function readTransfer(): any {
@@ -362,6 +376,7 @@ export type SettingControl =
   | { kind: 'signoff'; icon: string }
   | { kind: 'appicons'; tiles: { id: string; name: string; selected: boolean }[] }
   | { kind: 'busy' }
+  | { kind: 'playOn'; label: string }
   | { kind: 'none' };
 export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl; badge?: 'spotify' | null };
 export type SettingSection = { title: string; heading: boolean; value: string | null; note: string | null; rows: SettingRow[]; below: string | null };

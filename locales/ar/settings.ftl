@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps بدلاً من 128 kbps، للحس�
 settings-output-device = التشغيل على
 settings-output-device-desc = أين تُشغَّل الموسيقى: مكبّرات هذا الجهاز أو سماعاته، أو مكبّر على شبكتك (مع تشغيل البحث عن مكبّرات على شبكتك). الجهاز المختار غير الموجود يترك التشغيل للافتراضي في Windows إلى أن يعود.
 settings-output-device-desc-system = أين تُشغَّل الموسيقى: مكبّرات هذا الجهاز أو سماعاته، أو مكبّر على شبكتك (مع تشغيل البحث عن مكبّرات على شبكتك). الجهاز المختار غير الموجود يترك التشغيل للافتراضي في النظام إلى أن يعود.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = أين تُشغَّل الموسيقى: هذا الهاتف، أو مكبّر على شبكتك (مع تشغيل البحث عن مكبّرات على شبكتك). المكبّر المختار غير الموجود يترك التشغيل لهذا الهاتف إلى أن يعود.
 settings-this-computer = هذا الجهاز
+settings-this-phone = هذا الهاتف
 settings-on-your-network = على شبكتك
 settings-playing-on = التشغيل على { $name }
 settings-connecting-to = جارٍ الاتصال بـ { $name }…
 settings-couldnt-play-on = تعذّر التشغيل على { $name }: التشغيل على هذا الجهاز
+settings-couldnt-play-on-android = تعذّر التشغيل على { $name }: التشغيل على هذا الهاتف
 settings-windows-default = الافتراضي في Windows
 settings-system-default = الافتراضي في النظام
 settings-not-connected = { $name } (غير متصل)
@@ -371,6 +375,8 @@ settings-backup-stream = بث احتياطي عند توقف الأغاني
 settings-backup-stream-desc = عند تسجيل الدخول وإيقاف YouTube للأغنية بسبب التحقق من الروبوت (قد يحدث ذلك عند استخدام VPN)، يتم تشغيلها من بث مصاحب للفيديو. يستهلك بيانات أكثر.
 settings-local-network = البحث عن مكبّرات على شبكتك
 settings-local-network-desc = يبحث عن مكبّرات AirPlay في شبكتك كي تُشغَّل الموسيقى عليها. قد يطلب جدار الحماية مرةً واحدة السماح للتطبيق بالمرور.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = يبحث عن مكبّرات AirPlay وChromecast في شبكة Wi-Fi كي تُشغَّل الموسيقى عليها.
 settings-local-network-hint = قد يطلب جدار الحماية السماح للتطبيق بالمرور
 settings-airplay-searching = جارٍ البحث عن مكبّرات…
 settings-speakers-searching-more = جارٍ البحث عن المزيد…

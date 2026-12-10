@@ -111,13 +111,17 @@ settings-high-quality-audio-desc = 有 YouTube Premium 的帳戶用 256 kbps 而
 settings-output-device = 播放到
 settings-output-device-desc = 音樂要在哪裡播：這部電腦的喇叭或耳機，或網路上的喇叭（要先開啟「在你的網路上尋找喇叭」）。選的裝置不在時，先用 Windows 預設裝置頂著，等它回來。
 settings-output-device-desc-system = 音樂要在哪裡播：這部電腦的喇叭或耳機，或網路上的喇叭（要先開啟「在你的網路上尋找喇叭」）。選的裝置不在時，先用系統預設裝置頂著，等它回來。
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = 音樂要在哪裡播：這支手機，或網路上的喇叭（要先開啟「在你的網路上尋找喇叭」）。選的喇叭不在時，先在這支手機上播，等它回來。
 settings-this-computer = 這部電腦
+settings-this-phone = 這支手機
 settings-on-your-network = 在你的網路上
 settings-playing-on = 正在 { $name } 上播放
 # The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
 settings-play-on-picked = 播放到：{ $name }
 settings-connecting-to = 正在連到 { $name }…
 settings-couldnt-play-on = 無法在 { $name } 上播放：改在這部電腦上播
+settings-couldnt-play-on-android = 無法在 { $name } 上播放：改在這支手機上播
 settings-windows-default = Windows 預設
 settings-system-default = 系統預設
 settings-not-connected = { $name }（未連線）
@@ -452,6 +456,8 @@ settings-backup-stream = 歌被卡住時用備用串流
 settings-backup-stream-desc = 登入後，YouTube 用驗證把歌卡掉時（用 VPN 可能會遇到），改播影片帶的那個串流。會多用一點流量。
 settings-local-network = 在你的網路上尋找喇叭
 settings-local-network-desc = 在網路上找 AirPlay 和 Chromecast 喇叭來播音樂。防火牆可能會跳出來問一次要不要放行。
+# The Android app: no firewall asks.
+settings-local-network-desc-android = 在 Wi-Fi 上找 AirPlay 和 Chromecast 喇叭來播音樂。
 settings-local-network-hint = 防火牆可能會問要不要放行
 settings-airplay-searching = 正在找喇叭…
 settings-speakers-searching-more = 正在繼續找…

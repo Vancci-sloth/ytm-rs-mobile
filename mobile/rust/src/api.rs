@@ -109,7 +109,7 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
     crate::i18n::init(crate::settings::language().as_deref().or((!language.is_empty()).then_some(language.as_str())));
 
     let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
-    let audio = crate::audio::spawn(0.8, true, crate::destination::Destination::default(), audio_tx, || {});
+    let audio = crate::audio::spawn(0.8, true, crate::play_on::at_start(), audio_tx, || {});
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
     let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(|| {}))?;
     // As the desktop's window opens: Sound's settings, the quality, Song info, podcasts.
@@ -501,6 +501,14 @@ pub fn settings_set(key: String, value: String) -> Result<String, CoreError> {
 pub fn ratings(rows: Vec<String>) -> Result<String, CoreError> {
     let core = core()?;
     Ok(core.content.lock().unwrap().ratings_view(rows, &core.play).to_string())
+}
+
+/// "Play on" (`play_on::view`), as JSON; `opened`, it's just been opened and speakers are
+/// looked for again. Read again while it's open: speakers turn up and connect meanwhile.
+#[uniffi::export]
+pub fn play_on(opened: bool) -> Result<String, CoreError> {
+    let core = core()?;
+    Ok(crate::play_on::view(opened, &core.audio).to_string())
 }
 
 /// Now playing's Comments panel for the song playing, as JSON (`comments_view::view`);

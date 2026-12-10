@@ -660,8 +660,7 @@ fn change_lyrics(play: &Play, f: impl FnOnce(&mut crate::ui::lyric_prefs::Prefs)
     play.request_lyric_extras();
 }
 
-/// Settings › Sound (`settings_sound`). Play on and Find speakers on your network come
-/// with Cast and AirPlay (milestone 10); a phone's volume is the phone's, so there's no
+/// Settings › Sound (`settings_sound`). A phone's volume is the phone's, so there's no
 /// Logarithmic volume.
 fn sound(s: &Sources) -> Section {
     let level = normalize();
@@ -699,6 +698,9 @@ fn sound(s: &Sources) -> Section {
             row("crossfeed", tr!("settings-headphone-crossfeed"), Some(tr!("settings-headphone-crossfeed-desc")), choice(shown.key(), crossfeeds, 120)).enabled(!st.mono),
             row("mono", tr!("settings-mono-audio"), Some(tr!("settings-mono-audio-desc")), toggle(st.mono)),
             row("balance", tr!("settings-balance"), Some(tr!("settings-balance-desc")), slider(f32::from(st.balance), (-100.0, 100.0, 5.0), Some(0.0), Some(0.0), side)),
+            // A button that opens "Play on" (`play_on_picker`), named for where it plays.
+            row("output_device", tr!("settings-output-device"), Some(tr!("settings-output-device-desc-android")), json!({ "kind": "playOn", "label": crate::play_on::label() })),
+            row("local_network", tr!("settings-local-network"), Some(tr!("settings-local-network-desc-android")), toggle(crate::play_on::local_network())),
         ],
     )
 }
@@ -1357,6 +1359,16 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
             }
         }
         "ambient_light" => put_flag(key, on),
+        // "Play on": this phone (""), or a network speaker by its id. Now playing's button
+        // says where it plays, so the player's state goes out again.
+        "output_device" => {
+            crate::play_on::pick_id(text, s.audio);
+            s.play.with(|_| ());
+        }
+        "local_network" => {
+            crate::play_on::set_local_network(on, s.audio);
+            s.play.with(|_| ());
+        }
         "animated_covers" => {
             put_flag(key, on);
             // How the player stands says whether the cover has a clip.

@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps in plaats van 128 kbps voor accounts
 settings-output-device = Afspelen op
 settings-output-device-desc = Waar de muziek speelt: de speakers of koptelefoon van deze computer, of een speaker in je netwerk (met Speakers op je netwerk zoeken aan). Een gekozen apparaat dat er niet is laat het aan de Windows-standaard tot het terug is.
 settings-output-device-desc-system = Waar de muziek speelt: de speakers of koptelefoon van deze computer, of een speaker in je netwerk (met Speakers op je netwerk zoeken aan). Een gekozen apparaat dat er niet is laat het aan de systeemstandaard tot het terug is.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Waar de muziek speelt: deze telefoon, of een speaker in je netwerk (met Speakers op je netwerk zoeken aan). Een gekozen speaker die er niet is laat het aan deze telefoon tot hij terug is.
 settings-this-computer = Deze computer
+settings-this-phone = Deze telefoon
 settings-on-your-network = Op je netwerk
 settings-playing-on = Afspelen op { $name }
 settings-connecting-to = Verbinden met { $name }…
 settings-couldnt-play-on = Afspelen op { $name } lukt niet: afspelen op deze computer
+settings-couldnt-play-on-android = Afspelen op { $name } lukt niet: afspelen op deze telefoon
 settings-windows-default = Windows-standaard
 settings-system-default = Systeemstandaard
 settings-not-connected = { $name } (niet verbonden)
@@ -371,6 +375,8 @@ settings-backup-stream = Reservestream als de muziek stopt
 settings-backup-stream-desc = Als je bent ingelogd en YouTube een nummer stopt voor een botcontrole (dit kan met een VPN gebeuren), wordt een stream met video gebruikt. Verbruikt meer data.
 settings-local-network = Speakers op je netwerk zoeken
 settings-local-network-desc = Zoekt AirPlay-speakers op je netwerk, zodat de muziek daar kan spelen. Je firewall kan één keer vragen om de app toe te laten.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Zoekt AirPlay- en Chromecast-speakers op je wifi, zodat de muziek daar kan spelen.
 settings-local-network-hint = Je firewall kan vragen om de app toe te laten
 settings-airplay-searching = Speakers zoeken…
 settings-speakers-searching-more = Meer zoeken…

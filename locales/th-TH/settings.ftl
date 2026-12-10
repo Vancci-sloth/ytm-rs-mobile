@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps แทนที่จะเป็น
 settings-output-device = เล่นบน
 settings-output-device-desc = ที่ที่เพลงเล่น: ลำโพงหรือหูฟังของคอมพิวเตอร์นี้ หรือลำโพงในเครือข่าย (เมื่อเปิด ค้นหาลำโพงในเครือข่ายของคุณ) ที่เลือกไว้ถ้าไม่อยู่ จะใช้ค่าเริ่มต้นของ Windows จนกว่าจะกลับมา
 settings-output-device-desc-system = ที่ที่เพลงเล่น: ลำโพงหรือหูฟังของคอมพิวเตอร์นี้ หรือลำโพงในเครือข่าย (เมื่อเปิด ค้นหาลำโพงในเครือข่ายของคุณ) ที่เลือกไว้ถ้าไม่อยู่ จะใช้ค่าเริ่มต้นของระบบจนกว่าจะกลับมา
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = ที่ที่เพลงเล่น: โทรศัพท์นี้ หรือลำโพงในเครือข่าย (เมื่อเปิด ค้นหาลำโพงในเครือข่ายของคุณ) ที่เลือกไว้ถ้าไม่อยู่ จะเล่นบนโทรศัพท์นี้จนกว่าจะกลับมา
 settings-this-computer = คอมพิวเตอร์นี้
+settings-this-phone = โทรศัพท์นี้
 settings-on-your-network = บนเครือข่ายของคุณ
 settings-playing-on = กำลังเล่นบน { $name }
 settings-connecting-to = กำลังเชื่อมต่อกับ { $name }…
 settings-couldnt-play-on = เล่นบน { $name } ไม่ได้: เล่นบนคอมพิวเตอร์นี้
+settings-couldnt-play-on-android = เล่นบน { $name } ไม่ได้: เล่นบนโทรศัพท์นี้
 settings-windows-default = ค่าเริ่มต้นของ Windows
 settings-system-default = ค่าเริ่มต้นของระบบ
 settings-not-connected = { $name } (ไม่ได้เชื่อมต่อ)
@@ -371,6 +375,8 @@ settings-backup-stream = สตรีมสำรองเมื่อเพล�
 settings-backup-stream-desc = เมื่อเข้าสู่ระบบแล้ว หาก YouTube หยุดเพลงเพื่อตรวจสอบว่าคุณไม่ใช่บอท (อาจเกิดขึ้นเมื่อใช้ VPN) จะเล่นจากสตรีมที่มีวิดีโอรวมอยู่ด้วย จึงใช้ข้อมูลมากขึ้น
 settings-local-network = ค้นหาลำโพงในเครือข่ายของคุณ
 settings-local-network-desc = ค้นหาลำโพง AirPlay ในเครือข่าย เพื่อให้เพลงเล่นที่นั่น ไฟร์วอลล์อาจถามครั้งหนึ่งให้แอปผ่าน
+# The Android app: no firewall asks.
+settings-local-network-desc-android = ค้นหาลำโพง AirPlay และ Chromecast ใน Wi-Fi เพื่อให้เพลงเล่นที่นั่น
 settings-local-network-hint = ไฟร์วอลล์อาจถามให้แอปผ่าน
 settings-airplay-searching = กำลังหาลำโพง…
 settings-speakers-searching-more = กำลังหาเพิ่ม…

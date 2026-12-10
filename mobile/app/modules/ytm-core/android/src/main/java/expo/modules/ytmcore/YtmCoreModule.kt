@@ -114,6 +114,10 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.shapePng(kind, px.toUInt(), density.toFloat())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
     }
 
+    Function("playOn") { opened: Boolean ->
+      uniffi.ytm_mobile.playOn(opened)
+    }
+
     Function("comments") {
       uniffi.ytm_mobile.comments()
     }

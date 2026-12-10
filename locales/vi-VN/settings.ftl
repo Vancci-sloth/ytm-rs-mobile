@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps thay vì 128 kbps, đối với các
 settings-output-device = Phát trên
 settings-output-device-desc = Nơi nhạc phát: loa hoặc tai nghe của máy này, hoặc loa trên mạng của bạn (khi bật Tìm loa trên mạng của bạn). Cái đã chọn mà không có thì để mặc định của Windows cho đến khi nó trở lại.
 settings-output-device-desc-system = Nơi nhạc phát: loa hoặc tai nghe của máy này, hoặc loa trên mạng của bạn (khi bật Tìm loa trên mạng của bạn). Cái đã chọn mà không có thì để mặc định của hệ thống cho đến khi nó trở lại.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Nơi nhạc phát: điện thoại này, hoặc loa trên mạng của bạn (khi bật Tìm loa trên mạng của bạn). Loa đã chọn mà không có thì nhạc phát trên điện thoại này cho đến khi nó trở lại.
 settings-this-computer = Máy này
+settings-this-phone = Điện thoại này
 settings-on-your-network = Trên mạng của bạn
 settings-playing-on = Đang phát trên { $name }
 settings-connecting-to = Đang kết nối tới { $name }…
 settings-couldnt-play-on = Không phát được trên { $name }: đang phát trên máy này
+settings-couldnt-play-on-android = Không phát được trên { $name }: đang phát trên điện thoại này
 settings-windows-default = Windows mặc định
 settings-system-default = Mặc định của hệ thống
 settings-not-connected = { $name } (không được kết nối)
@@ -371,6 +375,8 @@ settings-backup-stream = Luồng dự phòng khi bài hát bị dừng
 settings-backup-stream-desc = Khi đã đăng nhập, nếu YouTube dừng bài hát để kiểm tra bạn có phải bot không (có thể xảy ra khi dùng VPN), phát bằng luồng có kèm video. Tốn nhiều dữ liệu hơn.
 settings-local-network = Tìm loa trên mạng của bạn
 settings-local-network-desc = Tìm loa AirPlay trên mạng để nhạc phát ở đó. Tường lửa có thể hỏi một lần để cho ứng dụng đi qua.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Tìm loa AirPlay và Chromecast trên Wi-Fi để nhạc phát ở đó.
 settings-local-network-hint = Tường lửa có thể hỏi để cho ứng dụng đi qua
 settings-airplay-searching = Đang tìm loa…
 settings-speakers-searching-more = Đang tìm thêm…

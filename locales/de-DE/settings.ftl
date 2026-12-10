@@ -93,12 +93,16 @@ settings-high-quality-audio-desc = 256 statt 128 kbit/s für Konten mit YouTube 
 settings-output-device = Wiedergabe auf
 settings-output-device-desc = Wo die Musik spielt: die Lautsprecher oder Kopfhörer dieses Computers oder ein Lautsprecher im Netzwerk (mit Lautsprecher im Netzwerk suchen an). Ein gewähltes, das nicht da ist, überlässt es bis zur Rückkehr dem Windows-Standard.
 settings-output-device-desc-system = Wo die Musik spielt: die Lautsprecher oder Kopfhörer dieses Computers oder ein Lautsprecher im Netzwerk (mit Lautsprecher im Netzwerk suchen an). Ein gewähltes, das nicht da ist, überlässt es bis zur Rückkehr dem Systemstandard.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Wo die Musik spielt: dieses Telefon oder ein Lautsprecher im Netzwerk (mit Lautsprecher im Netzwerk suchen an). Ein gewählter, der nicht da ist, überlässt es bis zu seiner Rückkehr diesem Telefon.
 settings-this-computer = Dieser Computer
+settings-this-phone = Dieses Telefon
 settings-on-your-network = In deinem Netzwerk
 settings-playing-on = Wiedergabe auf { $name }
 settings-play-on-picked = Wiedergabe auf: { $name }
 settings-connecting-to = Verbinden mit { $name }…
 settings-couldnt-play-on = Wiedergabe auf { $name } nicht möglich: Wiedergabe auf diesem Computer
+settings-couldnt-play-on-android = Wiedergabe auf { $name } nicht möglich: Wiedergabe auf diesem Telefon
 settings-windows-default = Windows-Standard
 settings-system-default = Systemstandard
 settings-not-connected = { $name } (nicht verbunden)
@@ -401,6 +405,8 @@ settings-backup-stream = Ersatzstream bei Wiedergabeabbrüchen
 settings-backup-stream-desc = Wenn du angemeldet bist und YouTube einen Song wegen einer Bot-Prüfung stoppt (etwa bei einer VPN-Verbindung), wird ein Stream mit Video verwendet. Verbraucht mehr Daten.
 settings-local-network = Lautsprecher im Netzwerk suchen
 settings-local-network-desc = Sucht AirPlay-Lautsprecher im Netzwerk, damit die Musik dort wiedergegeben werden kann. Die Firewall fragt vielleicht einmal, ob die App durchgelassen werden darf.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Sucht AirPlay- und Chromecast-Lautsprecher im WLAN, damit die Musik dort wiedergegeben werden kann.
 settings-local-network-hint = Die Firewall fragt vielleicht, ob die App durchgelassen werden darf
 settings-airplay-searching = Suche nach Lautsprechern…
 settings-speakers-searching-more = Suche nach weiteren…

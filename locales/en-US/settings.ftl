@@ -113,13 +113,17 @@ settings-high-quality-audio-desc = 256 kbps instead of 128 kbps, for accounts wi
 settings-output-device = Play on
 settings-output-device-desc = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to Windows' default until it's back.
 settings-output-device-desc-system = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to the system's default until it's back.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Where the music plays: this phone, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to this phone until it's back.
 settings-this-computer = This computer
+settings-this-phone = This phone
 settings-on-your-network = On your network
 settings-playing-on = Playing on { $name }
 # The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
 settings-play-on-picked = Play on: { $name }
 settings-connecting-to = Connecting to { $name }…
 settings-couldnt-play-on = Couldn't play on { $name }: playing on this computer
+settings-couldnt-play-on-android = Couldn't play on { $name }: playing on this phone
 settings-windows-default = Windows default
 settings-system-default = System default
 settings-not-connected = { $name } (not connected)
@@ -464,6 +468,8 @@ settings-backup-stream = Backup stream when songs stop
 settings-backup-stream-desc = Signed in, when YouTube stops a song with a bot check (this can happen on a VPN), play it from a stream that comes with the video. Uses more data.
 settings-local-network = Find speakers on your network
 settings-local-network-desc = Look for AirPlay and Chromecast speakers on your network, so the music can play on them. Your firewall may ask once to let the app through.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Look for AirPlay and Chromecast speakers on your Wi-Fi, so the music can play on them.
 settings-local-network-hint = Your firewall may ask to let the app through
 settings-airplay-searching = Looking for speakers…
 settings-speakers-searching-more = Looking for more…

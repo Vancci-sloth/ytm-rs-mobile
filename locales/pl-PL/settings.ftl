@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kb/s zamiast 128 kb/s dla kont z YouTube 
 settings-output-device = Odtwarzaj na
 settings-output-device-desc = Gdzie gra muzyka: głośniki lub słuchawki tego komputera albo głośnik w twojej sieci (przy włączonym Szukaj głośników w twojej sieci). Wybrane, którego nie ma, zostawia odtwarzanie urządzeniu domyślnemu Windows, aż wróci.
 settings-output-device-desc-system = Gdzie gra muzyka: głośniki lub słuchawki tego komputera albo głośnik w twojej sieci (przy włączonym Szukaj głośników w twojej sieci). Wybrane, którego nie ma, zostawia odtwarzanie urządzeniu domyślnemu systemu, aż wróci.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Gdzie gra muzyka: ten telefon albo głośnik w twojej sieci (przy włączonym Szukaj głośników w twojej sieci). Wybrany, którego nie ma, zostawia odtwarzanie temu telefonowi, aż wróci.
 settings-this-computer = Ten komputer
+settings-this-phone = Ten telefon
 settings-on-your-network = W twojej sieci
 settings-playing-on = Odtwarzanie na { $name }
 settings-connecting-to = Łączenie z { $name }…
 settings-couldnt-play-on = Nie można odtworzyć na { $name }: odtwarzanie na tym komputerze
+settings-couldnt-play-on-android = Nie można odtworzyć na { $name }: odtwarzanie na tym telefonie
 settings-windows-default = Domyślne w Windows
 settings-system-default = Domyślne w systemie
 settings-not-connected = { $name } (niepodłączone)
@@ -371,6 +375,8 @@ settings-backup-stream = Zapasowy strumień przy przerwaniu odtwarzania
 settings-backup-stream-desc = Po zalogowaniu, gdy YouTube zatrzyma utwór, aby sprawdzić, czy nie jesteś botem (może się to zdarzyć przy VPN), używa strumienia z wideo. Zużywa więcej danych.
 settings-local-network = Szukaj głośników w twojej sieci
 settings-local-network-desc = Szuka głośników AirPlay w sieci, żeby muzyka mogła na nich grać. Zapora może raz zapytać, czy przepuścić aplikację.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Szuka głośników AirPlay i Chromecast w sieci Wi-Fi, żeby muzyka mogła na nich grać.
 settings-local-network-hint = Zapora może raz zapytać, czy przepuścić aplikację
 settings-airplay-searching = Szukanie głośników…
 settings-speakers-searching-more = Szukanie kolejnych…

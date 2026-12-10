@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 对于 YouTube Premium 帐户，速度为 256
 settings-output-device = 播放到
 settings-output-device-desc = 音乐在哪里播放：这台电脑的扬声器或耳机，或你网络上的音箱（需打开 在你的网络上寻找音箱）。选中的不在时，在它回来之前使用 Windows 默认设备。
 settings-output-device-desc-system = 音乐在哪里播放：这台电脑的扬声器或耳机，或你网络上的音箱（需打开 在你的网络上寻找音箱）。选中的不在时，在它回来之前使用系统默认设备。
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = 音乐在哪里播放：这部手机，或你网络上的音箱（需打开 在你的网络上寻找音箱）。选中的不在时，在它回来之前在这部手机上播放。
 settings-this-computer = 这台电脑
+settings-this-phone = 这部手机
 settings-on-your-network = 在你的网络上
 settings-playing-on = 正在 { $name } 上播放
 settings-connecting-to = 正在连接到 { $name }…
 settings-couldnt-play-on = 无法在 { $name } 上播放：改在这台电脑上播放
+settings-couldnt-play-on-android = 无法在 { $name } 上播放：改在这部手机上播放
 settings-windows-default = Windows 默认
 settings-system-default = 系统默认
 settings-not-connected = { $name }（未连接）
@@ -374,6 +378,8 @@ settings-backup-stream = 歌曲停止时使用备用流
 settings-backup-stream-desc = 登录后，如果 YouTube 为验证你是否为机器人而停止播放歌曲（使用 VPN 时可能发生），则使用包含视频的流播放。会消耗更多流量。
 settings-local-network = 在你的网络上寻找音箱
 settings-local-network-desc = 在网络上寻找 AirPlay 音箱，让音乐在上面播放。防火墙可能会问一次是否放行此应用。
+# The Android app: no firewall asks.
+settings-local-network-desc-android = 在 Wi-Fi 上寻找 AirPlay 和 Chromecast 音箱，让音乐在上面播放。
 settings-local-network-hint = 防火墙可能会询问是否放行此应用
 settings-airplay-searching = 正在寻找音箱…
 settings-speakers-searching-more = 正在继续寻找…

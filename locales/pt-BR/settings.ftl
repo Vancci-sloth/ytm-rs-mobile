@@ -93,11 +93,15 @@ settings-high-quality-audio-desc = 256 kbps em vez de 128 kbps, para contas com 
 settings-output-device = Tocar em
 settings-output-device-desc = Onde a música toca: os alto-falantes ou os fones deste computador, ou um alto-falante na sua rede (com Procurar alto-falantes na sua rede ligado). Um escolhido que não está lá fica no padrão do Windows até voltar.
 settings-output-device-desc-system = Onde a música toca: os alto-falantes ou os fones deste computador, ou um alto-falante na sua rede (com Procurar alto-falantes na sua rede ligado). Um escolhido que não está lá fica no padrão do sistema até voltar.
+# The Android app: a phone plays out of itself, or on speakers on the network.
+settings-output-device-desc-android = Onde a música toca: este celular, ou um alto-falante na sua rede (com Procurar alto-falantes na sua rede ligado). Um escolhido que não está lá deixa a música neste celular até voltar.
 settings-this-computer = Este computador
+settings-this-phone = Este celular
 settings-on-your-network = Na sua rede
 settings-playing-on = Tocando em { $name }
 settings-connecting-to = Conectando a { $name }…
 settings-couldnt-play-on = Não foi possível tocar em { $name }: tocando neste computador
+settings-couldnt-play-on-android = Não foi possível tocar em { $name }: tocando neste celular
 settings-windows-default = Padrão do Windows
 settings-system-default = Padrão do sistema
 settings-not-connected = { $name } (não conectado)
@@ -371,6 +375,8 @@ settings-backup-stream = Fluxo alternativo quando a música para
 settings-backup-stream-desc = Se você estiver conectado e o YouTube interromper uma música para verificar se você é um robô (pode acontecer com VPN), usa um fluxo que inclui o vídeo. Consome mais dados.
 settings-local-network = Procurar alto-falantes na sua rede
 settings-local-network-desc = Procura alto-falantes AirPlay na sua rede, para a música tocar neles. O firewall pode pedir uma vez para deixar o app passar.
+# The Android app: no firewall asks.
+settings-local-network-desc-android = Procura alto-falantes AirPlay e Chromecast no seu Wi-Fi, para a música tocar neles.
 settings-local-network-hint = O firewall pode pedir para deixar o app passar
 settings-airplay-searching = Procurando alto-falantes…
 settings-speakers-searching-more = Procurando mais…
