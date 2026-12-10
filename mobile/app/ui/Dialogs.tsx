@@ -1,17 +1,21 @@
 // The dialogs over the pages (`dialogs::show_dialog`), as the core keeps them: Add to
 // playlist, its playlists ticked where the song already is; New playlist; and a question
 // to confirm (`dialogs::confirm`: Clear cache); Song info, with the song's credits as
-// they come. Each tick applies at once, so Add to playlist has only Done; Back or a tap
-// outside closes any of them.
+// they come; Edit playlist and Collaborate, from your own playlist's More menu. Each tick
+// applies at once, so Add to playlist has only Done; Back or a tap outside closes any of
+// them.
 import { useEffect, useState } from 'react';
-import { BackHandler, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { act, tr, useDialog, type Credit, type PickRow } from '../core';
+import { BackHandler, Image, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { getDocumentAsync } from 'expo-document-picker';
+import { act, tr, useDialog, type Collaborate as CollabView, type Credit, type PickRow, type Thumb } from '../core';
 import { useTheme } from '../theme';
 import { Pill } from './controls';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
+import { Toggle } from './settingControls';
 
 const close = () => act({ type: 'CloseDialog' });
+const TITLES = { PickPlaylist: 'ui-add-playlist', SongInfo: 'ui-song-info', NewPlaylist: 'ui-new-playlist', EditPlaylist: 'dialog-edit-playlist', Collaborate: 'ui-collaborate' } as const;
 
 export function DialogLayer() {
   const t = useTheme();
@@ -41,7 +45,7 @@ export function DialogLayer() {
       <Pressable style={{ position: 'absolute', inset: 0, backgroundColor: t.shade(0.55) }} onPress={close} />
       <View style={{ width: Math.min(440, width - 48), borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, paddingLeft: 26, paddingRight: 26, paddingTop: 24, paddingBottom: 22, elevation: 16 }}>
         <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: d.kind === 'Confirm' ? 10 : 18 }]}>
-          {d.kind === 'Confirm' ? d.title : tr(d.kind === 'PickPlaylist' ? 'ui-add-playlist' : d.kind === 'SongInfo' ? 'ui-song-info' : 'ui-new-playlist')}
+          {d.kind === 'Confirm' ? d.title : tr(TITLES[d.kind])}
         </Text>
         {d.kind === 'SongInfo' ? (
           <SongInfo title={d.title} artists={d.artists} duration={d.duration} credits={d.credits} />
@@ -49,6 +53,10 @@ export function DialogLayer() {
           <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />
         ) : d.kind === 'Confirm' ? (
           <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} danger={d.danger !== false} middle={d.middle} />
+        ) : d.kind === 'EditPlaylist' ? (
+          <EditPlaylist title={d.title} description={d.description} thumbs={d.thumbs} picked={d.picked} removed={d.removed} />
+        ) : d.kind === 'Collaborate' ? (
+          <Collaborate d={d} />
         ) : (
           <NewPlaylist />
         )}
@@ -251,6 +259,182 @@ function NewPlaylist() {
         <Pill label={tr('ui-cancel')} onPress={close} />
         <Pill label={tr('ui-create')} primary disabled={!ok} onPress={create} />
       </View>
+    </>
+  );
+}
+
+/** A field's label over it (`field_label`). */
+function Label({ text }: { text: string }) {
+  const t = useTheme();
+  return <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginBottom: 8 }]}>{text}</Text>;
+}
+
+/** A text field of the dialogs (`text_field`): glass, brighter while typing in it. */
+function Field({ value, onChange, placeholder, multiline }: { value: string; onChange(v: string): void; placeholder: string; multiline?: boolean }) {
+  const t = useTheme();
+  const [focus, setFocus] = useState(false);
+  return (
+    <TextInput
+      value={value}
+      onChangeText={onChange}
+      onFocus={() => setFocus(true)}
+      onBlur={() => setFocus(false)}
+      multiline={multiline}
+      placeholder={placeholder}
+      placeholderTextColor={t.color.textFaint}
+      selectionColor={t.color.accent}
+      style={[
+        t.font('regular', 14),
+        {
+          minHeight: multiline ? 84 : 42,
+          maxHeight: multiline ? 140 : 42,
+          borderRadius: 10,
+          paddingHorizontal: 14,
+          paddingVertical: multiline ? 10 : 0,
+          textAlignVertical: multiline ? 'top' : 'center',
+          color: t.color.text,
+          backgroundColor: t.glass(focus ? 0.11 : 0.08),
+          borderWidth: 1,
+          borderColor: t.glass(focus ? 0.24 : 0.06),
+        },
+      ]}
+    />
+  );
+}
+
+const PRIVACY = [
+  ['PRIVATE', 'dialog-private'],
+  ['UNLISTED', 'dialog-unlisted'],
+  ['PUBLIC', 'dialog-public'],
+] as const;
+
+/** Edit playlist (`dialogs.rs`, `Dialog::EditPlaylist`): the picture, with Change picture
+ * (the system's picker) and Remove picture; the name; the description; and the
+ * visibility, none picked until one is (it stays as it is then). What's typed stays here
+ * until Save. */
+function EditPlaylist({ title: was, description: wasDesc, thumbs, picked, removed }: { title: string; description: string; thumbs: Thumb[]; picked: string | null; removed: boolean }) {
+  const t = useTheme();
+  const { height } = useWindowDimensions();
+  const [title, setTitle] = useState(was);
+  const [description, setDescription] = useState(wasDesc);
+  const [privacy, setPrivacy] = useState<string | null>(null);
+  const ok = title.trim().length > 0;
+  const pick = async () => {
+    const r = await getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
+    if (!r.canceled && r.assets[0]) act({ type: 'CoverPicked', uri: r.assets[0].uri });
+  };
+  return (
+    <>
+      <ScrollView style={{ maxHeight: Math.max(220, height - 330) }} keyboardShouldPersistTaps="handled">
+        <Label text={tr('dialog-picture')} />
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {picked ? <Image source={{ uri: picked }} style={{ width: 88, height: 88, borderRadius: 8 }} /> : <Cover thumbs={removed ? [] : thumbs} side={88} radius={8} />}
+          <View style={{ flex: 1, marginLeft: 18, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Pill label={tr('dialog-change-picture')} glyph={I.UPLOAD} onPress={() => void pick()} />
+            {removed ? null : <Pill label={tr('dialog-remove-picture')} onPress={() => act({ type: 'RemoveCover' })} />}
+          </View>
+        </View>
+        <View style={{ height: 16 }} />
+        <Label text={tr('dialog-name')} />
+        <Field value={title} onChange={setTitle} placeholder={tr('dialog-playlist-name')} />
+        <View style={{ height: 16 }} />
+        <Label text={tr('dialog-description')} />
+        <Field value={description} onChange={setDescription} placeholder={tr('dialog-optional-description')} multiline />
+        <View style={{ height: 16 }} />
+        <Label text={tr('dialog-visibility')} />
+        {/* `privacy_picker`: three on a glass track, the one picked filled. */}
+        <View style={{ height: 38, borderRadius: 10, backgroundColor: t.glass(0.08), flexDirection: 'row', padding: 3 }}>
+          {PRIVACY.map(([value, label]) => {
+            const on = privacy === value;
+            return (
+              <Pressable
+                key={value}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                accessibilityLabel={tr(label)}
+                onPress={() => setPrivacy(value)}
+                style={({ pressed }) => ({ flex: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? t.color.text : pressed ? t.glass(0.06) : 'transparent' })}
+              >
+                <Text style={[t.font('semibold', 13), { color: on ? t.color.onText : t.color.text }]}>{tr(label)}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </ScrollView>
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, columnGap: 10 }}>
+        <Pill label={tr('ui-cancel')} onPress={close} />
+        <Pill label={tr('settings-save')} primary disabled={!ok} onPress={() => act({ type: 'SaveEdit', title, description, privacy })} />
+      </View>
+    </>
+  );
+}
+
+/** Collaborate (`collaborate_dialog`): Collaborate and Allow new collaborators, each
+ * applying at once (so only Done); the invite link to copy; who has joined. Turning it off
+ * is asked first, as it removes them. */
+function Collaborate({ d }: { d: CollabView }) {
+  const t = useTheme();
+  const dim = (text: string, size = 13, faint = false) => <Text style={[t.font('regular', size), { color: faint ? t.color.textFaint : t.color.textDim }]}>{text}</Text>;
+  const done = (
+    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24 }}>
+      <Pill label={tr('ui-done')} primary onPress={close} />
+    </View>
+  );
+  if (d.loading)
+    return (
+      <>
+        {dim(tr('ui-loading'), 14)}
+        {done}
+      </>
+    );
+  if (d.confirmOff)
+    return (
+      <>
+        <Text style={[t.font('semibold', 15), { color: t.color.text, marginBottom: 6 }]}>{tr('dialog-stop-collaboration')}</Text>
+        {dim(tr('dialog-stop-collaboration-desc'))}
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, columnGap: 10 }}>
+          <Pill label={tr('ui-cancel')} onPress={() => act({ type: 'CollabTurnOff', on: false })} />
+          <Pill label={tr('dialog-turn-off')} primary disabled={d.busy} onPress={() => act({ type: 'CollabTurnOff', on: true })} />
+        </View>
+      </>
+    );
+  const row = (label: string, desc: string, on: boolean, type: string) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+      <View style={{ flex: 1, marginRight: 14 }}>
+        <Text style={[t.font('semibold', 14), { color: t.color.text }]}>{label}</Text>
+        {dim(desc, 12.5)}
+      </View>
+      <Toggle on={on} enabled={!d.busy} label={label} onChange={(v) => act({ type, on: v })} />
+    </View>
+  );
+  return (
+    <>
+      {row(tr('ui-collaborate'), d.allowDesc, d.on, 'CollabSet')}
+      {d.on ? row(tr('dialog-new-collaborators'), tr('dialog-new-collaborators-desc'), d.allowNew, 'CollabAllowNew') : null}
+      {d.on ? (
+        <View style={{ marginTop: 10 }}>
+          {d.invite ? (
+            <>
+              <View style={{ flexDirection: 'row' }}>
+                <Pill label={tr('dialog-copy-invite')} glyph={I.LINK} primary onPress={() => act({ type: 'CopyInvite' })} />
+              </View>
+              <View style={{ height: 8 }} />
+              {dim(tr('dialog-invite-instructions'), 12.5, true)}
+            </>
+          ) : (
+            dim(tr('dialog-invites-off'), 12.5, true)
+          )}
+          <View style={{ height: 16 }} />
+          <Label text={tr('dialog-collaborators')} />
+          {d.collaborators.length === 0 ? dim(tr('dialog-no-collaborators'), 13.5) : null}
+          {d.collaborators.map((name, i) => (
+            <Text key={i} selectable style={[t.font('regular', 14), { color: t.color.text, marginBottom: 4 }]}>
+              {name}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+      {done}
     </>
   );
 }

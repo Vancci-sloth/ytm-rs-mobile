@@ -592,7 +592,16 @@ export type Dialog =
   | { kind: 'NewPlaylist' }
   | { kind: 'PickPlaylist'; rows: PickRow[]; empty: boolean }
   | { kind: 'Confirm'; title: string; body: string; ok: string; name: string; act: object; danger?: boolean; middle?: { label: string; act: object } }
-  | { kind: 'SongInfo'; title: string; artists: string; duration: string | null; credits: Credit[] | 'none' | 'loading' | 'failed' };
+  | { kind: 'SongInfo'; title: string; artists: string; duration: string | null; credits: Credit[] | 'none' | 'loading' | 'failed' }
+  /** Edit playlist: `picked`, a picture picked to replace the cover (a `file://` URL);
+   * `removed`, back to YouTube Music's own once saved. */
+  | { kind: 'EditPlaylist'; title: string; description: string; thumbs: Thumb[]; picked: string | null; removed: boolean }
+  | Collaborate;
+/** Collaborate: loading, then its switches, whether there's an invite link to copy, and
+ * who has joined; `confirmOff` asks before turning it off. */
+export type Collaborate =
+  | { kind: 'Collaborate'; loading: true }
+  | { kind: 'Collaborate'; loading: false; busy: boolean; confirmOff: boolean; on: boolean; allowNew: boolean; allowDesc: string; invite: boolean; collaborators: string[] };
 /** A credited role on Song info, and who it credits. */
 export type Credit = { role: string; names: string[] };
 

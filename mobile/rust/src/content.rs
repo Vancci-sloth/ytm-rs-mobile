@@ -25,6 +25,7 @@ use crate::player::queue::{Entry, QueueFill};
 use crate::ytm::{HomePage, MoodPage, Scope};
 
 mod downloads;
+mod edit;
 mod link;
 mod queue;
 mod related;
@@ -118,6 +119,12 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// A song's length and credits (`Dialog::SongInfo`).
     SongInfo { track: Track, credits: SongCredits },
+    /// Edit playlist (`Dialog::EditPlaylist`): the name, description and cover it had, and
+    /// what Save does to the picture. The app keeps what's typed, and the visibility picked.
+    EditPlaylist { id: String, title: String, description: String, thumbs: Vec<crate::model::Thumb>, cover: Option<edit::NewCover> },
+    /// Collaborate (`Dialog::Collaborate`): `info` until it loads; `busy` while a change is
+    /// on its way; `confirm_off` asks before turning it off (that removes the collaborators).
+    Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
 }
 
 /// Song info's credits: none to ask for (an upload), on their way, or as they came.
@@ -626,6 +633,8 @@ impl Content {
         match &self.dialog {
             None => self.download_dialog().unwrap_or(Value::Null),
             Some(Dialog::NewPlaylist { .. }) => json!({ "kind": "NewPlaylist" }),
+            Some(Dialog::EditPlaylist { title, description, thumbs, cover, .. }) => edit::edit_view(title, description, thumbs, cover.as_ref()),
+            Some(Dialog::Collaborate { info, busy, confirm_off, .. }) => edit::collaborate_view(info.as_ref(), *busy, *confirm_off),
             Some(Dialog::SongInfo { track, credits }) => json!({
                 "kind": "SongInfo",
                 "title": track.title,
@@ -1655,6 +1664,7 @@ impl Content {
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, count, kept } => self.confirm_download(target, title, tracks, count, kept),
+            Resp::Collaboration(c) => self.on_collaboration(c),
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), Some(load), true),
@@ -1725,6 +1735,7 @@ impl Content {
     /// A request failed: what waited for it stops waiting, and the error shows
     /// (`responses::on_error`, `ends_waits`).
     fn on_error(&mut self, e: String, load: Option<u64>, offline: bool) {
+        self.collaboration_failed();
         let (page, home) = match load {
             None => (true, true),
             Some(load) => {
@@ -1889,6 +1900,9 @@ impl Content {
         let hidden = |t: &Track| play.hide_explicit() && t.explicit;
         if self.download_act(str_of(&v, "type")?, &v, play)? {
             self.changed();
+            return Ok(out);
+        }
+        if self.edit_act(str_of(&v, "type")?, &v, &mut out)? {
             return Ok(out);
         }
         if play.jam_guest()

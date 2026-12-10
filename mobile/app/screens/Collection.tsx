@@ -181,8 +181,14 @@ function Header({ d }: { d: ListData }) {
           : []),
         { glyph: 'LINK', label: tr('ui-share'), act: { type: 'Share', target: d.target } },
         ...(d.keep ? [d.keep] : []),
-        // Only your own playlists can be deleted (`pages.rs`, `own`).
-        ...(d.own ? [{ glyph: 'TRASH_2', label: tr('ui-delete'), act: { type: 'DeletePlaylist' } }] : []),
+        // Only your own playlists can be edited or deleted (`pages.rs`, `own`).
+        ...(d.own
+          ? [
+              { glyph: 'SETTINGS', label: tr('ui-edit'), act: { type: 'EditPlaylist' } },
+              { glyph: 'USERS', label: tr('ui-collaborate'), act: { type: 'Collaborate' } },
+              { glyph: 'TRASH_2', label: tr('ui-delete'), act: { type: 'DeletePlaylist' } },
+            ]
+          : []),
       ],
       x,
       y,

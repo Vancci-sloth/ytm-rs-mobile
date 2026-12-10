@@ -146,8 +146,11 @@ mobile/
    out again with Undo; and New playlist, which opens the playlist made. Up next's Save
    queue to a playlist, its songs once each, and its Clear queue with Undo. Adding songs
    a playlist already has asks first, as the desktop's: skip them, or add them anyway.
-   Still to come: Spotify's way in, with its transfer (10); uploading; switching channels; and a playlist's own Remove, Edit,
-   Delete and pinning)*
+   Your own playlist's More menu has Edit (`mobile/rust/src/content/edit.rs`): its name,
+   description and visibility, and its picture from the system's picker, made square as
+   the desktop makes it; and Collaborate, its switches, invite link and collaborators.
+   Still to come: Spotify's way in, with its transfer (10); uploading; switching
+   channels; and pinning playlists)*
 9. **Settings** — every section.
    *(done: the core lays Settings out (`mobile/rust/src/settings.rs`) with the desktop's
    rows, strings, keys and defaults, kept as app.ron keeps them; the app draws the
