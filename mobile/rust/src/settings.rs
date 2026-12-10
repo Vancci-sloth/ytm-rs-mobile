@@ -102,8 +102,28 @@ fn stereo() -> stereo::Settings {
     }
 }
 
+/// The language and country YouTube answers in: the ones picked in Settings › General,
+/// else the phone's, as YouTube Music's own app does.
 pub(crate) fn locale() -> crate::locale::Locale {
-    crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref())
+    // The phone's own ("es-MX"), asked once: a change of it restarts the app.
+    static PHONE: std::sync::OnceLock<(Option<String>, Option<String>)> = std::sync::OnceLock::new();
+    let (hl, gl) = PHONE.get_or_init(|| sys_locale::get_locale().map_or((None, None), |tag| phone_codes(&tag))).clone();
+    crate::locale::Locale::from_codes(get("content_language").or(hl).as_deref(), get("content_country").or(gl).as_deref())
+}
+
+/// A phone's language tag as YouTube's codes: the language with its region where YouTube
+/// lists it so ("es-US", "pt-PT"), Latin America's Spanish for the rest of it, else the
+/// language alone; and the region as the country.
+fn phone_codes(tag: &str) -> (Option<String>, Option<String>) {
+    let mut parts = tag.split(['-', '_']);
+    let lang = parts.next().unwrap_or_default().to_ascii_lowercase();
+    let region = parts.rfind(|p| (p.len() == 2 && p.chars().all(|c| c.is_ascii_alphabetic())) || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit()))).map(str::to_ascii_uppercase);
+    let hl = match &region {
+        Some(r) if crate::locale::language(&format!("{lang}-{r}")).is_some() => format!("{lang}-{r}"),
+        Some(r) if lang == "es" && r != "ES" => "es-419".to_owned(),
+        _ => lang,
+    };
+    (Some(hl), region)
 }
 
 /// Settings › Content › Show podcasts.
