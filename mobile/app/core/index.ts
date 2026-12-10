@@ -679,10 +679,14 @@ export function useInsets(): Insets {
     const later = [100, 500, 1500].map((ms) => setTimeout(read, ms));
     const dim = Dimensions.addEventListener('change', () => setTimeout(read, 50));
     const app = AppState.addEventListener('change', (s) => s === 'active' && read());
+    // A navigation bar showing later than all those (the app started behind the lock
+    // screen, say) says so itself.
+    const changed = YtmCore.addListener('onInsets', read);
     return () => {
       later.forEach(clearTimeout);
       dim.remove();
       app.remove();
+      changed.remove();
     };
   }, []);
   return insets;

@@ -40,10 +40,28 @@ object CoreNative {
  * core says comes back through the `onCoreEvent` event (see CoreHost).
  */
 class YtmCoreModule : Module() {
+  /** The window whose insets are watched, and what they were last said to be. */
+  private var watched: android.view.View? = null
+  private var lastInsets: Map<String, Float>? = null
+
+  private fun insetsOf(view: android.view.View?): Map<String, Float> {
+    val insets = view?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
+    val bars = insets?.getInsets(
+      androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+    )
+    val density = view?.resources?.displayMetrics?.density ?: 1f
+    return mapOf(
+      "top" to (bars?.top ?: 0) / density,
+      "bottom" to (bars?.bottom ?: 0) / density,
+      "left" to (bars?.left ?: 0) / density,
+      "right" to (bars?.right ?: 0) / density,
+    )
+  }
+
   override fun definition() = ModuleDefinition {
     Name("YtmCore")
 
-    Events("onCoreEvent")
+    Events("onCoreEvent", "onInsets")
 
     // What the core draws itself: the background (StageView).
     View(StageView::class) {
@@ -333,21 +351,23 @@ class YtmCoreModule : Module() {
     }
 
     // What the status bar, the navigation bar and a cutout cover of the window, in dp:
-    // the app draws edge to edge and keeps its controls clear of them.
+    // the app draws edge to edge and keeps its controls clear of them. Asked once, it
+    // also says `onInsets` whenever they change: a navigation bar that wasn't there yet
+    // as the app started (`useInsets`).
     Function("insets") {
       val activity = appContext.currentActivity
       val view = activity?.window?.decorView
-      val insets = view?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
-      val bars = insets?.getInsets(
-        androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
-      )
-      val density = activity?.resources?.displayMetrics?.density ?: 1f
-      mapOf(
-        "top" to (bars?.top ?: 0) / density,
-        "bottom" to (bars?.bottom ?: 0) / density,
-        "left" to (bars?.left ?: 0) / density,
-        "right" to (bars?.right ?: 0) / density,
-      )
+      if (view != null && view !== watched) {
+        watched = view
+        view.viewTreeObserver.addOnGlobalLayoutListener {
+          val now = insetsOf(view)
+          if (now != lastInsets) {
+            lastInsets = now
+            sendEvent("onInsets", now)
+          }
+        }
+      }
+      insetsOf(view).also { lastInsets = it }
     }
 
     // The phone's accent, read again: it changes with the wallpaper.

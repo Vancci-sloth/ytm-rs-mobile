@@ -12,8 +12,13 @@ export type CoreEvent =
   | { kind: 'openUrl'; url: string }
   | { kind: 'turnstileNeeded' };
 
+/** What the system's bars and a cutout cover of the window, in dp. */
+export type Insets = { top: number; bottom: number; left: number; right: number };
+
 type Events = {
   onCoreEvent(event: CoreEvent): void;
+  /** The insets changed, once `insets()` has been asked. */
+  onInsets(insets: Insets): void;
 };
 
 declare class YtmCoreModule extends NativeModule<Events> {
@@ -127,8 +132,9 @@ declare class YtmCoreModule extends NativeModule<Events> {
   /** A cover from a list's thumbnails (JSON) to draw `px` physical pixels wide, as JSON:
    * `{ url, uv: [x0, y0, x1, y1], big }`, or null without one. */
   coverImage(thumbs: string, px: number): string | null;
-  /** What the system's bars and a cutout cover of the window, in dp. */
-  insets(): { top: number; bottom: number; left: number; right: number };
+  /** What the system's bars and a cutout cover of the window, in dp; asked, it also
+   * says `onInsets` when they change. */
+  insets(): Insets;
 }
 
 export default requireNativeModule<YtmCoreModule>('YtmCore');
