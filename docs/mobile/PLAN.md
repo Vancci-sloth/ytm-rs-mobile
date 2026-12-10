@@ -175,7 +175,7 @@ mobile/
    Lyrics with its timing and sources, Music videos, Content & ratings, Themes,
    Appearance, Account, General, Network and Storage, and About. Mini player, Discord,
    Keyboard shortcuts, the window's own settings and the Advanced drawing ones are the
-   desktop's. Still to come, with what it sets: Frosted glass. The desktop blurs
+   desktop's. Not there, with what it sets: Frosted glass. The desktop blurs
    what's behind its panels with its own GL, and a phone's panels are the app's views
    over the core's surface, which Android can't blur. Show comments, Connections,
    Downloads, the music videos' settings, and Sound's Play on and Find speakers on your
@@ -233,7 +233,7 @@ mobile/
     to copy, the host's switches for what guests may do, Leave or End, and who's in it.
     A guest's taps that would change the room's playback go to the host, as the
     desktop's do; the host's queue says who added each song, with As added, By listener
-    and Shuffle once above it. Links that open the app into a room aren't there yet.
+    and Shuffle once above it. Its invites open the app into the room (6).
     Recognize song (`mobile/app/ui/Recognize.tsx` over `mobile/rust/src/recognizing.rs`
     and the desktop's `src/recognize`): the headphones button at the search box's end,
     and the card above the player bar while it listens and with what Shazam heard, its
