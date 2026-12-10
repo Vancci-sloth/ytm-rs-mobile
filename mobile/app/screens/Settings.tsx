@@ -13,7 +13,7 @@ import { useTheme } from '../theme';
 import { SpotifyBadge } from '../ui/SpotifyBadge';
 import { Pill } from '../ui/controls';
 import { I, Icon, M, MIcon, glyphOf } from '../ui/icon';
-import { Dropdown, EqBands, SourceRow, StepSlider, Toggle } from '../ui/settingControls';
+import { Dropdown, EqBands, SourceRow, StepSlider, Toggle, type Opened } from '../ui/settingControls';
 import { openPlayOn } from '../ui/PlayOn';
 import { GUTTER } from '../ui/Shelf';
 
@@ -56,11 +56,11 @@ export function SettingsSection({ title, heading = true, value, note, below, fir
 
 /** A row (`setting_row`): its title and what it does on the left, its control on the
  * right; on a phone a control too wide to sit beside the text goes under it. */
-export function SettingRow({ title, desc, enabled = true, lead, children }: { title: string; desc?: string | null; enabled?: boolean; lead?: ReactNode; children?: ReactNode }) {
+export function SettingRow({ title, desc, enabled = true, lead, onPress, children }: { title: string; desc?: string | null; enabled?: boolean; lead?: ReactNode; onPress?: (() => void) | null; children?: ReactNode }) {
   const t = useTheme();
   // On the page itself (`settings_flat`), the text is YouTube Music's: 16 over 14, 16 above and below.
   const flat = !!t.tokens.preset.app?.settings_flat;
-  return (
+  const line = (
     <View style={{ minHeight: 58, paddingVertical: flat ? 16 : 13, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: flat ? 16 : 20, rowGap: 10 }}>
       <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 190, opacity: enabled ? 1 : 0.45, flexDirection: 'row', alignItems: 'center', columnGap: 16 }}>
         {lead}
@@ -71,6 +71,13 @@ export function SettingRow({ title, desc, enabled = true, lead, children }: { ti
       </View>
       {children}
     </View>
+  );
+  // A flat list's row is pressed whole, as a preference is: its switch flips, its choice opens.
+  if (!flat || !onPress) return line;
+  return (
+    <Pressable accessible={false} disabled={!enabled} android_ripple={{ color: t.glass(0.1) }} onPress={onPress} style={{ marginHorizontal: -FLAT_EDGE, paddingHorizontal: FLAT_EDGE }}>
+      {line}
+    </Pressable>
   );
 }
 
@@ -85,7 +92,7 @@ export function Divider() {
 }
 
 /** A row's control, as the core gives it; a change goes back to it. */
-function Control({ row, hold }: { row: Row; hold(held: boolean): void }) {
+function Control({ row, hold, opened }: { row: Row; hold(held: boolean): void; opened?: Opened }) {
   const t = useTheme();
   const c = row.control;
   const set = (v: unknown) => setSetting(row.key, v);
@@ -102,7 +109,7 @@ function Control({ row, hold }: { row: Row; hold(held: boolean): void }) {
     case 'choice':
       return (
         <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 8 }}>
-          <Dropdown value={c.value} label={c.label} options={c.options} width={c.width} name={row.title} enabled={row.enabled} onPick={set} />
+          <Dropdown value={c.value} label={c.label} options={c.options} width={c.width} name={row.title} enabled={row.enabled} opened={opened} onPick={set} />
           {swatch}
         </View>
       );
@@ -125,6 +132,19 @@ function Control({ row, hold }: { row: Row; hold(held: boolean): void }) {
     default:
       return null;
   }
+}
+
+/** A row and its control. Pressed anywhere, a switch flips and a choice opens (where rows
+ * take presses: a flat list). */
+function Line({ row, hold }: { row: Row; hold(held: boolean): void }) {
+  const opened = useState(false);
+  const c = row.control;
+  const press = c.kind === 'toggle' ? () => setSetting(row.key, !c.on) : c.kind === 'choice' ? () => opened[1](true) : null;
+  return (
+    <SettingRow title={row.title} desc={row.desc} enabled={row.enabled} lead={row.badge === 'spotify' ? <SpotifyBadge size={44} /> : null} onPress={press}>
+      <Control row={row} hold={hold} opened={opened} />
+    </SettingRow>
+  );
 }
 
 /** "Play on"'s button (`play_on_picker`): a dropdown named for where it plays, opening
@@ -349,9 +369,7 @@ function Rows({ rows, hold }: { rows: Row[]; hold(held: boolean): void }) {
           ) : r.control.kind === 'error' ? (
             <Text style={[t.font('regular', 12.5), { color: '#ff3048', marginBottom: 8 }]}>{r.title}</Text>
           ) : (
-            <SettingRow title={r.title} desc={r.desc} enabled={r.enabled} lead={r.badge === 'spotify' ? <SpotifyBadge size={44} /> : null}>
-              <Control row={r} hold={hold} />
-            </SettingRow>
+            <Line row={r} hold={hold} />
           )}
         </View>
       ))}

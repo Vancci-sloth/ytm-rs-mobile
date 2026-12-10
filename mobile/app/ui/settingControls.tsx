@@ -2,6 +2,7 @@
 // drawn as the desktop draws them; a press stands in for the hover a finger hasn't.
 import { useRef, useState, type ComponentRef } from 'react';
 import { Animated, Image, Modal, PixelRatio, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { tr } from '../core';
 import YtmCore from '../modules/ytm-core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { useAnimBool } from './anim';
@@ -83,9 +84,83 @@ export function Toggle({ on, enabled = true, label, onChange }: { on: boolean; e
 
 type Option = { value: string; label: string };
 
+/** A flat list's choice (`settings_flat`), as YouTube Music has it: the value in the summary's
+ * grey at the row's end, and its options in a dialog (the row's name in bold 20, a radio
+ * and a label of 18 on rows 48 tall, Cancel in capitals at the bottom right). `opened` is the
+ * row's, when it opens the dialog too. */
+function ChoiceDialog({ value, label, options, width, name, enabled, opened, onPick }: { value: string; label: string; options: Option[]; width: number; name: string; enabled: boolean; opened?: Opened; onPick(v: string): void }) {
+  const t = useTheme();
+  const screen = useWindowDimensions();
+  const mine = useState(false);
+  const [shown, setShown] = opened ?? mine;
+  const own: [number, number, number] | null = t.tokens.preset.app?.toggle_look?.color ?? null;
+  const accent = own ? `rgb(${own[0]},${own[1]},${own[2]})` : t.color.accent;
+  const rowH = 48;
+  const chosen = Math.max(0, options.findIndex((o) => o.value === value));
+  const listH = Math.min(options.length * rowH, screen.height - 320);
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityLabel={name} accessibilityValue={{ text: label }} disabled={!enabled} onPress={() => setShown(true)} hitSlop={14} style={{ opacity: enabled ? 1 : 0.4, maxWidth: Math.min(width, screen.width * 0.4) }}>
+        <Text numberOfLines={2} style={[t.font('regular', 14), { lineHeight: 19, color: t.color.textDim, textAlign: 'right' }]}>
+          {label}
+        </Text>
+      </Pressable>
+      <Modal transparent visible={shown} animationType="fade" onRequestClose={() => setShown(false)} statusBarTranslucent navigationBarTranslucent>
+        <Pressable accessibilityLabel={tr('ui-cancel')} style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)' }} onPress={() => setShown(false)} />
+        <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 27 }}>
+          <View style={{ borderRadius: 2, backgroundColor: t.color.menuSolid, elevation: 24 }}>
+            <Text accessibilityRole="header" style={[t.font('bold', 20), { lineHeight: 29, color: t.color.text, marginTop: 18, marginHorizontal: 24, marginBottom: 8 }]}>
+              {name}
+            </Text>
+            <ScrollView style={{ maxHeight: listH }} contentOffset={{ x: 0, y: Math.max(0, (chosen + 1) * rowH - listH) }}>
+              {options.map((o) => {
+                const sel = o.value === value;
+                return (
+                  <Pressable
+                    key={o.value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: sel }}
+                    android_ripple={{ color: t.glass(0.1) }}
+                    onPress={() => {
+                      setShown(false);
+                      if (!sel) onPick(o.value);
+                    }}
+                    style={{ height: rowH, flexDirection: 'row', alignItems: 'center' }}
+                  >
+                    <View style={{ marginLeft: 26, width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: sel ? accent : t.color.textDim, alignItems: 'center', justifyContent: 'center' }}>
+                      {sel ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: accent }} /> : null}
+                    </View>
+                    <Text numberOfLines={1} style={[t.font('regular', 18), { flex: 1, color: t.color.text, marginLeft: 25, marginRight: 24 }]}>
+                      {o.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <View style={{ height: 62, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: 12 }}>
+              <Pressable accessibilityRole="button" android_ripple={{ color: t.glass(0.1) }} onPress={() => setShown(false)} style={{ height: 36, paddingHorizontal: 12, justifyContent: 'center' }}>
+                <Text style={[t.font('semibold', 14), { color: t.color.text, textTransform: 'uppercase' }]}>{tr('ui-cancel')}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+/** Whether a row's choice is open, and the way to say so: the row's own state. */
+export type Opened = [boolean, (open: boolean) => void];
+
 /** A dropdown (`dropdown_button`): the value chosen and a chevron on a glass pill 36 tall;
- * a tap opens its options (`option_row`, 34 each, the chosen one ticked), scrolling to it. */
-export function Dropdown({ value, label, options, width, name, enabled = true, onPick }: { value: string; label: string; options: Option[]; width: number; name: string; enabled?: boolean; onPick(v: string): void }) {
+ * a tap opens its options (`option_row`, 34 each, the chosen one ticked), scrolling to it.
+ * In a flat list it's [`ChoiceDialog`]. */
+export function Dropdown(p: { value: string; label: string; options: Option[]; width: number; name: string; enabled?: boolean; opened?: Opened; onPick(v: string): void }) {
+  const t = useTheme();
+  return t.tokens.preset.app?.settings_flat ? <ChoiceDialog {...p} enabled={p.enabled ?? true} /> : <DropdownPill {...p} />;
+}
+
+function DropdownPill({ value, label, options, width, name, enabled = true, onPick }: { value: string; label: string; options: Option[]; width: number; name: string; enabled?: boolean; onPick(v: string): void }) {
   const t = useTheme();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const [at, setAt] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
