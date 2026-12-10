@@ -22,7 +22,7 @@ use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, sh
 use crate::nav::{LibTab, Page};
 use crate::play::Play;
 use crate::player::queue::{Entry, QueueFill};
-use crate::ytm::{HomePage, MoodPage};
+use crate::ytm::{HomePage, MoodPage, Scope};
 
 mod downloads;
 mod related;
@@ -174,8 +174,12 @@ pub(crate) struct Content {
     explore: Option<Explore>,
     mood: Option<MoodPage>,
     search: Option<SearchResults>,
-    /// A search's Show all, open on that search's page.
-    search_all: Option<(String, SearchSection)>,
+    /// The tab picked over a search's results, and that search (`App::search_scope`).
+    search_scope: (String, Scope),
+    /// A search's Library and Uploads tabs, once picked.
+    scoped: Vec<SearchResults>,
+    /// A search's Show all, open on that search's page and tab.
+    search_all: Option<(String, Scope, SearchSection)>,
     artist: Option<ArtistPage>,
     lists: Lists,
     find: ListFind,
@@ -370,6 +374,8 @@ impl Content {
             explore: None,
             mood: None,
             search: None,
+            search_scope: Default::default(),
+            scoped: Vec::new(),
             search_all: None,
             artist: None,
             lists: Lists::default(),
@@ -749,6 +755,7 @@ impl Content {
         self.library = None;
         self.history = None;
         self.uploads = None;
+        self.scoped.clear();
         self.liked.clear();
         self.toast_after_unlike = None;
         // A question about adding to the last account's playlist goes with it.
@@ -769,9 +776,10 @@ impl Content {
         play.set_source(None);
         self.play_pending = None;
         self.queue_pending.clear();
-        // History and Uploads went above: asked for again with a new load, so the page
-        // waits for this account's and its failure shows.
-        if self.page_list().is_some() || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads)) {
+        // History, Uploads and a search's Library or Uploads tab went above: asked for again
+        // with a new load, so the page waits for this account's and its failure shows.
+        let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
+        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads)) {
             self.refresh();
         }
         self.home = None;
@@ -852,7 +860,13 @@ impl Content {
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             // Opened to type in, there's nothing to search for yet (YouTube Music refuses it).
-            Page::Search(q) if !q.trim().is_empty() && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(search_req(q)),
+            Page::Search(q) if !q.trim().is_empty() && self.scope_for(q) == Scope::Everywhere && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(search_req(q)),
+            // The Library or Uploads tab of a search: only asked for once it's picked.
+            Page::Search(q) => {
+                self.scoped.retain(|r| &r.query == q);
+                let scope = self.scope_for(q);
+                (scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope)).then(|| Req::SearchIn { query: q.clone(), scope })
+            }
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -892,6 +906,7 @@ impl Content {
             Page::Library(LibTab::History) => self.history.is_some(),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(_) => self.library.is_some(),
+            Page::Search(q) => self.shown_results(q).is_some(),
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
@@ -915,10 +930,14 @@ impl Content {
         {
             self.start_load(s);
         }
-        if let Page::Search(q) = &self.page
-            && self.search.as_ref().is_some_and(|s| &s.query == q)
-        {
-            self.backend.request(search_req(q));
+        // The search tab shown; one not in yet is asked for by the page's load.
+        if let Page::Search(q) = &self.page {
+            match self.scope_for(q) {
+                Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(search_req(q)),
+                Scope::Everywhere => {}
+                scope if self.scoped.iter().any(|r| &r.query == q && r.scope == scope) => self.backend.request(Req::SearchIn { query: q.clone(), scope }),
+                _ => {}
+            }
         }
         self.page_loaded(self.page.clone());
     }
@@ -1067,6 +1086,7 @@ impl Content {
     pub(crate) fn locale_changed(&mut self) {
         self.hl = crate::settings::locale().hl;
         self.search = None;
+        self.scoped.clear();
         self.mood = None;
         self.lists.outdate();
         self.home_mood = false;
@@ -1133,8 +1153,24 @@ impl Content {
 
     fn search_all_shown(&self) -> Option<SearchSection> {
         match (&self.page, &self.search_all) {
-            (Page::Search(q), Some((on, section))) if on == q => Some(*section),
+            (Page::Search(q), Some((on, scope, section))) if on == q && *scope == self.scope_for(q) => Some(*section),
             _ => None,
+        }
+    }
+
+    /// The search tab shown for the search `q`: the one picked on it, while signed in.
+    fn scope_for(&self, q: &str) -> Scope {
+        match &self.search_scope {
+            (on, scope) if on == q && self.logged_in => *scope,
+            _ => Scope::Everywhere,
+        }
+    }
+
+    /// The results of the search tab shown, once they're in (`pages::shown_results`).
+    fn shown_results(&self, q: &str) -> Option<&SearchResults> {
+        match self.scope_for(q) {
+            Scope::Everywhere => self.search.as_ref().filter(|r| r.query == q),
+            scope => self.scoped.iter().find(|r| r.query == q && r.scope == scope),
         }
     }
 
@@ -1208,7 +1244,16 @@ impl Content {
                 self.search = Some(s);
                 self.loading = false;
             }
-            Resp::SearchMore { query, section, token, tracks, continuation, .. } => self.more_search(query, section, token, tracks, continuation),
+            // Kept while its search is the page shown.
+            Resp::SearchIn(r) if self.page == Page::Search(r.query.clone()) => {
+                if self.scope_for(&r.query) == r.scope {
+                    self.loading = false;
+                }
+                self.scoped.retain(|s| s.scope != r.scope);
+                self.scoped.push(r);
+            }
+            Resp::SearchIn(_) => {}
+            Resp::SearchMore { query, scope, section, token, tracks, continuation } => self.more_search(query, scope, section, token, tracks, continuation),
             Resp::Collection { load, c, more } => self.collection_in(load, c, more, play),
             Resp::CollectionMore { id, load, tracks, set_ids, more, failed } => self.collection_more(id, load, tracks, set_ids, more, failed, play),
             Resp::Artist(a) => {
@@ -1508,8 +1553,12 @@ impl Content {
 
     /// A search's next page: only into the results it was asked for, and only while that
     /// section still waits on the same token (`responses::more_search`).
-    fn more_search(&mut self, query: String, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
-        let Some(r) = self.search.as_mut().filter(|r| r.query == query) else { return };
+    fn more_search(&mut self, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
+        let found = match scope {
+            Scope::Everywhere => self.search.as_mut().filter(|r| r.query == query),
+            _ => self.scoped.iter_mut().find(|r| r.query == query && r.scope == scope),
+        };
+        let Some(r) = found else { return };
         let (listed, loading, more) = match section {
             SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
             SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
@@ -2057,14 +2106,33 @@ impl Content {
                     _ => None,
                 };
                 self.search_all = match (&self.page, section) {
-                    (Page::Search(q), Some(s)) => Some((q.clone(), s)),
+                    (Page::Search(q), Some(s)) => Some((q.clone(), self.scope_for(q), s)),
                     _ => None,
                 };
+            }
+            // YT Music, Library and Uploads over a search's results (`pages::scope_tabs`):
+            // they swap in place, and the one shown refreshes.
+            "SearchScope" => {
+                let scope = match str_of(&v, "scope")? {
+                    "Library" => Scope::Library,
+                    "Uploads" => Scope::Uploads,
+                    _ => Scope::Everywhere,
+                };
+                if let Page::Search(q) = &self.page {
+                    if scope == self.scope_for(q) {
+                        self.refresh();
+                    } else {
+                        self.search_scope = (q.clone(), scope);
+                        self.page_loaded(self.page.clone());
+                    }
+                }
             }
             // Show all's end in sight: its next page.
             "SearchMore" => {
                 let section = if str_of(&v, "section")? == "Videos" { SearchSection::Videos } else { SearchSection::Songs };
-                if let Some(r) = &mut self.search {
+                // Only YouTube Music's own results come in pages.
+                let everywhere = matches!(&self.page, Page::Search(q) if self.scope_for(q) == Scope::Everywhere);
+                if let Some(r) = self.search.as_mut().filter(|_| everywhere) {
                     let (loading, more) = match section {
                         SearchSection::Songs => (&mut r.tracks_more_loading, &r.tracks_more),
                         SearchSection::Videos => (&mut r.videos_more_loading, &r.videos_more),
@@ -2175,6 +2243,11 @@ impl Content {
             "failed": self.load_failed && *page == self.page,
             "offline": self.offline && *page == self.page,
             "signedIn": self.logged_in,
+            // The tab over a search's results.
+            "scope": match page {
+                Page::Search(q) => Some(scope_key(self.scope_for(q))),
+                _ => None,
+            },
         });
         let body = match page {
             Page::Home => self.home_view(&shows, &cards),
@@ -2195,9 +2268,9 @@ impl Content {
                 None => Value::Null,
                 Some(m) => json!({ "title": browse_label(&m.title), "shelves": self.shelves(&m.shelves, None, false, &shows, &cards) }),
             },
-            Page::Search(q) => match self.search.as_ref().filter(|s| &s.query == q) {
+            Page::Search(q) => match self.shown_results(q) {
                 None => Value::Null,
-                Some(s) => search_view(s, self.search_all.as_ref().filter(|(on, _)| on == q).map(|(_, s)| *s), &shows, &cards),
+                Some(s) => search_view(s, self.search_all.as_ref().filter(|(on, scope, _)| on == q && *scope == s.scope).map(|(.., s)| *s), &shows, &cards),
             },
             Page::Album(id) | Page::Playlist(id) => self.list_view(page, id, hide),
             Page::Library(LibTab::Songs) => self.list_view(page, LIKED_MUSIC, hide),
@@ -2465,6 +2538,15 @@ fn channel_label(c: &crate::ytm::Channel) -> String {
     }
 }
 
+/// A search tab's name for the app.
+fn scope_key(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Everywhere => "Everywhere",
+        Scope::Library => "Library",
+        Scope::Uploads => "Uploads",
+    }
+}
+
 /// The search page (`pages::search`), stacked as on a narrow window: the top result, the
 /// first songs, then the rest by kind. `all`: the Show all open.
 fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
@@ -2505,6 +2587,11 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
     };
     json!({
         "empty": empty,
+        "emptyTitle": match s.scope {
+            Scope::Everywhere => crate::tr!("nav-no-results"),
+            Scope::Library => crate::tr!("nav-no-library-results"),
+            Scope::Uploads => crate::tr!("nav-no-upload-results"),
+        },
         "top": top,
         "songs": rows(tracks.iter().take(4).copied()),
         "allSongs": rows(tracks.iter().copied()),

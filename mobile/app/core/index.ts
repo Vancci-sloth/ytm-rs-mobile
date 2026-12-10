@@ -496,7 +496,15 @@ export function setSetting(key: string, value: unknown) {
   shells.set(readShell());
 }
 
-export type PageState = { loading: boolean; failed: boolean; offline: boolean; signedIn: boolean };
+export type PageState = {
+  loading: boolean;
+  failed: boolean;
+  offline: boolean;
+  signedIn: boolean;
+  /** The tab over a search's results: all of YouTube Music, your library or your uploads. */
+  scope?: SearchScope | null;
+};
+export type SearchScope = 'Everywhere' | 'Library' | 'Uploads';
 export type Content<T> = { state: PageState; data: T | null; revision: number };
 
 /** What `page` shows now, read again whenever the core says the pages changed. */

@@ -3,12 +3,12 @@
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { act, go, toggleRecognize, tr, transferUsePick, useRecognize, usePlayer, useContent, useTransferPick, type Card, type PlayerState, type Track, type TransferPick } from '../core';
+import { act, go, toggleRecognize, tr, transferUsePick, useRecognize, usePlayer, useContent, useTransferPick, type Card, type PlayerState, type SearchScope, type Track, type TransferPick } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState, playTarget } from '../ui/Card';
 import { Cover } from '../ui/Cover';
-import { IconButton, Pill } from '../ui/controls';
+import { Chip, IconButton, Pill } from '../ui/controls';
 import { I } from '../ui/icon';
 import { openMenu } from '../ui/Menu';
 import { PauseBars, Triangle } from '../ui/shapes';
@@ -19,6 +19,7 @@ import { PageScroll, PageTitle, Placeholder } from './common';
 
 type Results = {
   empty: boolean;
+  emptyTitle: string;
   top: Card | null;
   songs: Track[];
   allSongs: Track[];
@@ -196,6 +197,24 @@ function SearchBox({ query }: { query: string }) {
   );
 }
 
+/** YT Music, Library and Uploads over a search's results, as on music.youtube.com
+ * (`pages::scope_tabs`): like the library's tabs they swap in place, and the one shown
+ * refreshes. */
+function ScopeTabs({ shown }: { shown: SearchScope }) {
+  const tabs: [SearchScope, string][] = [
+    ['Everywhere', 'YT Music'],
+    ['Library', tr('nav-library')],
+    ['Uploads', tr('nav-uploads')],
+  ];
+  return (
+    <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 6 }}>
+      {tabs.map(([scope, label]) => (
+        <Chip key={scope} label={label} selected={scope === shown} onPress={() => act({ type: 'SearchScope', scope })} />
+      ))}
+    </View>
+  );
+}
+
 export function Search({ query }: { query: string }) {
   const t = useTheme();
   const view = useContent<Results | All>({ kind: 'Search', id: query });
@@ -211,10 +230,11 @@ export function Search({ query }: { query: string }) {
       <SearchBox query={query} />
       {!query ? null : (
         <PageScroll>
+          {view.state.signedIn ? <ScopeTabs shown={view.state.scope ?? 'Everywhere'} /> : null}
           {!r ? (
             <Placeholder state={view.state} rows={2} card={card} />
           ) : r.empty ? (
-            <PageTitle text={tr('nav-no-results')} />
+            <PageTitle text={r.emptyTitle} />
           ) : (
             <>
               <View style={{ height: 8 }} />

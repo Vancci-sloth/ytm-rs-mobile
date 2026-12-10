@@ -99,7 +99,8 @@ mobile/
    paging in; albums and playlists with find and sort; artists with their releases paging
    in; Library's tabs, which ask to sign in. Still to come: the account's own (likes,
    library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10, done),
-   selecting and dragging rows, Song info and search's scope tabs. Now playing's Related
+   selecting and dragging rows and Song info. Search's YT Music, Library and Uploads
+   tabs came later, while signed in, each asked for once picked. Now playing's Related
    panel came later (`mobile/rust/src/content/related.rs`, `mobile/app/ui/Related.tsx`):
    the song's similar songs as rows, its playlists and artists as cards)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
