@@ -196,14 +196,22 @@ function SearchBox({ query }: { query: string }) {
     const id = setTimeout(() => suggest(text), SUGGEST_AFTER);
     return () => clearTimeout(id);
   }, [text, focused]);
+  // A link opens what it names (`Action::OpenLink`), and the box empties.
+  const openLink = () => {
+    Keyboard.dismiss();
+    setFocused(false);
+    act({ type: 'OpenLink', text });
+    setText('');
+  };
   const search = (q: string) => {
+    if (s.link && q === text) return openLink();
     if (!q.trim()) return;
     setText(q);
     Keyboard.dismiss();
     setFocused(false);
     go({ kind: 'Search', id: q.trim() });
   };
-  const showing = focused && (s.terms.length > 0 || s.hits.length > 0);
+  const showing = focused && (s.terms.length > 0 || s.hits.length > 0 || !!s.link);
   return (
     <View style={{ marginHorizontal: GUTTER, marginVertical: 8, justifyContent: 'center', zIndex: 10, elevation: showing ? 12 : 0 }}>
       <TextInput
@@ -237,6 +245,7 @@ function SearchBox({ query }: { query: string }) {
         <SuggestionList
           s={s}
           onTerm={search}
+          onLink={openLink}
           onHit={(card) => {
             Keyboard.dismiss();
             setFocused(false);
@@ -251,7 +260,58 @@ function SearchBox({ query }: { query: string }) {
 /** The dropdown under the box: search terms, past searches first with their trash button,
  * then the songs, videos, artists and albums the words most likely mean (a song plays,
  * the rest open; a long press opens a hit's menu). */
-function SuggestionList({ s, onTerm, onHit }: { s: Suggestions; onTerm(q: string): void; onHit(c: Card): void }) {
+/** In place of suggestions, what picking the link in the box does (`shell::link_row`): its
+ * song with its art once known, else what it leads to, with why its song isn't shown. A
+ * long press on the song opens its menu, as a hit's does. */
+function LinkRow({ link, onPress }: { link: NonNullable<Suggestions['link']>; onPress(): void }) {
+  const t = useTheme();
+  const itemRadius = t.tokens.preset.app?.search_look?.item_radius ?? 8;
+  if ('card' in link) {
+    const { card, line } = link;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={card.title}
+        onPress={onPress}
+        onLongPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+        style={({ pressed }) => ({ height: 56, borderRadius: itemRadius, backgroundColor: t.glass(pressed ? 0.12 : 0.08), flexDirection: 'row', alignItems: 'center' })}
+      >
+        <Cover thumbs={card.thumbs} side={40} radius={Math.min(6, t.tokens.radius.thumb)} style={{ marginLeft: 10 }} />
+        <View style={{ flex: 1, marginLeft: 12, marginRight: 12 }}>
+          <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: t.color.text }]}>
+            {card.title}
+          </Text>
+          <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>
+            {line}
+          </Text>
+        </View>
+      </Pressable>
+    );
+  }
+  const glyph = I[link.icon as keyof typeof I] ?? I.LINK;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={link.label}
+      onPress={onPress}
+      style={({ pressed }) => ({ height: link.line ? 56 : 40, borderRadius: itemRadius, backgroundColor: t.glass(pressed ? 0.12 : 0.08), flexDirection: 'row', alignItems: 'center' })}
+    >
+      <Icon glyph={glyph} size={15} color={t.color.textDim} style={{ width: 40, textAlign: 'center' }} />
+      <View style={{ flex: 1, marginLeft: 2, marginRight: 10 }}>
+        <Text numberOfLines={1} style={[t.font('semibold', 15), { color: t.color.text }]}>
+          {link.label}
+        </Text>
+        {link.line ? (
+          <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>
+            {link.line}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+function SuggestionList({ s, onTerm, onHit, onLink }: { s: Suggestions; onTerm(q: string): void; onHit(c: Card): void; onLink(): void }) {
   const t = useTheme();
   const { height } = useWindowDimensions();
   const look = t.tokens.preset.app?.search_look ?? {};
@@ -261,6 +321,7 @@ function SuggestionList({ s, onTerm, onHit }: { s: Suggestions; onTerm(q: string
   return (
     <View style={{ position: 'absolute', top: 48, left: 0, right: 0, borderRadius: radius, backgroundColor: t.color.menuSolid, padding: 6, elevation: 12, maxHeight: Math.max(160, height * 0.5) }}>
       <ScrollView keyboardShouldPersistTaps="handled">
+        {s.link ? <LinkRow link={s.link} onPress={onLink} /> : null}
         {s.terms.map((term) => (
           <Pressable key={term.text} accessibilityRole="button" accessibilityLabel={term.text} onPress={() => onTerm(term.text)} style={({ pressed }) => [row(pressed), { height: 40 }]}>
             <Icon glyph={term.forget ? I.HISTORY : I.SEARCH} size={15} color={t.color.textDim} style={{ width: 40, textAlign: 'center' }} />

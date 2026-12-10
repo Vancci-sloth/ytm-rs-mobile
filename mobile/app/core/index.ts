@@ -391,7 +391,12 @@ export const usePlayingFrom = () => useSyncExternalStore(subscribeComments, read
 /** The search box's suggestions (`shell::suggestions`): search terms, a past search with
  * the token that removes it from the account's history, `bold` the typed part that starts
  * each; then the songs, videos, artists and albums the words most likely mean. */
-export type Suggestions = { terms: { text: string; bold: number; forget: string | null }[]; hits: { card: Card; line: string }[] };
+/** `link`, in place of the rest: what picking the link in the box does, its song once known. */
+export type Suggestions = {
+  terms: { text: string; bold: number; forget: string | null }[];
+  hits: { card: Card; line: string }[];
+  link?: { card: Card; line: string } | { icon: string; label: string; line: string | null };
+};
 let suggestionsView: { key: string; view: Suggestions } | null = null;
 function readSuggestions(text: string): Suggestions {
   const key = `${revisions.get()}/${text}`;

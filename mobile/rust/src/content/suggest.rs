@@ -32,8 +32,11 @@ impl Content {
             self.suggest.shown = Default::default();
         }
         self.suggest.round += 1;
-        // A link isn't searched for; an empty box signed in shows the recent searches.
-        if crate::link::parse(&q).is_none() && (!q.is_empty() || self.logged_in) {
+        // A link isn't searched for: its song shows instead. An empty box signed in shows
+        // the recent searches.
+        if crate::link::parse(&q).is_some() {
+            self.link_typed(&q);
+        } else if !q.is_empty() || self.logged_in {
             self.backend.request(Req::Suggest { query: q, round: self.suggest.round });
         }
         self.changed();
@@ -72,9 +75,18 @@ impl Content {
         self.suggest.round += 1;
     }
 
+    /// What's in the box, as last told.
+    pub(super) fn suggest_text(&self) -> &str {
+        &self.suggest.text
+    }
+
     /// The suggestions for `text`, as JSON for the app: `{terms: [{text, bold, forget}],
-    /// hits: [{card, line}]}`, `bold` the length of what's typed that each term starts with.
-    pub(crate) fn suggestions_view(&self, text: &str) -> Value {
+    /// hits: [{card, line}], link}`, `bold` the length of what's typed that each term starts
+    /// with; `link`, in their place, what picking a link in the box does (`link_view`).
+    pub(crate) fn suggestions_view(&self, text: &str, hide_explicit: bool) -> Value {
+        if let Some(link) = self.link_view(text, hide_explicit) {
+            return json!({ "terms": [], "hits": [], "link": link });
+        }
         let (query, terms, hits) = &self.suggest.shown;
         if *query != text.trim() {
             return json!({ "terms": [], "hits": [] });

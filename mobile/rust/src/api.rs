@@ -37,6 +37,17 @@ pub trait Listener: Send + Sync {
 static LISTENER: Mutex<Option<Arc<dyn Listener>>> = Mutex::new(None);
 
 pub(crate) fn emit(event: Event) {
+    // A toast doesn't name the request's address an error came from (`App::toast`).
+    let event = match event {
+        Event::Player { json } if json.contains(" for url (") && json.contains(r#""type":"Toast""#) => {
+            let mut v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+            if let Some(text) = v.get_mut("text").and_then(|t| t.as_str().map(str::to_owned)).map(without_urls) {
+                v["text"] = text.into();
+            }
+            Event::Player { json: v.to_string() }
+        }
+        event => event,
+    };
     log::info!("event: {}", match &event {
         Event::Response { json } | Event::Audio { json } | Event::Player { json } => &json[..json.floor_char_boundary(120)],
         Event::OpenUrl { .. } => "open url",
@@ -602,7 +613,9 @@ pub fn suggest(text: String) -> Result<(), CoreError> {
 /// until they've come for it. Read again on `Event::Content`.
 #[uniffi::export]
 pub fn suggestions(text: String) -> Result<String, CoreError> {
-    Ok(core()?.content.lock().unwrap().suggestions_view(&text).to_string())
+    let core = core()?;
+    let hide_explicit = core.play.hide_explicit();
+    Ok(core.content.lock().unwrap().suggestions_view(&text, hide_explicit).to_string())
 }
 
 /// The Related panel's Try again.
@@ -734,4 +747,27 @@ pub fn cover_image(thumbs: String, px: u32) -> Result<Option<String>, CoreError>
         })
         .to_string(),
     ))
+}
+
+/// `msg` without the request URLs reqwest's errors name ("… for url (https://…)"), which
+/// tell a listener nothing and run a toast across the screen (the desktop's
+/// `ui::without_urls`, #361). The log keeps them.
+pub(crate) fn without_urls(mut msg: String) -> String {
+    const AT: &str = " for url (";
+    while let Some(start) = msg.find(AT) {
+        // Up to the bracket that closes it.
+        let open = start + AT.len() - 1;
+        let mut depth = 0;
+        let end = msg[open..].char_indices().find_map(|(i, c)| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            (depth == 0).then_some(open + i + 1)
+        });
+        let Some(end) = end else { break };
+        msg.replace_range(start..end, "");
+    }
+    msg
 }

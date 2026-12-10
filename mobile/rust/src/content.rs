@@ -25,6 +25,7 @@ use crate::player::queue::{Entry, QueueFill};
 use crate::ytm::{HomePage, MoodPage, Scope};
 
 mod downloads;
+mod link;
 mod queue;
 mod related;
 mod suggest;
@@ -151,6 +152,7 @@ pub(crate) struct Content {
     related: related::State,
     /// The search box's suggestions (`suggest.rs`).
     suggest: suggest::State,
+    link: link::State,
     logged_in: bool,
     /// The sign-in page is open (`App::signing_in`).
     signing_in: Arc<AtomicBool>,
@@ -363,6 +365,7 @@ impl Content {
             backend,
             related: related::State::default(),
             suggest: suggest::State::default(),
+            link: link::State::default(),
             logged_in,
             signing_in: Arc::new(AtomicBool::new(false)),
             account_name: cache.name,
@@ -831,6 +834,7 @@ impl Content {
         self.uploads = None;
         self.scoped.clear();
         self.suggest_reset();
+        self.link_reset();
         self.liked.clear();
         self.toast_after_unlike = None;
         // A question about adding to the last account's playlist goes with it.
@@ -1382,6 +1386,11 @@ impl Content {
             Resp::Related { generation, epoch, shelves } => self.on_related(generation, epoch, shelves),
             Resp::Suggest { query, round, terms, hits } => self.on_suggest(query, round, terms, hits, play.hide_explicit()),
             Resp::SearchForgotten => self.on_search_forgotten(),
+            Resp::Link { link, to, found } => {
+                if let Err(e) = self.on_link(link, to, found, play) {
+                    log::warn!("link: {e:#}");
+                }
+            }
             Resp::Credits { video_id, credits: found } => {
                 if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
                     && track.id == video_id
@@ -1836,6 +1845,11 @@ impl Content {
             play.with_room(|p, s| p.jam_request(s, cmd));
             return Ok(out);
         }
+        // Another play asked for: a song's link still being looked up is dropped
+        // (`playback::drop_pending_play`).
+        if matches!(str_of(&v, "type")?, "Play" | "PlayFound" | "QueueJump" | "Shuffle" | "PlayCollection" | "Radio" | "Mix") {
+            self.drop_link_play();
+        }
         match str_of(&v, "type")? {
             // In someone else's room, what would change its playback goes to the host
             // instead (`jam::guest_action`).
@@ -2172,6 +2186,8 @@ impl Content {
             "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueClear" => self.queue_clear(play),
+            // The link in the search box picked (`Action::OpenLink`).
+            "OpenLink" => self.open_link(str_of(&v, "text")?, play, &mut out)?,
             // Remove from playlist, on a row of the playlist shown (`Action::RemoveFromPlaylist`).
             "RemoveFromPlaylist" => {
                 let playlist = str_of(&v, "playlist")?.to_owned();
