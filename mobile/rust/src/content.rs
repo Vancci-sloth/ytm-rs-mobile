@@ -2186,7 +2186,19 @@ impl Content {
             "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueClear" => self.queue_clear(play),
-            // The link in the search box picked (`Action::OpenLink`).
+            // The app came up (`App::logic`): opened with a link (a jam invite, a song, a
+            // playlist), that's what's wanted, not last session's song (Settings › Playback ›
+            // Resume playback when the app opens), once per run.
+            "Opened" => {
+                static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+                let first = FIRST.swap(false, std::sync::atomic::Ordering::Relaxed);
+                match v.get("link").and_then(Value::as_str).filter(|l| crate::link::parse(l).is_some()) {
+                    Some(link) => self.open_link(link, play, &mut out)?,
+                    None if first && crate::settings::flag("resume_on_open", false) => play.with(crate::player::Player::resume_on_open),
+                    None => {}
+                }
+            }
+            // The link in the search box picked, or one the app was sent (`Action::OpenLink`).
             "OpenLink" => self.open_link(str_of(&v, "text")?, play, &mut out)?,
             // Remove from playlist, on a row of the playlist shown (`Action::RemoveFromPlaylist`).
             "RemoveFromPlaylist" => {

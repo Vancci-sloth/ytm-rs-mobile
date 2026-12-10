@@ -252,6 +252,12 @@ export function startCore() {
   });
   // How the player stands, in case it played on while the JavaScript was away.
   player({ type: 'State' });
+  // Opened with a link (a jam invite, a song, a playlist), it opens instead of last session's
+  // song resuming (`deeplink::take`); one sent while the app runs opens too.
+  Linking.getInitialURL()
+    .then((link) => act({ type: 'Opened', link }))
+    .catch(() => act({ type: 'Opened' }));
+  Linking.addEventListener('url', ({ url }) => act({ type: 'OpenLink', text: url }));
   AppState.addEventListener('change', (s) => {
     if (s === 'active') return;
     YtmCore.savePlayer();

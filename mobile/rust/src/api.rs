@@ -131,10 +131,8 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
     // As the desktop's window opens: Sound's settings, the quality, Song info, podcasts.
     crate::settings::apply_at_start(&audio, &backend);
     let play = crate::play::Play::new(backend.clone(), audio.clone(), &data_dir);
-    // Settings › Playback › Resume playback when the app opens.
-    if crate::settings::flag("resume_on_open", false) {
-        play.with(crate::player::Player::resume_on_open);
-    }
+    // Settings › Playback › Resume playback when the app opens: once the app says whether
+    // it was opened with a link (`Opened`).
     crate::transfer_view::init(&data_dir);
     let shell = crate::shell::Shell::new(&data_dir, backend.is_logged_in());
     let content = Mutex::new(crate::content::Content::new(backend.clone(), shell.page().clone()));

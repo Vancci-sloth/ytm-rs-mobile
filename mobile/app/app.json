@@ -11,7 +11,21 @@
     },
     "android": {
       "predictiveBackGestureEnabled": false,
-      "package": "io.github.vanccisloth.ytmrsmobile"
+      "package": "io.github.vanccisloth.ytmrsmobile",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["BROWSABLE", "DEFAULT"],
+          "data": [
+            { "scheme": "https", "host": "music.youtube.com" },
+            { "scheme": "https", "host": "www.youtube.com" },
+            { "scheme": "https", "host": "youtube.com" },
+            { "scheme": "https", "host": "m.youtube.com" },
+            { "scheme": "https", "host": "youtu.be" },
+            { "scheme": "https", "host": "vancci-sloth.github.io", "pathPrefix": "/ytm-rs-mobile/jam" }
+          ]
+        }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

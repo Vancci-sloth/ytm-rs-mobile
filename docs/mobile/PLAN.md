@@ -111,7 +111,9 @@ mobile/
    menu ends with Delete upload, asked first. A YouTube Music or YouTube link in the search
    box (`mobile/rust/src/content/link.rs`) shows what picking it does in place of
    suggestions, a song's with its song, and opens its page, plays it from its time, or
-   takes a jam's code to Listen together. Now playing's Related
+   takes a jam's code to Listen together. The app opens such links, and jam invites
+   (`ytm-rs://jam/…` and the share page), as the desktop does the ones it's launched with
+   (`deeplink`): opened with one, that's what plays instead of last session's song. Now playing's Related
    panel came later (`mobile/rust/src/content/related.rs`, `mobile/app/ui/Related.tsx`):
    the song's similar songs as rows, its playlists and artists as cards)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
