@@ -120,9 +120,11 @@ function Dots({ color }: { color: string }) {
   );
 }
 
-/** A row's grip: pressed and moved, it carries its row (`row_drag::grip`). */
-export function Grip({ drag, row, height }: { drag: RowDrag; row: number; height: number }) {
+/** A row's grip: pressed and moved, it carries its row (`row_drag::grip`). Two lines where
+ * the theme draws Material's symbols, as YouTube Music's queue; `wide`, it ends the row. */
+export function Grip({ drag, row, height, wide }: { drag: RowDrag; row: number; height: number; wide?: boolean }) {
   const t = useTheme();
+  const lines = t.tokens.preset.app?.icon_set === 'material';
   const { start, move, end } = drag;
   const responder = useMemo(
     () =>
@@ -139,8 +141,15 @@ export function Grip({ drag, row, height }: { drag: RowDrag; row: number; height
     [start, move, end, row],
   );
   return (
-    <View {...responder.panHandlers} accessibilityRole="adjustable" style={{ width: 28, height, alignItems: 'center', justifyContent: 'center', marginLeft: 4 }}>
-      <Dots color={t.color.textDim} />
+    <View {...responder.panHandlers} accessibilityRole="adjustable" style={{ width: wide ? 56 : 28, height, alignItems: 'center', justifyContent: 'center', marginLeft: wide ? 0 : 4 }}>
+      {lines ? (
+        <View style={{ width: 18, height: 11.2, justifyContent: 'space-between' }}>
+          <View style={{ height: 1.6, borderRadius: 1, backgroundColor: t.color.text }} />
+          <View style={{ height: 1.6, borderRadius: 1, backgroundColor: t.color.text }} />
+        </View>
+      ) : (
+        <Dots color={t.color.textDim} />
+      )}
     </View>
   );
 }

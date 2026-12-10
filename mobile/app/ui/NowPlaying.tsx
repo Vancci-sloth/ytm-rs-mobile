@@ -444,12 +444,12 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       {/* Above the list, so they stay in sight however far it's scrolled. Beside what
           it's playing from, the desktop's header buttons: signed in, all of it into a
           playlist; with more than the song playing, the queue cleared. */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, minHeight: 48 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 11, height: 34, marginBottom: 18 }}>
         <View style={{ flex: 1 }}>
           <PlayingFromLine />
         </View>
-        {account.signedIn ? <IconButton glyph={I.LIST_PLUS} size={20} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
-        {state.queue.length > (index != null ? 1 : 0) ? <IconButton glyph={I.TRASH_2} size={20} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
+        {account.signedIn ? <IconButton glyph={I.LIST_PLUS} size={24} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
+        {state.queue.length > (index != null ? 1 : 0) ? <IconButton glyph={I.TRASH_2} size={24} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
       </View>
       <AutoplayCheck on={state.settings?.autoplay ?? true} />
       {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
@@ -472,7 +472,7 @@ function UpNext({ onScroll }: { onScroll(): void }) {
           current={i === index}
           playing={state.playing}
           added={state.added?.[i]}
-          grip={movable && i !== index ? <Grip drag={drag} row={i} height={QUEUE_ROW} /> : movable ? <View style={{ width: 56 }} /> : undefined}
+          grip={movable && i !== index ? <Grip drag={drag} row={i} height={QUEUE_ROW} wide /> : movable ? <View style={{ width: 56 }} /> : undefined}
           lifted={drag.at?.from === i}
           line={lineAt(drag.at, i, state.queue.length)}
         />
@@ -488,7 +488,13 @@ function UpNext({ onScroll }: { onScroll(): void }) {
 function PlayingFromLine() {
   const t = useTheme();
   const from = usePlayingFrom();
-  if (!from) return null;
+  // Nothing it's playing from: the queue's own name, as its handle says.
+  if (!from)
+    return (
+      <Text numberOfLines={1} style={[t.font('bold', 20), { color: t.color.text }]}>
+        {tr('ui-up-next')}
+      </Text>
+    );
   const open = () => {
     shell({ type: 'OpenNowPlaying', open: false });
     // Liked Music is Library › Songs, where it was played from.
@@ -496,12 +502,9 @@ function PlayingFromLine() {
     else act({ type: 'Open', target: from.target });
   };
   return (
-    <View style={{ marginBottom: 4 }}>
-      <Text style={[t.font('regular', 13), { color: t.color.textDim }]}>{from.label}</Text>
-      <Text numberOfLines={1} accessibilityRole="link" onPress={open} style={[t.font('bold', 18), { color: t.color.text }]}>
-        {from.name}
-      </Text>
-    </View>
+    <Text numberOfLines={1} accessibilityRole="link" accessibilityLabel={`${from.label} ${from.name}`} onPress={open} style={[t.font('bold', 20), { color: t.color.text }]}>
+      {from.name}
+    </Text>
   );
 }
 
@@ -514,7 +517,7 @@ function AutoplayCheck({ on }: { on: boolean }) {
       accessibilityState={{ checked: on }}
       accessibilityLabel={tr('ui-auto-similar')}
       onPress={() => setSetting('autoplay', !on)}
-      style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 6, marginBottom: 6 }}
+      style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 6, marginBottom: 16 }}
     >
       {/* `widgets::checkbox`: a ring, or the accent with a tick (dark on a pale accent). */}
       <View
