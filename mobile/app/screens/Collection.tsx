@@ -2,16 +2,17 @@
 // which are kept as playlists: the header (cover above the text on a phone), its buttons,
 // the find box and sort, then the songs. What's kept, loaded, found and sorted is the
 // core's (mobile/rust/src/content.rs, over the desktop's lists.rs and find.rs).
-import { useState, type ReactNode } from 'react';
-import { FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { act, tr, usePlayer, useContent, type Link, type Page, type PlayerState, type Target, type Thumb, type Track } from '../core';
+import { useEffect, useState, type ReactNode } from 'react';
+import { BackHandler, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { act, tr, usePlayer, useContent, useRatings, type Link, type Page, type PlayerState, type Target, type Thumb, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState } from '../ui/Card';
 import { Cover } from '../ui/Cover';
-import { MorePill, Pill } from '../ui/controls';
+import { IconButton, MorePill, Pill } from '../ui/controls';
 import { I, Icon } from '../ui/icon';
 import { openItems } from '../ui/Menu';
+import { Heart } from '../ui/Rating';
 import { GUTTER } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
 import { Linked, SongRow } from '../ui/SongRow';
@@ -41,11 +42,18 @@ export type ListData = {
   sorted: number[] | null;
   find: { query: string; count: string | null } | null;
   sort: { label: string; options: { key: string; label: string; on: boolean }[] };
+  /** Its Select, and while selecting, the picks; null where none can be picked. */
+  select: Select | null;
 };
+
+/** Songs picked to act on together (`Selection`): their rows, and what the bar shows. */
+export type Select =
+  | { on: false }
+  | { on: true; rows: number[]; label: string; any: boolean; all: boolean; allLiked: boolean; own: boolean; download: boolean };
 
 /** Songs as a list shows them, found and sorted: an album's or playlist's, or a Library
  * tab's (History, Uploads). */
-export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'complete' | 'receiving' | 'isAlbum'>;
+export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'select' | 'complete' | 'receiving' | 'isAlbum'>;
 
 /** The list's Play: pause or go on while it's what plays; else all of it from the top, in
  * the order it's sorted (`play_pill`, `play_all`). */
@@ -114,14 +122,81 @@ function SortPill({ sort }: { sort: ListData['sort'] }) {
   );
 }
 
-/** Find and sort, on a line of their own on a phone: the sort, then the box. */
-export function FindTools({ d }: { d: Pick<ListData, 'find' | 'sort'> }) {
-  if (!d.find && !d.sort.options.length) return null;
+/** Select, and Done while selecting (`select_pill`). */
+function SelectPill({ select }: { select: Select }) {
+  return <Pill label={tr(select.on ? 'ui-done' : 'ui-select')} glyph={I.LIST_CHECKS} onPress={() => act({ type: 'Select', on: !select.on })} />;
+}
+
+/** Find, sort and select, on a line of their own on a phone: the sort, Select, then the box. */
+export function FindTools({ d }: { d: Pick<ListData, 'find' | 'sort' | 'select'> }) {
+  if (!d.find && !d.sort.options.length && !d.select) return null;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10 }}>
       <SortPill sort={d.sort} />
-      {d.sort.options.length && d.find ? <View style={{ width: 10 }} /> : null}
+      {d.select ? <SelectPill select={d.select} /> : null}
       {d.find ? <FindBox find={d.find} /> : null}
+    </View>
+  );
+}
+
+/** While selecting: a bar floating over the bottom of the list with what to do with the
+ * picks, as icons (`selection_bar` on a narrow window). Back ends it, as Escape does. */
+function SelectionBar({ s }: { s: Extract<Select, { on: true }> }) {
+  const t = useTheme();
+  const ratings = useRatings();
+  const c = t.color;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      act({ type: 'Select', on: false });
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+  const doIt = (what: string) => act({ type: 'SelectionDo', what });
+  return (
+    <View pointerEvents="box-none" style={{ position: 'absolute', left: GUTTER, right: GUTTER, bottom: 14, alignItems: 'center' }}>
+      <View
+        style={{
+          maxWidth: '100%',
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: c.menuSolid,
+          borderRadius: t.tokens.radius.menu,
+          paddingLeft: 16,
+          paddingRight: 4,
+          paddingVertical: 4,
+          elevation: 12,
+          shadowColor: '#000',
+          shadowOpacity: 0.45,
+          shadowRadius: 24,
+          shadowOffset: { width: 0, height: 8 },
+        }}
+      >
+        <Text numberOfLines={1} style={[t.font('semibold', 14), { color: c.text, flexShrink: 1, marginRight: 6 }]}>
+          {s.label}
+        </Text>
+        {s.any ? (
+          <>
+            <IconButton glyph={I.LIST_PLUS} size={18} color={c.text} label={tr('ui-add-playlist')} onPress={() => doIt('add')} />
+            {s.own ? <IconButton glyph={I.LIST_MINUS} size={18} color={c.text} label={tr('ui-remove-playlist')} onPress={() => doIt('remove')} /> : null}
+            <Heart
+              liked={s.allLiked}
+              confirm={!!ratings?.confirm}
+              holdMs={ratings?.holdMs ?? 600}
+              size={18}
+              hit={34}
+              color={c.text}
+              fill={c.text}
+              label={tr(s.allLiked ? 'ui-unlike' : 'ui-like')}
+              onRate={() => doIt('like')}
+            />
+            <IconButton glyph={I.LIST_MUSIC} size={18} color={c.text} label={tr('ui-add-queue')} onPress={() => doIt('queue')} />
+            {s.download ? <IconButton glyph={I.DOWNLOAD} size={18} color={c.text} label={tr('settings-download')} onPress={() => doIt('download')} /> : null}
+          </>
+        ) : null}
+        <IconButton glyph={I.LIST_CHECKS} size={18} color={c.text} label={tr(s.all ? 'ui-select-none' : 'ui-select-all')} onPress={() => act({ type: 'SelectAll' })} />
+        <IconButton glyph={I.X} size={18} color={c.text} label={tr('ui-done-selecting')} onPress={() => act({ type: 'Select', on: false })} />
+      </View>
     </View>
   );
 }
@@ -228,17 +303,21 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
   const t = useTheme();
   const { width } = useWindowDimensions();
   const shown = d.shown ?? d.tracks.map((_, i) => i);
+  const sel = d.select?.on ? d.select : null;
+  const picked = sel ? new Set(sel.rows) : null;
   return (
+    <View style={{ flex: 1 }}>
     <ArriveGroup style={{ flex: 1 }}>
     <FlatList
       data={shown}
+      extraData={d.select}
       keyExtractor={(i) => `${d.tracks[i].id}-${i}`}
       ListHeaderComponent={<>{header}</>}
       ListFooterComponent={
         <>
           {d.receiving ? <SkeletonRows n={3} width={width - 2 * GUTTER} /> : null}
           {footer}
-          <View style={{ height: 40 }} />
+          <View style={{ height: sel ? 100 : 40 }} />
         </>
       }
       contentContainerStyle={{ paddingHorizontal: GUTTER }}
@@ -251,8 +330,10 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
               track={d.tracks[i]}
               numbered={d.isAlbum}
               row={i}
+              picked={picked ? picked.has(i) : undefined}
               onPress={() => {
-                if (d.shown) act({ type: 'PlayFound', tracks: d.shown.map((j) => d.tracks[j]), index: k });
+                if (picked) act({ type: 'SelectRow', row: i });
+                else if (d.shown) act({ type: 'PlayFound', tracks: d.shown.map((j) => d.tracks[j]), index: k });
                 else act({ type: 'Play', tracks: d.tracks, index: i });
               }}
             />
@@ -260,6 +341,8 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
       )}
     />
     </ArriveGroup>
+    {sel ? <SelectionBar s={sel} /> : null}
+    </View>
   );
 }
 

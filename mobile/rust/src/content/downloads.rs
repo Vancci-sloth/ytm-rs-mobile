@@ -672,6 +672,11 @@ impl Content {
     }
 
     /// Library › Downloads (`pages.rs`, `LibTab::Downloads`).
+    /// Library › Downloads' songs as last read.
+    pub(super) fn downloaded(&self) -> Option<&[Track]> {
+        self.dl.list.as_deref()
+    }
+
     pub(super) fn downloads_view(&mut self, page: &Page, hide: bool, allow_song: bool) -> Value {
         if self.dl.list.is_none() {
             self.read_downloads();

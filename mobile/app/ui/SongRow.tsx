@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { act, tr, usePlayer, useRatings, useRowShown, type Track } from '../core';
-import { useTheme } from '../theme';
+import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openMenu } from './Menu';
@@ -91,6 +91,8 @@ export type RowProps = {
   numbered?: boolean;
   /** Its row in the playlist shown, for the menu's Remove from playlist. */
   row?: number;
+  /** While selecting, whether it's picked; a tap then picks it (`RowOpts::selected`). */
+  picked?: boolean;
 };
 
 /** A downloaded song's mark (`widgets::download_mark`): a down arrow in an accent dot. */
@@ -103,7 +105,29 @@ function DownloadMark() {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered, row }: RowProps) {
+/** A row's pick while selecting (`widgets::checkbox`): a ring, or an accent dot with a tick. */
+function PickMark({ on }: { on: boolean }) {
+  const t = useTheme();
+  return (
+    <View
+      style={{
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        marginRight: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: on ? t.color.accent : 'transparent',
+        borderWidth: on ? 0 : 1.5,
+        borderColor: t.color.textDim,
+      }}
+    >
+      {on ? <Icon glyph={I.CHECK} size={12} color={t.color.onAccent} /> : null}
+    </View>
+  );
+}
+
+export function SongRow({ track, onPress, album, numbered, row, picked }: RowProps) {
   const t = useTheme();
   const p = usePlayer();
   const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
@@ -135,10 +159,21 @@ export function SongRow({ track, onPress, album, numbered, row }: RowProps) {
           position: 'absolute',
           inset: 0,
           borderRadius: look.radius ?? 8,
-          backgroundColor: current ? t.glass(0.07 + 0.05 * (pressed ? 1 : 0)) : pressed ? t.glass(look.hover ?? 0.07) : 'transparent',
+          backgroundColor: picked
+            ? css(withAlpha(colorOf(c.accent), 0.14 + 0.06 * (pressed ? 1 : 0)))
+            : current
+              ? t.glass(0.07 + 0.05 * (pressed ? 1 : 0))
+              : pressed
+                ? t.glass(look.hover ?? 0.07)
+                : 'transparent',
         })}
       />
       <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: pad, height }}>
+        {picked != null ? (
+          <View pointerEvents="none">
+            <PickMark on={picked} />
+          </View>
+        ) : null}
         {numbered ? (
           <View pointerEvents="none" style={{ width: 24, height: 24, marginLeft: 12, alignItems: 'center', justifyContent: 'center' }}>
             {current ? <Equalizer side={16} playing={playing} color={c.accent} /> : <Text style={[t.font('regular', 14), { color: c.textDim }]}>{track.number}</Text>}

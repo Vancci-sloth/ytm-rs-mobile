@@ -29,6 +29,7 @@ mod edit;
 mod link;
 mod queue;
 mod related;
+mod select;
 mod suggest;
 mod uploads;
 
@@ -180,6 +181,8 @@ pub(crate) struct Content {
     library: Option<Library>,
     history: Option<Vec<Track>>,
     uploads: Option<Vec<Track>>,
+    /// Songs picked on a list (`App::selection`).
+    sel: select::Selection,
     /// The songs the account likes, from Liked songs as it loads and likes made here.
     liked: HashSet<String>,
     /// What the toast showing can still take back.
@@ -396,6 +399,7 @@ impl Content {
             library: None,
             history: None,
             uploads: None,
+            sel: select::Selection::default(),
             liked: HashSet::new(),
             undo: None,
             dialog: None,
@@ -1918,6 +1922,9 @@ impl Content {
         if self.edit_act(str_of(&v, "type")?, &v, &mut out)? {
             return Ok(out);
         }
+        if self.select_act(str_of(&v, "type")?, &v, play, &mut out)? {
+            return Ok(out);
+        }
         if play.jam_guest()
             && let Some(cmd) = guest_song(&v)
         {
@@ -2557,7 +2564,7 @@ impl Content {
                 _ => None,
             },
         });
-        let body = match page {
+        let mut body = match page {
             Page::Home => self.home_view(&shows, &cards),
             Page::Explore => match &self.explore {
                 None => Value::Null,
@@ -2624,6 +2631,9 @@ impl Content {
             },
             _ => Value::Null,
         };
+        if let Some(o) = body.as_object_mut() {
+            o.insert("select".into(), self.select_view(page));
+        }
         json!({ "state": state, "data": body, "revision": REVISION.load(Ordering::Relaxed) })
     }
 

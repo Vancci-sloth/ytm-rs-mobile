@@ -99,7 +99,7 @@ mobile/
    paging in; albums and playlists with find and sort; artists with their releases paging
    in; Library's tabs, which ask to sign in. Still to come: the account's own (likes,
    library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10, done),
-   selecting and dragging rows. Search's YT Music, Library and Uploads tabs came later,
+   dragging rows. Search's YT Music, Library and Uploads tabs came later,
    while signed in, each asked for once picked; the search box's suggestions
    (`mobile/rust/src/content/suggest.rs`), the account's past searches first, each with
    its trash button, then the songs, artists and albums the words likely mean; and a
@@ -115,7 +115,12 @@ mobile/
    (`ytm-rs://jam/…` and the share page), as the desktop does the ones it's launched with
    (`deeplink`): opened with one, that's what plays instead of last session's song. Now playing's Related
    panel came later (`mobile/rust/src/content/related.rs`, `mobile/app/ui/Related.tsx`):
-   the song's similar songs as rows, its playlists and artists as cards)*
+   the song's similar songs as rows, its playlists and artists as cards. Selecting rows
+   came later (`mobile/rust/src/content/select.rs`): a list's Select, next to its Sort, has
+   a tap pick a row (a tick and a tint), and a bar over the list's foot does what the
+   desktop's does with the picks: Add to playlist, Remove from playlist on your own, Like
+   or Remove like, Add to queue, Download, Select all or none, and Done; Back ends it, as
+   Escape does)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
    *(done: the core draws them itself, with the desktop's code, through OpenGL ES on a
    surface the app hands it (`mobile/rust/src/stage.rs`, `StageView`): a thread per
