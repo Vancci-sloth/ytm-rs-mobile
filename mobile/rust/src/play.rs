@@ -252,6 +252,7 @@ impl Play {
 
     /// `with`, the Listen together room too: the player plays as the room has it.
     pub(crate) fn with_room<R>(&self, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
+        let no_lyrics = self.no_lyrics();
         let (r, effects, state, media) = {
             let mut p = self.player.lock().unwrap();
             let mut room = self.jam.lock().unwrap();
@@ -285,7 +286,7 @@ impl Play {
             let clip = p.current_id().and_then(|id| self.clip_colours(id));
             let cover = self.cover.lock().unwrap().json(clip.as_ref());
             let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
-            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam), media)
+            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam, no_lyrics), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -570,6 +571,8 @@ impl Play {
                     log::info!("lyrics: showing {}", shown.map_or("nothing", |p| p.key()));
                     self.sung.lock().unwrap().lyrics = Some(Arc::new((video_id, lyrics)));
                     self.request_lyric_extras();
+                    // Whether the Lyrics chip is on.
+                    self.with(|_| ());
                 }
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {
@@ -611,6 +614,13 @@ impl Play {
         self.backend.request(Req::Lyrics(playing.clone()));
         // SponsorBlock's segments are timed to what plays too.
         self.refresh_segments();
+    }
+
+    /// The lyrics have come, and no source that's on has any (the desktop's `no_lyrics`).
+    fn no_lyrics(&self) -> bool {
+        let Some(sung) = self.sung.lock().unwrap().lyrics.clone() else { return false };
+        let (id, set) = &*sung;
+        self.lyric_prefs(|p| p.choose(id, set).is_none())
     }
 
     /// Romanization and translation of the lyrics shown, once (`request_lyric_extras`).
@@ -927,7 +937,7 @@ fn video_json(p: &mut Player, np_open: bool, height: Option<u32>) -> Value {
 }
 
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value) -> String {
+fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value, no_lyrics: bool) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -972,6 +982,8 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
         "playOn": play_on,
         // Listen together's room (`jam_json`).
         "jam": jam,
+        // The lyrics came, and no source that's on has any: the Lyrics chip is off.
+        "noLyrics": no_lyrics,
     })
     .to_string()
 }

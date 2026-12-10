@@ -38,6 +38,8 @@ export type Track = {
 
 export type PlayerState = {
   keepScreenOn?: boolean;
+  /** The lyrics came, and no source that's on has any: the Lyrics chip is off. */
+  noLyrics?: boolean;
   queue: Track[];
   index: number | null;
   generation: number;

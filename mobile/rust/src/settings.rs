@@ -658,6 +658,8 @@ fn change_lyrics(play: &Play, f: impl FnOnce(&mut crate::ui::lyric_prefs::Prefs)
     // The lyrics are drawn again, with the romanization or translation they now need.
     crate::look::changed();
     play.request_lyric_extras();
+    // A source turned off may leave the song without lyrics: the Lyrics chip follows.
+    play.with(|_| ());
 }
 
 /// Settings › Sound (`settings_sound`). A phone's volume is the phone's, so there's no

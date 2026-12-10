@@ -309,7 +309,19 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   // The panel: Up next, the lyrics (drawn by the core: `LyricsPanel`), Related or Comments.
   // With a video the lyrics don't show (they're the song's; a phone isn't wide enough
   // for them beside it): the video shows alone.
-  const want = tab === 'UpNext' || (tab === 'Lyrics' && !videoMode) || tab === 'Related' || tab === 'Comments';
+  // A song without lyrics: the chip is off and the cover shows alone (after the theme's
+  // `no_lyrics.center_after`, if it waits), but the choice stays Lyrics so the next song
+  // that has them shows them.
+  const noLyrics = !!state?.noLyrics;
+  const centerAfter = np.no_lyrics?.center_after ?? -1;
+  const [waited, setWaited] = useState<string | null>(null);
+  useEffect(() => {
+    if (!noLyrics || centerAfter <= 0 || !track) return;
+    const id = setTimeout(() => setWaited(track.id), centerAfter * 1000);
+    return () => clearTimeout(id);
+  }, [noLyrics, centerAfter, track]);
+  const lyricsOpen = !noLyrics || (centerAfter > 0 && waited !== track?.id);
+  const want = tab === 'UpNext' || (tab === 'Lyrics' && !videoMode && lyricsOpen) || tab === 'Related' || tab === 'Comments';
   const p = useLinear(want, t.durTimed(0.6));
   const glide = useMemo(() => curve(p, smoothstep), [p]);
   const panelVis = useMemo(
@@ -363,7 +375,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
         <View style={{ flex: 1 }} />
         {/* Four chips may not fit beside the close button: they scroll then. */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ flexDirection: 'row', gap: 8 }}>
-          <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics' && !videoMode} disabled={videoMode} onPress={() => pick('Lyrics')} />
+          <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics' && !videoMode && !noLyrics} disabled={videoMode || noLyrics} onPress={() => pick('Lyrics')} />
           <Chip label={tr('ui-up-next')} on={tab === 'UpNext'} onPress={() => pick('UpNext')} />
           <Chip label={tr('player-related')} on={tab === 'Related'} onPress={() => pick('Related')} />
           {/* Only with Settings › Content › Show comments on. */}

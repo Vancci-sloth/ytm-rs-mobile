@@ -115,8 +115,8 @@ mobile/
    coasts, a long press asks for the line's menu, which the app pops up with the core's
    rows). Still to come: a theme's full-screen cover and the visualizer (they need
    Settings, 9, and covers on the core's surface), the break chip's frost (it has nothing
-   behind it on a surface of its own), Settings › Lyrics (9), and the Lyrics chip off
-   for a song without any)*
+   behind it on a surface of its own), and Settings › Lyrics (9). The Lyrics chip is off
+   for a song without any, as the desktop's, the cover then showing alone)*
 8. **Sign-in** — Google and Spotify through an Android WebView, cookies to the core.
    *(done: the sign-in page is the service's own in a WebView of the app's
    (`SignInActivity`), behind the desktop's `login` interface
