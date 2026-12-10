@@ -40,6 +40,9 @@ export type PlayerState = {
   keepScreenOn?: boolean;
   /** The lyrics came, and no source that's on has any: the Lyrics chip is off. */
   noLyrics?: boolean;
+  /** A theme's cover fills Now playing's screen, this light (`level × readable`), and
+   * crossfades to the next song's after `fade[0]` seconds, in `fade[1]`. */
+  fullbleed?: { light: number; fade: [number, number] | null } | null;
   queue: Track[];
   index: number | null;
   generation: number;

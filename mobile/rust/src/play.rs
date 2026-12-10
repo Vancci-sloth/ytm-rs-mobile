@@ -252,7 +252,7 @@ impl Play {
 
     /// `with`, the Listen together room too: the player plays as the room has it.
     pub(crate) fn with_room<R>(&self, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
-        let no_lyrics = self.no_lyrics();
+        let np = NpState { no_lyrics: self.no_lyrics(), fullbleed: self.fullbleed() };
         let (r, effects, state, media) = {
             let mut p = self.player.lock().unwrap();
             let mut room = self.jam.lock().unwrap();
@@ -286,7 +286,7 @@ impl Play {
             let clip = p.current_id().and_then(|id| self.clip_colours(id));
             let cover = self.cover.lock().unwrap().json(clip.as_ref());
             let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
-            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam, no_lyrics), media)
+            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam, np), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -616,6 +616,28 @@ impl Play {
         self.refresh_segments();
     }
 
+    /// Now playing's cover filling the screen behind it, where the theme has one
+    /// (`nowplaying::backdrop`): how bright it's drawn, in hundredths, and the theme's
+    /// crossfade to the next song's (its delay and length, in seconds). Not through
+    /// `look::drawing`, whose lock a surface holds while it may seek.
+    fn fullbleed(&self) -> Value {
+        let look = crate::preset::active();
+        let b = &look.background;
+        if !b.fullbleed(false) {
+            return Value::Null;
+        }
+        let state = self.scene();
+        let s = crate::look::scene(&crate::look::choices(), look, &state);
+        if s.flat_bg {
+            return Value::Null;
+        }
+        let d = crate::scene::NpDim::new(&s, false, self.on_video());
+        json!({
+            "light": (d.fullbleed_level * d.readable * 100.0).round() / 100.0,
+            "fade": b.fullbleed_fade.then_some([b.crossfade_delay, b.crossfade_secs]),
+        })
+    }
+
     /// The lyrics have come, and no source that's on has any (the desktop's `no_lyrics`).
     fn no_lyrics(&self) -> bool {
         let Some(sung) = self.sung.lock().unwrap().lyrics.clone() else { return false };
@@ -936,8 +958,14 @@ fn video_json(p: &mut Player, np_open: bool, height: Option<u32>) -> Value {
     })
 }
 
+/// What Now playing draws from beside the player (`Play::no_lyrics`, `Play::fullbleed`).
+struct NpState {
+    no_lyrics: bool,
+    fullbleed: Value,
+}
+
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value, no_lyrics: bool) -> String {
+fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value, np: NpState) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -983,7 +1011,9 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
         // Listen together's room (`jam_json`).
         "jam": jam,
         // The lyrics came, and no source that's on has any: the Lyrics chip is off.
-        "noLyrics": no_lyrics,
+        "noLyrics": np.no_lyrics,
+        // The theme's cover filling Now playing behind it: how bright it's drawn.
+        "fullbleed": np.fullbleed,
     })
     .to_string()
 }

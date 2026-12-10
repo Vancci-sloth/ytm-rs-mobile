@@ -52,6 +52,10 @@ enum Kind {
     /// The music video in full screen (`nowplaying::video_fullscreen`): on black, fitted
     /// whole or filling the screen; see-through until its first picture.
     VideoFull,
+    /// Now playing's scrim and what's over it, see-through, over a theme's cover that
+    /// fills the screen (`nowplaying::backdrop`): the app draws that cover between the
+    /// two surfaces.
+    NpOver,
 }
 
 impl Kind {
@@ -102,7 +106,7 @@ const IDLE: Duration = Duration::from_millis(100);
 /// Starts drawing on `surface` (an `android.view.Surface`), `width`×`height` pixels with
 /// `density` to a point; `kind` 0 for the pages' background, 1 for Now playing's, 2 for
 /// its lyrics, 3 for the music video, 4 for the cover's clip, 5 for the video in full
-/// screen. A handle for the calls
+/// screen, 6 for what's over a theme's full-screen cover in Now playing. A handle for the calls
 /// below, or 0 when it can't.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNIEnv, _class: JClass, surface: JObject, kind: jint, width: jint, height: jint, density: jfloat, light: jboolean) -> jlong {
@@ -117,6 +121,7 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNI
         3 => Kind::Video,
         4 => Kind::CoverClip,
         5 => Kind::VideoFull,
+        6 => Kind::NpOver,
         _ => Kind::Page,
     };
     let wanted = Wanted { size: (width.max(1) as u32, height.max(1) as u32), density: density.max(0.5), light: light != 0, shown: true, alive: true };
@@ -406,7 +411,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                 (Some((n, image)), None) => picture = Some((*n, ctx.load_texture("picture", image.clone(), egui::TextureOptions::LINEAR))),
             }
         }
-        if kind == Kind::NowPlaying {
+        if matches!(kind, Kind::NowPlaying | Kind::NpOver) {
             match (play.glow(), &mut glow) {
                 (Some(target), Some(g)) => g.target = target,
                 (Some(target), None) => glow = Some(Glow::new(&ctx, target, now)),
@@ -465,7 +470,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         let out = crate::look::drawing(light, |choices, look| {
             let s = crate::look::scene(choices, look, &state);
             clock.tick(&s, now);
-            animated = s.anim_bg && scene::animated(look) && s.playing;
+            animated = kind != Kind::NpOver && s.anim_bg && scene::animated(look) && s.playing;
             if matches!(kind, Kind::Lyrics | Kind::Video) && chrome != Some(this.look) {
                 // The theme's fonts (and the lyrics look's) and widgets, as the desktop's `apply_chrome`.
                 let style = play.lyric_prefs(|p| p.style(look));
@@ -482,22 +487,32 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                     let screen = ui.max_rect();
                     fading = match kind {
                         Kind::Page => scene::page(&p, screen, now, &s, &clock, Some(&bg)),
-                        Kind::NowPlaying => {
-                            // Never full screen.
-                            let d = NpDim::new(&s, false, play.on_video());
-                            let moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
-                            scene::np_over(&p, screen, &s);
-                            // Settings › Music videos › Ambient light, under a video.
-                            if !s.flat_bg
-                                && let Some(g) = &mut glow
-                            {
-                                g.paint(&p, screen, now, s.dim_bright);
-                                animated |= s.playing;
+                        Kind::NowPlaying | Kind::NpOver => {
+                            // Never full screen. A theme's cover filling the screen goes
+                            // between the background and the scrim: the app draws it,
+                            // and this kind's other surface what's over it.
+                            let fullbleed = !s.flat_bg && look.background.fullbleed(false);
+                            let under = kind == Kind::NowPlaying;
+                            let over = kind == Kind::NpOver || !fullbleed;
+                            let mut moves = false;
+                            if under {
+                                let d = NpDim::new(&s, false, play.on_video());
+                                moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
                             }
-                            // Settings › Appearance › Visualizer, while a song plays.
-                            if s.playing && crate::settings::flag("visualizer", false) {
-                                visualizer(&p, screen, s.accent, &play.spectrum());
-                                animated = true;
+                            if over {
+                                scene::np_over(&p, screen, &s);
+                                // Settings › Music videos › Ambient light, under a video.
+                                if !s.flat_bg
+                                    && let Some(g) = &mut glow
+                                {
+                                    g.paint(&p, screen, now, s.dim_bright);
+                                    animated |= s.playing;
+                                }
+                                // Settings › Appearance › Visualizer, while a song plays.
+                                if s.playing && crate::settings::flag("visualizer", false) {
+                                    visualizer(&p, screen, s.accent, &play.spectrum());
+                                    animated = true;
+                                }
                             }
                             moves
                         }

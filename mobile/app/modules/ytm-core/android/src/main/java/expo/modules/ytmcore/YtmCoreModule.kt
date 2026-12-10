@@ -54,6 +54,7 @@ class YtmCoreModule : Module() {
           "video" -> 3
           "coverClip" -> 4
           "videoFull" -> 5
+          "npOver" -> 6
           else -> 0
         }
       }

@@ -15,6 +15,7 @@ import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
 import { BAR_H } from './Bar';
 import { CommentsPanel } from './Comments';
+import { Fullbleed } from './Fullbleed';
 import { IconButton } from './controls';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
@@ -461,6 +462,8 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
   const [shown, setShown] = useState(open);
   const close = () => shell({ type: 'OpenNowPlaying', open: false });
   const swipe = useSwipe((upward) => !upward && close());
+  // A theme's cover filling the screen goes between the core's background and its scrim.
+  const fullbleed = usePlayer()?.fullbleed != null;
 
   // Opening shows it at once; it hides once it's all the way down.
   if (open && !shown) setShown(true);
@@ -483,6 +486,12 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
       {shown || open ? (
         <ForceDark>
           <Backdrop nowPlaying />
+          {fullbleed ? (
+            <>
+              <Fullbleed />
+              <Stage kind="npOver" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />
+            </>
+          ) : null}
           <Sheet swipeTake={swipe.take} />
         </ForceDark>
       ) : null}
