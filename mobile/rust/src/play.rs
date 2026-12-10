@@ -793,6 +793,12 @@ impl Play {
         (p.current_id().map(str::to_owned), p.playing())
     }
 
+    /// The stream's length while `id` plays, for a song listed without one (Song info).
+    pub(crate) fn stream_secs(&self, id: &str) -> Option<u32> {
+        let p = self.player.lock().unwrap();
+        (p.playing_id() == Some(id)).then(|| self.audio.status.stream_duration(p.generation)).flatten().map(|d| d.as_secs() as u32)
+    }
+
     /// `id` is the song playing: as listed, or what stands in for it (`playing_song`).
     pub(crate) fn plays(&self, id: &str) -> bool {
         let p = self.player.lock().unwrap();

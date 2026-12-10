@@ -106,6 +106,16 @@ enum Dialog {
     ConfirmClearCache,
     /// Delete one of your playlists, asked first (`Dialog::ConfirmDelete`).
     ConfirmDelete { id: String, title: String },
+    /// A song's length and credits (`Dialog::SongInfo`).
+    SongInfo { track: Track, credits: SongCredits },
+}
+
+/// Song info's credits: none to ask for (an upload), on their way, or as they came.
+enum SongCredits {
+    None,
+    Loading,
+    Loaded(Vec<crate::ytm::Credit>),
+    Failed,
 }
 
 /// The signed-in account as the app shows it: its name and picture, and its playlists
@@ -530,6 +540,18 @@ impl Content {
         match &self.dialog {
             None => self.download_dialog().unwrap_or(Value::Null),
             Some(Dialog::NewPlaylist { .. }) => json!({ "kind": "NewPlaylist" }),
+            Some(Dialog::SongInfo { track, credits }) => json!({
+                "kind": "SongInfo",
+                "title": track.title,
+                "artists": track.artist_line(),
+                "duration": track.duration.map(crate::player::fmt_time),
+                "credits": match credits {
+                    SongCredits::None => json!("none"),
+                    SongCredits::Loading => json!("loading"),
+                    SongCredits::Failed => json!("failed"),
+                    SongCredits::Loaded(c) => json!(c.iter().map(|c| json!({ "role": c.role, "names": c.names })).collect::<Vec<_>>()),
+                },
+            }),
             Some(Dialog::ConfirmClearCache) => {
                 let body = match crate::settings::cache_known() {
                     Some(n) => crate::tr!("dialog-cache-freed-size", size = crate::cache::size_text(n)),
@@ -1305,6 +1327,13 @@ impl Content {
                 self.changed();
             }
             Resp::Related { generation, epoch, shelves } => self.on_related(generation, epoch, shelves),
+            Resp::Credits { video_id, credits: found } => {
+                if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *credits = found.map_or(SongCredits::Failed, SongCredits::Loaded);
+                }
+            }
             Resp::CommentsPage { token, page } => {
                 crate::comments::on_page(&token, page);
                 self.changed();
@@ -1972,6 +2001,21 @@ impl Content {
                     self.dialog = None;
                 }
             }
+            "SongInfo" => {
+                let mut t: Track = of(&v, "track")?;
+                // Some home feed songs have no length until they play: then the stream's.
+                if t.duration.is_none() {
+                    t.duration = play.stream_secs(&t.id);
+                }
+                // Uploads have none to ask for.
+                let credits = if crate::ytm::upload_entity(&t.id).is_none() {
+                    self.backend.request(Req::Credits(t.clone()));
+                    SongCredits::Loading
+                } else {
+                    SongCredits::None
+                };
+                self.dialog = Some(Dialog::SongInfo { track: t, credits });
+            }
             "CloseDialog" => {
                 // The download question shows when no other dialog does: closing it is Cancel.
                 if self.dialog.take().is_none() {
@@ -2198,6 +2242,9 @@ impl Content {
         }
         if let Some(id) = t.first_artist_id() {
             items.push(item(Some("USER"), crate::tr!("player-go-to-artist"), json!({ "type": "Open", "target": { "Artist": id } })));
+        }
+        if crate::jam::is_video_id(&t.id) {
+            items.push(item(Some("MUSIC"), crate::tr!("ui-song-info"), json!({ "type": "SongInfo", "track": t })));
         }
         Value::Array(items)
     }

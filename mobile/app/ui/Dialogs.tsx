@@ -1,10 +1,11 @@
 // The dialogs over the pages (`dialogs::show_dialog`), as the core keeps them: Add to
 // playlist, its playlists ticked where the song already is; New playlist; and a question
-// to confirm (`dialogs::confirm`: Clear cache). Each tick applies at once, so Add to
-// playlist has only Done; Back or a tap outside closes any of them.
+// to confirm (`dialogs::confirm`: Clear cache); Song info, with the song's credits as
+// they come. Each tick applies at once, so Add to playlist has only Done; Back or a tap
+// outside closes any of them.
 import { useEffect, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { act, tr, useDialog, type PickRow } from '../core';
+import { act, tr, useDialog, type Credit, type PickRow } from '../core';
 import { useTheme } from '../theme';
 import { Pill } from './controls';
 import { Cover } from './Cover';
@@ -39,8 +40,12 @@ export function DialogLayer() {
     <View style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}>
       <Pressable style={{ position: 'absolute', inset: 0, backgroundColor: t.shade(0.55) }} onPress={close} />
       <View style={{ width: Math.min(440, width - 48), borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, paddingLeft: 26, paddingRight: 26, paddingTop: 24, paddingBottom: 22, elevation: 16 }}>
-        <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: d.kind === 'Confirm' ? 10 : 18 }]}>{d.kind === 'Confirm' ? d.title : tr(d.kind === 'PickPlaylist' ? 'ui-add-playlist' : 'ui-new-playlist')}</Text>
-        {d.kind === 'PickPlaylist' ? (
+        <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: d.kind === 'Confirm' ? 10 : 18 }]}>
+          {d.kind === 'Confirm' ? d.title : tr(d.kind === 'PickPlaylist' ? 'ui-add-playlist' : d.kind === 'SongInfo' ? 'ui-song-info' : 'ui-new-playlist')}
+        </Text>
+        {d.kind === 'SongInfo' ? (
+          <SongInfo title={d.title} artists={d.artists} duration={d.duration} credits={d.credits} />
+        ) : d.kind === 'PickPlaylist' ? (
           <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />
         ) : d.kind === 'Confirm' ? (
           <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} danger={d.danger !== false} />
@@ -157,6 +162,58 @@ function Confirm({ body, ok, name, act: then, danger }: { body: string; ok: stri
         ) : (
           <Pill label={ok} primary onPress={() => act(then)} />
         )}
+      </View>
+    </>
+  );
+}
+
+/** Song info (`dialogs::song_info_dialog`): the song, its length, then each credited role
+ * with its names, one per line; all of it selectable, since names are hard to type. */
+function SongInfo({ title, artists, duration, credits }: { title: string; artists: string; duration: string | null; credits: Credit[] | 'none' | 'loading' | 'failed' }) {
+  const t = useTheme();
+  const { height } = useWindowDimensions();
+  const label = (text: string) => <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginBottom: 8 }]}>{text}</Text>;
+  const line = (text: string, dim?: boolean) => (
+    <Text selectable style={[t.font('regular', 14), { color: dim ? t.color.textDim : t.color.text }]}>
+      {text}
+    </Text>
+  );
+  return (
+    <>
+      <Text selectable style={[t.font('semibold', 15), { color: t.color.text }]}>
+        {title}
+      </Text>
+      <Text selectable style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2, marginBottom: 18 }]}>
+        {artists}
+      </Text>
+      {duration ? (
+        <View style={{ marginBottom: 14 }}>
+          {label(tr('ui-duration'))}
+          {line(duration)}
+        </View>
+      ) : null}
+      {credits === 'loading' ? (
+        line(tr('ui-loading'), true)
+      ) : credits === 'failed' ? (
+        line(tr('dialog-credits-failed'), true)
+      ) : credits === 'none' ? null : credits.length === 0 ? (
+        line(tr('dialog-no-credits'), true)
+      ) : (
+        <ScrollView style={{ maxHeight: Math.min(360, Math.max(120, height - 360)) }}>
+          {credits.map((c, i) => (
+            <View key={i} style={{ marginTop: i > 0 ? 14 : 0 }}>
+              {label(c.role)}
+              {c.names.map((n, j) => (
+                <View key={j} style={{ marginBottom: 4 }}>
+                  {line(n)}
+                </View>
+              ))}
+            </View>
+          ))}
+        </ScrollView>
+      )}
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24 }}>
+        <Pill label={tr('ui-done')} primary onPress={close} />
       </View>
     </>
   );
