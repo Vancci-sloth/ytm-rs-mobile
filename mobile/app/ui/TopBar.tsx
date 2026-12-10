@@ -11,6 +11,9 @@ import { I, Icon } from './icon';
 
 export const TOP_H = 56;
 
+/** The tabs' pages, and what the bar calls them ('' for Home: its logo says it). */
+const ROOTS: Record<string, string | undefined> = { Home: '', Explore: 'nav-explore', Library: 'nav-library', Jam: 'nav-listen-together' };
+
 /** The sidebar's logo mark: a red disc with a white ring and play triangle (`shell.rs:599`). */
 function Logo() {
   return (
@@ -76,9 +79,12 @@ export function TopBar() {
   const frame = useShell();
   const page = frame.page;
   const logo = t.tokens.preset.app.top_bar ?? {};
-  const back = frame.settingsOpen || frame.canGoBack;
-  // The pages draw their own title, as the desktop's `page_title`.
-  const title = frame.settingsOpen ? frame.settingsTitle : '';
+  // The pages the tabs lead to have no way back shown (Android's Back still goes back):
+  // they say what they are instead, Home with the logo.
+  const root = !frame.settingsOpen && ROOTS[page.kind];
+  const back = frame.settingsOpen || (frame.canGoBack && root == null);
+  // The other pages draw their own title, as the desktop's `page_title`.
+  const title = frame.settingsOpen ? frame.settingsTitle : root ? tr(root) : '';
   return (
     <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
       {back ? <Button glyph={I.CHEVRON_LEFT} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 8 }} />}
@@ -88,7 +94,7 @@ export function TopBar() {
           <Text style={[t.font('bold', logo.logo_text ? 17 : 22), { color: t.color.text, marginLeft: 8 }]}>{logo.logo_text || 'Music'}</Text>
         </Pressable>
       ) : (
-        <Text numberOfLines={1} style={[t.font('bold', 20), { color: t.color.text, marginLeft: 4, flexShrink: 1 }]}>
+        <Text numberOfLines={1} style={[t.font('bold', root ? 24 : 20), { color: t.color.text, marginLeft: 4, flexShrink: 1 }]}>
           {title}
         </Text>
       )}

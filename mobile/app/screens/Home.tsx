@@ -7,7 +7,7 @@ import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Chip } from '../ui/controls';
 import { CardsShelf, ShelfHeader, SongGrid, useCardWidth, useRoom } from '../ui/Shelf';
 import { Skeleton } from '../ui/skeleton';
-import { Note, PageScroll, PageTitle, Placeholder } from './common';
+import { ChipRow, Note, PageScroll, PageTitle, Placeholder } from './common';
 
 type ShelfData = { key: string; title: string; strapline?: string | null; strapThumb?: string | null; cards?: Card[]; tracks?: Track[]; rows?: number; morePicks?: boolean };
 
@@ -49,12 +49,14 @@ export function Home() {
   return (
     <PageScroll onNearEnd={() => h?.more && !h.loadingMore && act({ type: 'HomeMore' })}>
       {h?.chips.length ? (
-        <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', paddingTop: 6 }}>
-          {h.chips.map((c, i) => (
-            <Arrive key={c.title} seq={i} rise={6} style={{ marginRight: 10, marginBottom: 10 }}>
-              <Chip label={c.title} selected={c.selected} onPress={() => act({ type: 'HomeChip', params: c.selected ? null : c.params })} />
-            </Arrive>
-          ))}
+        <ArriveGroup style={{ paddingTop: 6, paddingBottom: 10 }}>
+          <ChipRow>
+            {h.chips.map((c, i) => (
+              <Arrive key={c.title} seq={i} rise={6}>
+                <Chip label={c.title} selected={c.selected} onPress={() => act({ type: 'HomeChip', params: c.selected ? null : c.params })} />
+              </Arrive>
+            ))}
+          </ChipRow>
         </ArriveGroup>
       ) : null}
       {!h || h.skeleton ? (
@@ -117,7 +119,6 @@ export function Explore() {
   const e = view.data;
   return (
     <PageScroll>
-      <PageTitle text={tr('nav-explore')} />
       {!e ? (
         <Placeholder state={view.state} rows={2} card={card} />
       ) : (

@@ -36,6 +36,23 @@ export function PageScroll({ children, onNearEnd }: { children: ReactNode; onNea
   );
 }
 
+/** Chips on one line that scrolls sideways, from edge to edge of the screen: a phone has
+ * no room to wrap them over three (YouTube Music's row). Inside a page's scroll. */
+export function ChipRow({ children, gap = 8 }: { children: ReactNode; gap?: number }) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      overScrollMode="never"
+      keyboardShouldPersistTaps="handled"
+      style={{ marginHorizontal: -GUTTER, flexGrow: 0 }}
+      contentContainerStyle={{ paddingHorizontal: GUTTER, columnGap: gap, alignItems: 'center' }}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
 /** A page's big title (`page_title`). */
 export function PageTitle({ text }: { text: string }) {
   const t = useTheme();

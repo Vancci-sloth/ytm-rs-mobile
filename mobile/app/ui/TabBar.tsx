@@ -1,6 +1,6 @@
 // The sidebar's pages on a phone (§1.13): Home, Explore, Library and Listen together
-// along the bottom, with the same icons, lit as the sidebar lights its rows
-// (`shell::nav_bg`). Tapping the page you're on reloads it, as clicking its row does.
+// along the bottom, with the same icons, lit in the sidebar's style (`shell::nav_bg`) on
+// a pill behind the icon. Tapping the page you're on reloads it, as clicking its row does.
 import { Pressable, Text, View } from 'react-native';
 import { go, tr, useShell, type Page } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
@@ -21,8 +21,8 @@ export function TabBar({ inset }: { inset: number }) {
   const frame = useShell();
   const app = t.tokens.preset.app;
   const item = app.nav_item ?? {};
-  const radius = item.radius ?? Math.min(16, Math.max(4, (t.tokens.preset.chrome.radius ?? 18) * 0.6));
-  const style: string = app.nav ?? 'Pill';
+  // `NavStyle`, as the core names it: pill, accent, bar, text, inverse.
+  const style = String(app.nav ?? 'pill').toLowerCase();
   const accent = colorOf(t.color.accent);
 
   return (
@@ -33,17 +33,17 @@ export function TabBar({ inset }: { inset: number }) {
         const dim = colorOf(t.color.textDim);
         const text = colorOf(t.color.text);
         const plain = s ? text : dim;
-        const fg = style === 'Text' || style === 'Accent' ? (s ? accent : dim) : style === 'Inverse' ? (s ? colorOf(t.color.onText) : dim) : plain;
+        const fg = style === 'text' || style === 'accent' ? (s ? accent : dim) : style === 'inverse' ? (s ? colorOf(t.color.onText) : dim) : plain;
         const fill =
-          style === 'Pill'
+          style === 'pill'
             ? s
               ? typeof item.selected_fill === 'string' && item.selected_fill.startsWith('#')
                 ? css(withAlpha(colorOf(item.selected_fill), item.selected ?? 0.1))
                 : t.glass(item.selected ?? 0.1)
               : 'transparent'
-            : style === 'Inverse' && s
+            : style === 'inverse' && s
               ? t.color.text
-              : style === 'Accent' && s
+              : style === 'accent' && s
                 ? css(withAlpha(accent, 0.22))
                 : 'transparent';
         return (
@@ -56,23 +56,25 @@ export function TabBar({ inset }: { inset: number }) {
             style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
           >
             {({ pressed }) => (
-              <View
-                style={{
-                  minWidth: 64,
-                  height: 52,
-                  paddingHorizontal: 8,
-                  borderRadius: radius,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: pressed && !s ? t.glass(item.hover ?? 0.05) : fill,
-                }}
-              >
-                {style === 'Bar' && s ? (
-                  <View style={{ position: 'absolute', left: 1, width: 3, height: item.bar_px ?? 20, borderRadius: 2, backgroundColor: t.color.accent }} />
-                ) : null}
-                {/* As on a labelled rail: the icon over a small label. */}
-                <Icon glyph={tab.glyph} size={19} color={css(fg)} />
-                <Text numberOfLines={1} style={[t.font(s ? 'semibold' : 'regular', 10.5), { color: css(fg), marginTop: 5 }]}>
+              // As Android's own navigation bar: the icon on a pill that's filled for the
+              // page you're on, its name under it.
+              <View style={{ alignItems: 'center' }}>
+                <View
+                  style={{
+                    width: 60,
+                    height: 30,
+                    borderRadius: 15,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: pressed && !s ? t.glass(item.hover ?? 0.05) : fill,
+                  }}
+                >
+                  {style === 'bar' && s ? (
+                    <View style={{ position: 'absolute', bottom: 0, width: item.bar_px ?? 20, height: 3, borderRadius: 2, backgroundColor: t.color.accent }} />
+                  ) : null}
+                  <Icon glyph={tab.glyph} size={21} color={css(fg)} />
+                </View>
+                <Text numberOfLines={1} style={[t.font(s ? 'bold' : 'regular', 11), { color: css(style === 'inverse' ? plain : fg), marginTop: 4 }]}>
                   {tr(tab.label)}
                 </Text>
               </View>

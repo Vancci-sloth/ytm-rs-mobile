@@ -14,7 +14,7 @@ import { openItems } from '../ui/Menu';
 import { GUTTER, useCardWidth } from '../ui/Shelf';
 import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
 import { Downloads, type DownloadsData } from './Downloads';
-import { Note, PageScroll, PageTitle, Placeholder } from './common';
+import { ChipRow, Note, PageScroll, Placeholder } from './common';
 import { useTheme } from '../theme';
 
 /** `LibTab::ALL`, with their names (Podcasts only while podcasts are shown: Settings, milestone 9). */
@@ -36,14 +36,15 @@ function Head({ tab }: { tab: LibTab }) {
   const page: Page = { kind: 'Library', id: tab };
   return (
     <>
-      <PageTitle text={tr('nav-library')} />
-      <View style={{ height: 12 }} />
-      <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        {TABS.map(([id, label], i) => (
-          <Arrive key={id} seq={i} rise={6}>
-            <Chip label={tr(label)} selected={id === tab} onPress={() => (id === tab ? go(page) : shell({ type: 'Swap', page: { kind: 'Library', id } }))} />
-          </Arrive>
-        ))}
+      <View style={{ height: 6 }} />
+      <ArriveGroup>
+        <ChipRow>
+          {TABS.map(([id, label], i) => (
+            <Arrive key={id} seq={i} rise={6}>
+              <Chip label={tr(label)} selected={id === tab} onPress={() => (id === tab ? go(page) : shell({ type: 'Swap', page: { kind: 'Library', id } }))} />
+            </Arrive>
+          ))}
+        </ChipRow>
       </ArriveGroup>
       <View style={{ height: 12 }} />
     </>

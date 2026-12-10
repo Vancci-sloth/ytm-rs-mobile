@@ -10,7 +10,6 @@ import { Pill } from '../ui/controls';
 import { I, Icon } from '../ui/icon';
 import { Toggle } from '../ui/settingControls';
 import { GUTTER } from '../ui/Shelf';
-import { PageTitle } from './common';
 import { Divider, SettingRow, SettingsSection } from './Settings';
 
 /** `theme::RED`. */
@@ -20,7 +19,6 @@ export function Jam() {
   const jam = usePlayer()?.jam;
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-      <PageTitle text={tr('nav-listen-together')} />
       {!jam ? null : jam.active ? <InRoom jam={jam} /> : <Lobby jam={jam} />}
     </ScrollView>
   );
