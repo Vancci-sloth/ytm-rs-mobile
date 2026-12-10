@@ -55,6 +55,7 @@ nav-similar-artists = Người hâm mộ cũng có thể thích
 nav-library-sign-in = Đăng nhập để xem danh sách phát, bài hát đã thích và lịch sử của bạn.
 nav-upload-music = Tải nhạc lên
 nav-upload-drop = Hoặc thả tệp âm thanh vào bất cứ đâu trên cửa sổ. MP3, M4A, FLAC, OGG và WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG và WMA.
 nav-no-uploads = Chưa có video tải lên nào
 nav-open-folder = Mở thư mục
 nav-offline-downloads = Bài hát được lưu trên máy tính này. Họ chơi từ các tập tin của mình nên họ làm việc ngoại tuyến và không cần đăng nhập.

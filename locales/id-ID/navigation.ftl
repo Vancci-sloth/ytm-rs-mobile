@@ -55,6 +55,7 @@ nav-similar-artists = Penggemar mungkin juga menyukai
 nav-library-sign-in = Masuk untuk melihat playlist, lagu yang disukai, dan riwayat Anda.
 nav-upload-music = Unggah musik
 nav-upload-drop = Atau seret file audio ke mana saja di jendela. MP3, M4A, FLAC, OGG, dan WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG, dan WMA.
 nav-no-uploads = Belum ada unggahan
 nav-open-folder = Buka folder
 nav-offline-downloads = Lagu disimpan di komputer ini dan diputar dari file lokal, sehingga dapat dinikmati tanpa internet dan tanpa masuk akun.

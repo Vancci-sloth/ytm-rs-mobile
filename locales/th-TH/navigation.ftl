@@ -55,6 +55,7 @@ nav-similar-artists = แฟนๆ อาจจะชอบเช่นกัน
 nav-library-sign-in = ลงชื่อเข้าใช้เพื่อดูเพลย์ลิสต์ เพลงที่ชอบ และประวัติของคุณ
 nav-upload-music = อัปโหลดเพลง
 nav-upload-drop = หรือวางไฟล์เสียงไว้ที่ใดก็ได้บนหน้าต่าง MP3, M4A, FLAC, OGG และ WMA
+nav-upload-formats = MP3, M4A, FLAC, OGG และ WMA
 nav-no-uploads = ยังไม่มีการอัปโหลด
 nav-open-folder = เปิดโฟลเดอร์
 nav-offline-downloads = เพลงที่บันทึกไว้ในคอมพิวเตอร์เครื่องนี้ พวกเขาเล่นจากไฟล์ ดังนั้นพวกเขาจึงทำงานแบบออฟไลน์และไม่ต้องลงชื่อเข้าใช้

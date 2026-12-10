@@ -55,6 +55,7 @@ nav-similar-artists = Похожие исполнители
 nav-library-sign-in = Войдите, чтобы увидеть плейлисты, понравившиеся треки и историю.
 nav-upload-music = Загрузить музыку
 nav-upload-drop = Можно перетащить аудиофайлы в окно. Поддерживаются MP3, M4A, FLAC, OGG и WMA.
+nav-upload-formats = Поддерживаются MP3, M4A, FLAC, OGG и WMA.
 nav-no-uploads = Загруженных треков пока нет
 nav-open-folder = Открыть папку
 nav-offline-downloads = Треки, сохранённые на этом компьютере. Их можно слушать из файлов без интернета и входа в аккаунт.

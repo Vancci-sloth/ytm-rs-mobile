@@ -30,6 +30,7 @@ mod link;
 mod queue;
 mod related;
 mod suggest;
+mod uploads;
 
 /// Offline, the page is asked for again quietly: first after this, then twice as long
 /// each time up to `ONLINE_WAIT_MOST` (the desktop's `ONLINE_WAIT_*`, #366).
@@ -166,6 +167,9 @@ pub(crate) struct Content {
     /// Playlists kept at the top of Library › Playlists and Add to playlist, last pinned
     /// first (the desktop's `pinned`, kept in pinned.json).
     pinned: Vec<String>,
+    /// Upload music's batches so far, and how many are still going up (`uploads.rs`).
+    upload_batch: u64,
+    uploads_waiting: usize,
     logged_in: bool,
     /// The sign-in page is open (`App::signing_in`).
     signing_in: Arc<AtomicBool>,
@@ -373,6 +377,7 @@ impl Content {
             backend.warm_signed_in();
         }
         let dl = downloads::Downloads::new(&backend);
+        uploads::clear_waiting(&backend);
         let pinned = std::fs::read(backend_pinned(&backend)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
             dl,
@@ -381,6 +386,8 @@ impl Content {
             suggest: suggest::State::default(),
             link: link::State::default(),
             pinned,
+            upload_batch: 0,
+            uploads_waiting: 0,
             logged_in,
             signing_in: Arc::new(AtomicBool::new(false)),
             account_name: cache.name,
@@ -1670,6 +1677,7 @@ impl Content {
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, count, kept } => self.confirm_download(target, title, tracks, count, kept),
             Resp::Collaboration(c) => self.on_collaboration(c),
+            Resp::Uploaded { done, failed } => self.uploaded(done, failed),
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), Some(load), true),
@@ -2207,6 +2215,8 @@ impl Content {
                 self.dialog = None;
                 crate::settings::clear_cache(&self.backend);
             }
+            // Library › Uploads' Upload music: the songs picked.
+            "UploadFiles" => self.upload_files(v.get("files").unwrap_or(&Value::Null)),
             // Library › Playlists' card menu: pinned ones show first, last pinned first.
             "Pin" => {
                 let id = str_of(&v, "id")?.to_owned();

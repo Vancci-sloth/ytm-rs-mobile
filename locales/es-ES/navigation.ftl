@@ -55,6 +55,7 @@ nav-similar-artists = También te puede gustar
 nav-library-sign-in = Inicia sesión para ver tus listas, canciones que te gustan e historial.
 nav-upload-music = Subir música
 nav-upload-drop = También puedes arrastrar archivos de audio a la ventana. MP3, M4A, FLAC, OGG y WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG y WMA.
 nav-no-uploads = Aún no hay subidas
 nav-open-folder = Abrir carpeta
 nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.

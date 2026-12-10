@@ -55,6 +55,7 @@ nav-similar-artists = Hayranlar şunu da beğenebilir:
 nav-library-sign-in = Çalma listelerinizi, beğendiğiniz şarkıları ve geçmişi görmek için oturum açın.
 nav-upload-music = Müzik yükle
 nav-upload-drop = Veya ses dosyalarını pencerenin herhangi bir yerine bırakın. MP3, M4A, FLAC, OGG ve WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG ve WMA.
 nav-no-uploads = Henüz yükleme yok
 nav-open-folder = Klasörü aç
 nav-offline-downloads = Bu bilgisayarda kayıtlı şarkılar. Dosyalarından oynuyorlar, böylece çevrimdışı ve oturum açmadan çalışıyorlar.

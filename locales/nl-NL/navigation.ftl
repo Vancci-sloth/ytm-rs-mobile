@@ -55,6 +55,7 @@ nav-similar-artists = Vergelijkbare artiesten
 nav-library-sign-in = Log in om je afspeellijsten, gelikete nummers en geschiedenis te zien.
 nav-upload-music = Muziek uploaden
 nav-upload-drop = Je kunt ook audiobestanden naar het venster slepen. MP3, M4A, FLAC, OGG en WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG en WMA.
 nav-no-uploads = Nog geen uploads
 nav-open-folder = Map openen
 nav-offline-downloads = Nummers op deze computer. Ze spelen af vanuit het bestand, ook offline en zonder inloggen.

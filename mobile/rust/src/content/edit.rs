@@ -201,6 +201,6 @@ pub(super) fn collaborate_view(info: Option<&Collaboration>, busy: bool, confirm
 }
 
 /// The picker's `file://` URL as a path (a plain path stays as it is).
-fn file_path(uri: &str) -> PathBuf {
+pub(super) fn file_path(uri: &str) -> PathBuf {
     url::Url::parse(uri).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok()).unwrap_or_else(|| PathBuf::from(uri))
 }

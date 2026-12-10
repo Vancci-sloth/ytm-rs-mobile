@@ -60,6 +60,7 @@ nav-similar-artists = 粉絲可能也會喜歡
 nav-library-sign-in = 登入即可查看你的播放清單、喜歡的音樂和歷史記錄。
 nav-upload-music = 上傳音樂
 nav-upload-drop = 或把音訊檔拖到視窗任何地方。支援 MP3、M4A、FLAC、OGG 和 WMA。
+nav-upload-formats = 支援 MP3、M4A、FLAC、OGG 和 WMA。
 nav-no-uploads = 還沒有上傳內容
 nav-open-folder = 開啟資料夾
 nav-kept-playlists = 保留下載的播放清單

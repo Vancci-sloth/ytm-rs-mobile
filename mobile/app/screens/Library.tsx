@@ -3,7 +3,8 @@
 // Signed in: Liked songs and Songs are lists like a playlist, History and Uploads their
 // songs, the rest the account's cards. Downloads lists what's on the phone (Downloads.tsx).
 // Uploading is still to come (a phone picks files where the desktop drops them).
-import { View, useWindowDimensions } from 'react-native';
+import { Text, View, useWindowDimensions } from 'react-native';
+import { getDocumentAsync } from 'expo-document-picker';
 import { act, go, shell, tr, usePlayer, useContent, type Card as CardData, type LibTab, type Page } from '../core';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Card } from '../ui/Card';
@@ -14,6 +15,7 @@ import { GUTTER, useCardWidth } from '../ui/Shelf';
 import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
 import { Downloads, type DownloadsData } from './Downloads';
 import { Note, PageScroll, PageTitle, Placeholder } from './common';
+import { useTheme } from '../theme';
 
 /** `LibTab::ALL`, with their names (Podcasts only while podcasts are shown: Settings, milestone 9). */
 const TABS: [LibTab, string][] = [
@@ -101,15 +103,28 @@ function Songs({ tab, d }: { tab: LibTab; d: ListData }) {
   return <TrackList d={d} header={header} footer={d.complete && !d.tracks.length ? <Note text={tr('nav-empty')} top={20} /> : null} />;
 }
 
-/** History and Uploads: their songs, found and sorted. Uploads can be shuffled. */
+/** Upload music (`pages.rs`, Library › Uploads): the system's picker, for songs to go
+ * up to the account; the core leaves out the files YouTube Music doesn't take. */
+async function pickUploads() {
+  const r = await getDocumentAsync({ type: 'audio/*', multiple: true, copyToCacheDirectory: true });
+  if (!r.canceled && r.assets.length) act({ type: 'UploadFiles', files: r.assets.map((a) => ({ uri: a.uri, name: a.name })) });
+}
+
+/** History and Uploads: their songs, found and sorted. Uploads has Upload music, and can
+ * be shuffled. */
 function Listed({ tab, d }: { tab: LibTab; d: SongsData }) {
+  const t = useTheme();
   const header = (
     <View>
       <Head tab={tab} />
-      {tab === 'Uploads' && d.tracks.length ? (
-        <View style={{ flexDirection: 'row' }}>
-          <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} />
-        </View>
+      {tab === 'Uploads' ? (
+        <>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            <Pill label={tr('nav-upload-music')} glyph={I.UPLOAD} primary onPress={() => void pickUploads()} />
+            {d.tracks.length ? <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} /> : null}
+          </View>
+          <Text style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 6 }]}>{tr('nav-upload-formats')}</Text>
+        </>
       ) : null}
       <FindTools d={d} />
       <View style={{ height: 10 }} />

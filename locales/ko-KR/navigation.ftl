@@ -55,6 +55,7 @@ nav-similar-artists = 팬들도 좋아할 것 같아요
 nav-library-sign-in = 재생목록, 좋아요 표시한 노래, 기록을 보려면 로그인하세요.
 nav-upload-music = 음악 업로드
 nav-upload-drop = 또는 창의 아무 곳에나 오디오 파일을 놓습니다. MP3, M4A, FLAC, OGG 및 WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG 및 WMA.
 nav-no-uploads = 아직 업로드가 없습니다
 nav-open-folder = 폴더 열기
 nav-offline-downloads = 이 컴퓨터에 저장된 노래입니다. 파일에서 재생하므로 로그인하지 않고도 오프라인으로 작업할 수 있습니다.

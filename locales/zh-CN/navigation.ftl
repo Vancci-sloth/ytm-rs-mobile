@@ -55,6 +55,7 @@ nav-similar-artists = 粉丝可能还喜欢
 nav-library-sign-in = 登录即可查看您的播放列表、喜欢的歌曲和历史记录。
 nav-upload-music = 上传音乐
 nav-upload-drop = 或者将音频文件拖放到窗口的任何位置。 MP3、M4A、FLAC、OGG 和 WMA。
+nav-upload-formats = MP3、M4A、FLAC、OGG 和 WMA。
 nav-no-uploads = 尚未上传
 nav-open-folder = 打开文件夹
 nav-offline-downloads = 保存在此计算机上的歌曲。他们根据自己的文件进行游戏，因此可以离线工作且无需登录。

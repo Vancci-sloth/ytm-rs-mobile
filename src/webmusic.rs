@@ -18,6 +18,9 @@ use crate::innertube::{Stream, Want};
 use crate::locale::ENGLISH;
 use crate::jsc::Solver;
 
+/// File types YouTube Music accepts for upload.
+pub const UPLOAD_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wma"];
+
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VERSION: &str = "1.20260707.12.00";
 

@@ -55,6 +55,7 @@ nav-similar-artists = Artistas parecidos
 nav-library-sign-in = Entre para ver as tuas listas de reprodução, faixas de que gosta e histórico.
 nav-upload-music = Enviar músicas
 nav-upload-drop = Tu também pode soltar ficheiros de áudio na janela. MP3, M4A, FLAC, OGG e WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG e WMA.
 nav-no-uploads = Ainda não há uploads
 nav-open-folder = Abrir pasta
 nav-offline-downloads = Faixas guardadas neste computador. Podes reproduzir os ficheiros offline e sem entrar na conta.

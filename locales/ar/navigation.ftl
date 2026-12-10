@@ -55,6 +55,7 @@ nav-similar-artists = قد يعجب المعجبون أيضاً
 nav-library-sign-in = سجّل الدخول لعرض قوائم التشغيل والأغاني التي أعجبتك والسجل.
 nav-upload-music = رفع موسيقى
 nav-upload-drop = أو أسقط الملفات الصوتية في أي مكان على النافذة. MP3 وM4A وFLAC وOGG وWMA.
+nav-upload-formats = MP3 وM4A وFLAC وOGG وWMA.
 nav-no-uploads = لا توجد ملفات مرفوعة بعد
 nav-open-folder = فتح المجلد
 nav-offline-downloads = الأغاني المحفوظة على هذا الكمبيوتر. يتم تشغيلها من ملفاتها، لذا تعمل دون اتصال بالإنترنت ودون تسجيل الدخول.

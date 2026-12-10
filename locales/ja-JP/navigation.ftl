@@ -55,6 +55,7 @@ nav-similar-artists = 関連アーティスト
 nav-library-sign-in = ログインしてプレイリスト、高く評価した曲、履歴を表示します。
 nav-upload-music = 音楽をアップロード
 nav-upload-drop = ウィンドウに音声ファイルをドロップすることもできます。MP3、M4A、FLAC、OGG、WMA に対応します。
+nav-upload-formats = MP3、M4A、FLAC、OGG、WMA に対応します。
 nav-no-uploads = まだアップロードがありません
 nav-open-folder = フォルダを開く
 nav-offline-downloads = この PC に保存した曲です。ファイルから再生するため、オフラインでもログインせずに聴けます。

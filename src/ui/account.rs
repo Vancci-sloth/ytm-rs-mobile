@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::backend::Req;
+use crate::webmusic::UPLOAD_EXTS;
 
 use super::App;
 
@@ -82,6 +83,3 @@ impl App {
         });
     }
 }
-
-/// File types YouTube Music accepts for upload.
-const UPLOAD_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wma"];

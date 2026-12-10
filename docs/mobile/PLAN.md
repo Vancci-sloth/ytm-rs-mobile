@@ -151,8 +151,10 @@ mobile/
    the desktop makes it; and Collaborate, its switches, invite link and collaborators.
    A playlist's card in Library › Playlists pins it, to the top there and in Add to
    playlist, kept in pinned.json (`lists::pinned_first`, shared with the desktop's
-   sidebar). Spotify's way in came with its transfer (10), and switching channels with
-   Settings (9). Still to come: uploading)*
+   sidebar). Library › Uploads' Upload music (`mobile/rust/src/content/uploads.rs`):
+   songs from the system's picker go up under their own names, the ones YouTube Music
+   doesn't take left out, and a toast says how it went. Spotify's way in came with its
+   transfer (10), and switching channels with Settings (9))*
 9. **Settings** — every section.
    *(done: the core lays Settings out (`mobile/rust/src/settings.rs`) with the desktop's
    rows, strings, keys and defaults, kept as app.ron keeps them; the app draws the

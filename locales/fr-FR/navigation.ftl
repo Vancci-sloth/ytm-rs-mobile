@@ -55,6 +55,7 @@ nav-similar-artists = Artistes similaires
 nav-library-sign-in = Connectez-vous pour retrouver vos playlists, vos titres aimés et votre historique.
 nav-upload-music = Importer de la musique
 nav-upload-drop = Vous pouvez aussi déposer des fichiers audio dans la fenêtre. MP3, M4A, FLAC, OGG et WMA.
+nav-upload-formats = MP3, M4A, FLAC, OGG et WMA.
 nav-no-uploads = Aucun titre importé
 nav-open-folder = Ouvrir le dossier
 nav-offline-downloads = Titres enregistrés sur cet ordinateur. La lecture se fait depuis le fichier, hors ligne et sans connexion au compte.

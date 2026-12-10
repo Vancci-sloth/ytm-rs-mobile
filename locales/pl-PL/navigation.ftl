@@ -55,6 +55,7 @@ nav-similar-artists = Podobni wykonawcy
 nav-library-sign-in = Zaloguj się, aby zobaczyć playlisty, polubione utwory i historię.
 nav-upload-music = Prześlij muzykę
 nav-upload-drop = Możesz też przeciągnąć pliki audio do okna. Obsługiwane są MP3, M4A, FLAC, OGG i WMA.
+nav-upload-formats = Obsługiwane są MP3, M4A, FLAC, OGG i WMA.
 nav-no-uploads = Brak przesłanych utworów
 nav-open-folder = Otwórz folder
 nav-offline-downloads = Utwory zapisane na tym komputerze. Można odtwarzać pliki offline i bez logowania.
