@@ -7,13 +7,17 @@ import { useTheme } from '../theme';
 import { curve, easeOut, useLinear } from './anim';
 import { Arc, PauseBars, Triangle } from './shapes';
 
-export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playing: boolean; buffering: boolean; onPress(): void; radius?: number }) {
+/** `plain`: the glyph alone, no disc under it (the mini player's, as YouTube Music's). */
+export function PlayButton({ playing, buffering, onPress, radius = 23, plain = false }: { playing: boolean; buffering: boolean; onPress(): void; radius?: number; plain?: boolean }) {
   const t = useTheme();
   // The disc is white on dark pages, the text's colour on light ones; the glyph reads on it.
   // In the accent with Accent-colored controls, or a theme's own (`PlayButton::Accent`).
   const accent = t.tokens.choices.accentControls || t.tokens.preset.app?.accent_controls || t.tokens.preset.chrome?.play_button === 'accent';
-  const fill = accent ? t.color.accent : t.light ? t.color.text : '#ffffff';
-  const glyph = accent ? t.color.onAccent : t.color.onText;
+  const disc = accent ? t.color.accent : t.light ? t.color.text : '#ffffff';
+  const fill = plain ? 'transparent' : disc;
+  const glyph = plain ? (accent ? t.color.accent : t.color.text) : accent ? t.color.onAccent : t.color.onText;
+  // Without the disc around it the glyph is drawn bigger.
+  const grow = (radius / 23) * (plain ? 1.35 : 1);
   const lin = useLinear(playing || buffering, t.dur(0.18));
   const m = useMemo(() => curve(lin, easeOut), [lin]);
   const press = useState(() => new Animated.Value(1))[0];
@@ -42,7 +46,7 @@ export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playi
   const box = radius * 2;
   const glyphBox = 24;
   // The glyph is drawn for the bar's disc (23) and grows with a bigger one.
-  const at = { position: 'absolute' as const, left: radius - glyphBox / 2, top: radius - glyphBox / 2, width: glyphBox, height: glyphBox, transform: [{ scale: radius / 23 }] };
+  const at = { position: 'absolute' as const, left: radius - glyphBox / 2, top: radius - glyphBox / 2, width: glyphBox, height: glyphBox, transform: [{ scale: grow }] };
   return (
     <Pressable
       accessibilityRole="button"
@@ -54,7 +58,7 @@ export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playi
     >
       <Animated.View style={{ width: box, height: box, borderRadius: radius, backgroundColor: fill, transform: [{ scale: press }] }}>
         {buffering ? (
-          <Animated.View style={[at, { transform: [{ scale: radius / 23 }, { rotate: s.rotate }] }]}>
+          <Animated.View style={[at, { transform: [{ scale: grow }, { rotate: s.rotate }] }]}>
             <Arc color={glyph} box={glyphBox} />
           </Animated.View>
         ) : null}

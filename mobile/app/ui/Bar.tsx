@@ -93,8 +93,8 @@ export function Bar({ swipe }: { swipe: Swipe }) {
             onPress={() => act(ratings.heard!.disliked ? { type: 'RemoveDislike', id: ratings.heard!.track.id } : { type: 'Dislike', track: ratings.heard!.track })}
           />
         ) : null}
-        <PlayButton playing={!!state?.playing} buffering={!!state?.buffering} onPress={toggle} />
-        <View style={{ width: 8 }} />
+        <PlayButton plain radius={21} playing={!!state?.playing} buffering={!!state?.buffering} onPress={toggle} />
+        <View style={{ width: 2 }} />
         <GlyphButton glyph={I.SKIP_FORWARD} size={22} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />
       </View>
 
