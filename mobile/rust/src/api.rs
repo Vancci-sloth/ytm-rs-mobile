@@ -571,6 +571,23 @@ pub fn comments() -> Result<String, CoreError> {
     Ok(crate::comments_view::view(&video, &core.backend, signed_in).to_string())
 }
 
+/// Now playing's Related panel for the song playing, as JSON (`content::related`): null
+/// without one. Read again on `Event::Content`.
+#[uniffi::export]
+pub fn related() -> Result<String, CoreError> {
+    let core = core()?;
+    let Some(video) = core.play.with(|p| p.playing_id().map(str::to_owned)) else { return Ok("null".into()) };
+    let hide = core.play.hide_explicit();
+    Ok(core.content.lock().unwrap().related(&video, hide).to_string())
+}
+
+/// The Related panel's Try again.
+#[uniffi::export]
+pub fn related_retry() -> Result<(), CoreError> {
+    core()?.content.lock().unwrap().related_retry();
+    Ok(())
+}
+
 /// Something tapped or typed on the Comments panel, as JSON (`comments_view::act`).
 #[uniffi::export]
 pub fn comments_act(json: String) -> Result<(), CoreError> {

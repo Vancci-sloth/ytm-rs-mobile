@@ -353,6 +353,19 @@ export const useComments = () => useSyncExternalStore(subscribeComments, readCom
 /** Something tapped or typed on the Comments panel. */
 export const commentsAct = (a: object) => YtmCore.commentsAct(JSON.stringify(a));
 
+/** Now playing's Related panel (mobile/rust/src/content/related.rs): shelves as a mood
+ * page's, `text` saying why there are none yet. */
+export type Related = { load: 'loading' | 'empty' | 'failed' | 'ready'; text: string | null; retry: string; shelves: { key: string; title: string; strapline?: string | null; strapThumb?: string | null; cards?: Card[]; tracks?: Track[] }[] };
+let relatedView: { key: string; view: Related | null } | null = null;
+function readRelated(): Related | null {
+  const key = `${revisions.get()}/${players.get()?.generation ?? ''}`;
+  if (relatedView?.key !== key) relatedView = { key, view: JSON.parse(YtmCore.related()) };
+  return relatedView.view;
+}
+/** The Related panel, asked for as the song changes and read again as the pages change. */
+export const useRelated = () => useSyncExternalStore(subscribeComments, readRelated);
+export const relatedRetry = () => YtmCore.relatedRetry();
+
 /** "Play on" (mobile/rust/src/play_on.rs): this phone, and speakers on the network. */
 export type PlayOnSpeaker = { id: string; name: string; kind: string; glyph: string; picked: boolean; connecting: boolean; failed: string | null };
 export type PlayOn = {

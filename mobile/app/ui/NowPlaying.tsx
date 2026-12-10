@@ -20,6 +20,7 @@ import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openItems } from './Menu';
 import { openPlayOn } from './PlayOn';
+import { RelatedPanel } from './Related';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
@@ -305,11 +306,10 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   const video = state?.video;
   // The video on show is the song playing's (`shown_video`).
   const videoMode = !!video?.shown;
-  // The panel: Up next, or the lyrics (drawn by the core: `LyricsPanel`). Related comes
-  // later; till then its chip is off, and the artwork shows alone.
+  // The panel: Up next, the lyrics (drawn by the core: `LyricsPanel`), Related or Comments.
   // With a video the lyrics don't show (they're the song's; a phone isn't wide enough
   // for them beside it): the video shows alone.
-  const want = tab === 'UpNext' || (tab === 'Lyrics' && !videoMode) || tab === 'Comments';
+  const want = tab === 'UpNext' || (tab === 'Lyrics' && !videoMode) || tab === 'Related' || tab === 'Comments';
   const p = useLinear(want, t.durTimed(0.6));
   const glide = useMemo(() => curve(p, smoothstep), [p]);
   const panelVis = useMemo(
@@ -365,7 +365,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ flexDirection: 'row', gap: 8 }}>
           <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics' && !videoMode} disabled={videoMode} onPress={() => pick('Lyrics')} />
           <Chip label={tr('ui-up-next')} on={tab === 'UpNext'} onPress={() => pick('UpNext')} />
-          <Chip label={tr('player-related')} on={false} disabled onPress={() => pick('Related')} />
+          <Chip label={tr('player-related')} on={tab === 'Related'} onPress={() => pick('Related')} />
           {/* Only with Settings › Content › Show comments on. */}
           {frame.showComments ? <Chip label={tr('player-comments')} on={tab === 'Comments'} onPress={() => pick('Comments')} /> : null}
         </ScrollView>
@@ -427,7 +427,15 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
       {/* The panel, rising 72 points as it fades in, clipped at its top. */}
       <View pointerEvents={want ? 'auto' : 'none'} style={{ position: 'absolute', left: content.x - 8, right: content.x - 8, top: videoMode ? videoPanelTop(content, want) : g.panelTop, bottom: insets.bottom + BAR_H + PAD[1], overflow: 'hidden' }}>
         <Animated.View style={{ flex: 1, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}>
-          {tab === 'Lyrics' ? <LyricsPanel swipeTake={swipeTake} /> : tab === 'Comments' ? <CommentsPanel onScroll={swipeTake} /> : <UpNext onScroll={swipeTake} />}
+          {tab === 'Lyrics' ? (
+            <LyricsPanel swipeTake={swipeTake} />
+          ) : tab === 'Comments' ? (
+            <CommentsPanel onScroll={swipeTake} />
+          ) : tab === 'Related' ? (
+            <RelatedPanel onScroll={swipeTake} />
+          ) : (
+            <UpNext onScroll={swipeTake} />
+          )}
         </Animated.View>
       </View>
     </View>

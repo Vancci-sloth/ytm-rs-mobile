@@ -23,6 +23,11 @@ declare class YtmCoreModule extends NativeModule<Events> {
   request(json: string): void;
   /** A player command: `{ type: 'PlayList', tracks, start }`, `{ type: 'Next' }`… (mobile/rust/src/play.rs). */
   player(json: string): void;
+  /** Now playing's Related panel for the song playing, as JSON: `{ load, text, retry,
+   * shelves }`, or null (mobile/rust/src/content/related.rs). */
+  related(): string;
+  /** The Related panel's Try again. */
+  relatedRetry(): void;
   /** Recognize song: `{ type: 'Toggle' | 'Close' | 'Play' | 'Playlist' | 'Denied' }`. Its
    * card comes as the player's `{ type: 'Recognize', card }` (mobile/rust/src/recognizing.rs). */
   recognize(json: string): void;

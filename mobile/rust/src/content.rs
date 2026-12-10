@@ -25,6 +25,7 @@ use crate::player::queue::{Entry, QueueFill};
 use crate::ytm::{HomePage, MoodPage};
 
 mod downloads;
+mod related;
 
 /// Offline, the page is asked for again quietly: first after this, then twice as long
 /// each time up to `ONLINE_WAIT_MOST` (the desktop's `ONLINE_WAIT_*`, #366).
@@ -130,6 +131,8 @@ struct HomeState {
 
 pub(crate) struct Content {
     backend: Backend,
+    /// Now playing's Related panel (`related.rs`).
+    related: related::State,
     logged_in: bool,
     /// The sign-in page is open (`App::signing_in`).
     signing_in: Arc<AtomicBool>,
@@ -336,6 +339,7 @@ impl Content {
         Self {
             dl,
             backend,
+            related: related::State::default(),
             logged_in,
             signing_in: Arc::new(AtomicBool::new(false)),
             account_name: cache.name,
@@ -1255,6 +1259,7 @@ impl Content {
                 self.song_ratings.finish(video_id, round, rating, self.clock());
                 self.changed();
             }
+            Resp::Related { generation, epoch, shelves } => self.on_related(generation, epoch, shelves),
             Resp::CommentsPage { token, page } => {
                 crate::comments::on_page(&token, page);
                 self.changed();

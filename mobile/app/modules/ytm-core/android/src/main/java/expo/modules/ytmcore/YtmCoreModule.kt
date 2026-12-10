@@ -83,6 +83,15 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.player(json)
     }
 
+    // Now playing's Related panel.
+    Function("related") {
+      uniffi.ytm_mobile.related()
+    }
+
+    Function("relatedRetry") {
+      uniffi.ytm_mobile.relatedRetry()
+    }
+
     // Recognize song: its button and card, and what it hears for the card's meter.
     Function("recognize") { json: String ->
       uniffi.ytm_mobile.recognize(json)
