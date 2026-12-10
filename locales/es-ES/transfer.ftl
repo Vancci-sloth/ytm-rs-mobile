@@ -22,6 +22,12 @@ transfer-estimate = Búsqueda de { $count } canciones: unos { $time }. Puedes se
 transfer-listen-while-running = Puedes seguir escuchando durante la transferencia.
 transfer-pick-playlist = Elige una lista para copiar.
 transfer-playlist = Lista de reproducción
+# Spotify's list of the songs you liked, as it shows among your playlists.
+transfer-liked-songs = Canciones que te gustan
+# The steps' headings, shown in capitals after their number.
+transfer-step-what = Qué copiar
+transfer-step-where = ¿Adónde van?
+transfer-step-new-playlist = Nueva lista de YouTube Music
 transfer-spotify-account = Cuenta de Spotify
 transfer-signed-in-plan = Sesión iniciada · funciona con Free y Premium
 transfer-signed-in-as = Sesión iniciada como { $name }
@@ -105,6 +111,10 @@ transfer-progress-of = de { $count } · { $state }
 transfer-remaining = quedan unos { $time }
 transfer-readding = Volviendo a añadir
 transfer-readding-reason = Volviendo a indicar «Me gusta»: YouTube Music no los guardó
+# Beside the progress while it looks over Liked Music for likes YouTube Music dropped.
+transfer-checking-liked = comprobando tus canciones favoritas
+# In place of the progress, while likes or unlikes made in the app are still being sent.
+transfer-waiting-for-likes = esperando a que terminen los «Me gusta» que se están cambiando en la app
 transfer-adding = Añadiendo
 transfer-local-file = archivo local
 transfer-on-spotify-index = En Spotify · { $current } de { $total }
@@ -125,3 +135,31 @@ transfer-progress-searching = Buscadas
 transfer-reviewing-doubtful = revisando las dudosas
 transfer-review-picked = Elegida
 transfer-review-kept = Conservada
+
+## Why a transfer stopped, or a playlist link wasn't taken.
+
+# { $error } is what went wrong, as the app or Spotify said it.
+transfer-error-save-sign-in = No se pudo guardar la sesión de Spotify: { $error }
+transfer-error-read-library = No se pudo leer tu biblioteca de Spotify: { $error }
+transfer-error-progress-saved = { $error }. Tu progreso está guardado; inténtalo de nuevo para continuar donde se detuvo.
+transfer-error-account-changed = Detenida: cambió la cuenta o el canal de YouTube Music
+transfer-error-liked-signed-out = Inicia sesión en Spotify para copiar tus canciones favoritas
+transfer-error-not-searched = { $count ->
+    [one] No se pudo buscar { $count } canción (sin conexión, o YouTube Music está limitando las solicitudes)
+   *[other] No se pudieron buscar { $count } canciones (sin conexión, o YouTube Music está limitando las solicitudes)
+}
+transfer-error-none-found = No se encontró ninguna de las canciones en YouTube Music
+transfer-error-signed-out = YouTube Music cerró tu sesión; vuelve a iniciar sesión e inténtalo de nuevo
+transfer-error-create = No se pudo crear la lista
+transfer-error-add = No se pudieron añadir canciones a la lista
+transfer-error-read-liked = No se pudieron leer tus canciones favoritas
+transfer-error-not-answering = No se pudo dar «Me gusta» a las canciones: YouTube Music dejó de responder
+transfer-error-like = No se pudo dar «Me gusta» a las canciones
+transfer-error-not-spotify-link = Eso no es un enlace de open.spotify.com
+transfer-error-not-playlist-link = Eso no es un enlace a una lista
+transfer-error-not-spotify-playlist = Eso no es un enlace a una lista de Spotify
+transfer-error-playlist-not-found = Spotify no encontró esa lista. Si es privada, inicia sesión primero en Spotify
+transfer-error-no-songs = Esa lista de Spotify no tiene canciones
+transfer-error-library-sign-in = Spotify no devolvió tu biblioteca; vuelve a iniciar sesión en Spotify
+transfer-error-liked-sign-in = Spotify no devolvió tus canciones favoritas; vuelve a iniciar sesión en Spotify
+transfer-error-expired = Tu sesión de Spotify ha caducado. Vuelve a iniciar sesión en Spotify

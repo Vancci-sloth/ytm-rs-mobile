@@ -59,5 +59,7 @@ jam-explicit-skipped = Se omitió una canción explícita añadida por { $name }
 jam-guest-added = { $name } añadió «{ $title }»
 jam-guest-queued-next = { $name } puso «{ $title }» a continuación
 jam-order-added = Como se añadieron
+jam-order-added-desc = Las canciones mantienen su orden y las nuevas van donde siempre.
 jam-order-by-listener = Por oyente
+jam-order-by-listener-desc = Las canciones de todos se turnan, una de cada persona. Las nuevas entran en los turnos a medida que se añaden.
 jam-shuffle-once = Mezclar una vez

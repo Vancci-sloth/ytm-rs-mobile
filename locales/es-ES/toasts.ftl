@@ -20,6 +20,11 @@ airplay-clock-ports-linux = su reloj usa los puertos UDP 319 y 320, que Linux re
 airplay-failed = algo salió mal
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = Se perdió el altavoz AirPlay
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = no empieza a reproducir (si está en un par estéreo o en un grupo, elige ese)
+cast-unreachable = no pudo conectar con este equipo (un cortafuegos puede estar bloqueándolo)
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = Se perdió el altavoz Chromecast
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

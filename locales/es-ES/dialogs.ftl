@@ -49,3 +49,9 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Añadir de todos modos
 dialog-skip-duplicates = Omitir duplicados
+dialog-search-playlists = Busca en tus listas
+dialog-no-credits = Esta canción no tiene créditos.
+dialog-credits-failed = No se pudieron cargar los créditos.
+dialog-picture = Imagen
+dialog-change-picture = Cambiar imagen
+dialog-remove-picture = Quitar
