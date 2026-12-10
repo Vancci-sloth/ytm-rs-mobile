@@ -1,13 +1,14 @@
 // A song in a list (`widgets::track_row`, narrow): its cover (or its number on an album),
 // title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
 // a long press opens the menu, as a right click does on the desktop.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { act, tr, usePlayer, useRatings, useRowShown, type Track } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openMenu } from './Menu';
+import { DropLine } from './rowDrag';
 import { Heart, Shape } from './Rating';
 import { fmtTime } from './time';
 
@@ -93,6 +94,12 @@ export type RowProps = {
   row?: number;
   /** While selecting, whether it's picked; a tap then picks it (`RowOpts::selected`). */
   picked?: boolean;
+  /** Its grip, where its list's rows can be dragged into another order. */
+  grip?: ReactNode;
+  /** Picked up and being carried: dimmed where it was. */
+  lifted?: boolean;
+  /** A row carried would land above it or below it. */
+  line?: 'top' | 'bottom' | null;
 };
 
 /** A downloaded song's mark (`widgets::download_mark`): a down arrow in an accent dot. */
@@ -127,7 +134,7 @@ function PickMark({ on }: { on: boolean }) {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered, row, picked }: RowProps) {
+export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line }: RowProps) {
   const t = useTheme();
   const p = usePlayer();
   const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
@@ -150,7 +157,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked }: RowPro
   // A disliked song's row dims (Settings › Song ratings › Dim disliked).
   const opacity = ratings?.dim && rating === 'dislike' ? 0.58 : 1;
   return (
-    <View style={{ height, marginBottom: 6, flexDirection: 'row', alignItems: 'center' }}>
+    <View style={{ height, marginBottom: 6, flexDirection: 'row', alignItems: 'center', opacity: lifted ? 0.35 : 1 }}>
       <Pressable
         onPress={onPress}
         onLongPress={menu}
@@ -168,7 +175,8 @@ export function SongRow({ track, onPress, album, numbered, row, picked }: RowPro
                 : 'transparent',
         })}
       />
-      <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: pad, height }}>
+      <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: grip ? 2 : pad, height }}>
+        {grip}
         {picked != null ? (
           <View pointerEvents="none">
             <PickMark on={picked} />
@@ -239,6 +247,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked }: RowPro
           <Icon glyph={I.ELLIPSIS_VERTICAL} size={18} color={c.textDim} />
         </Pressable>
       </View>
+      {line ? <DropLine edge={line} /> : null}
     </View>
   );
 }

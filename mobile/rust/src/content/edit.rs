@@ -1,7 +1,8 @@
 //! A playlist of your own changed from its More menu, as the desktop does it
 //! (`ui::dialogs`, `Action::EditPlaylist` and `Action::Collaborate`): Edit playlist with
 //! its name, description, visibility and picture, and Collaborate with its switches, its
-//! invite link and who has joined.
+//! invite link and who has joined; and a row dragged to another place in it
+//! (`Action::PlaylistMove`).
 
 use std::path::PathBuf;
 
@@ -39,9 +40,50 @@ impl Content {
         (self.logged_in && !matches!(id.as_str(), "LM" | "SE") && o.c.owned && !o.c.is_album).then_some(&o.c)
     }
 
+    /// A row of your own playlist moved, here at once and then on YouTube Music.
+    fn playlist_move(&mut self, from: usize, gap: usize, id: &str) {
+        let Some(list) = self.own_playlist().map(|c| c.id.clone()) else { return };
+        // A load that started during the drag would answer with the old order.
+        if self.lists.loading(&list) {
+            return self.toast(crate::tr!("status-playlist-loading"));
+        }
+        // A removal waiting on its Undo goes first: the row numbers are of the list without it.
+        if matches!(&self.undo, Some(super::Undo::Removal { id, .. }) if *id == list) {
+            self.settle();
+        }
+        let Some(c) = self.lists.collection_mut(&list).filter(|c| c.tracks.get(from).is_some_and(|t| t.id == id)) else { return };
+        match c.move_row(from, gap) {
+            Some((set_id, before)) => {
+                // Picked rows go by number.
+                self.sel = Default::default();
+                let move_id = self.lists.move_sent(&list);
+                self.backend.request(Req::MoveInPlaylist { playlist_id: list, move_id, set_id, before });
+            }
+            None => self.toast(crate::tr!("status-playlist-reload")),
+        }
+    }
+
+    /// YouTube Music's answer to a move: refused, the list loads again as it has it.
+    pub(super) fn playlist_moved(&mut self, id: &str, move_id: u64, ok: bool) {
+        // Not for moves of an account or channel left since.
+        if !ok && self.lists.awaiting_move(id, move_id) {
+            self.toast(crate::tr!("status-playlist-move-failed"));
+        }
+        if let Some(s) = self.lists.move_answered(id, move_id, ok) {
+            self.start_load(s);
+        }
+        self.changed();
+    }
+
     /// The playlist's More menu: Edit and Collaborate open their dialogs.
     pub(super) fn edit_act(&mut self, kind: &str, v: &Value, out: &mut Outcome) -> anyhow::Result<bool> {
         match kind {
+            // A row let go at `gap` (0 is above the first), counted in the list as it was.
+            "PlaylistMove" => {
+                let n = |k: &str| v.get(k).and_then(Value::as_u64).map(|n| n as usize);
+                let (Some(from), Some(gap)) = (n("from"), n("gap")) else { return Ok(true) };
+                self.playlist_move(from, gap, str_of(v, "id")?);
+            }
             "EditPlaylist" => {
                 if let Some(c) = self.own_playlist() {
                     self.dialog = Some(Dialog::EditPlaylist {

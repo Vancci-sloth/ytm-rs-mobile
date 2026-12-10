@@ -98,9 +98,8 @@ mobile/
    chips, Quick picks and the feed paging in; Explore and its moods; search with Show all
    paging in; albums and playlists with find and sort; artists with their releases paging
    in; Library's tabs, which ask to sign in. Still to come: the account's own (likes,
-   library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10, done),
-   dragging rows. Search's YT Music, Library and Uploads tabs came later,
-   while signed in, each asked for once picked; the search box's suggestions
+   library tabs, adding to playlists, subscribing) with sign-in (8), and Downloads (10,
+   done). Search's YT Music, Library and Uploads tabs came later, while signed in, each asked for once picked; the search box's suggestions
    (`mobile/rust/src/content/suggest.rs`), the account's past searches first, each with
    its trash button, then the songs, artists and albums the words likely mean; and a
    song menu's Song info, with its credits. Up next as the desktop's queue
@@ -120,7 +119,12 @@ mobile/
    a tap pick a row (a tick and a tint), and a bar over the list's foot does what the
    desktop's does with the picks: Add to playlist, Remove from playlist on your own, Like
    or Remove like, Add to queue, Download, Select all or none, and Done; Back ends it, as
-   Escape does)*
+   Escape does. Dragging rows came with it (`mobile/app/ui/rowDrag.tsx`): your own
+   playlist's rows, while it isn't found in or sorted, and Up next's, but in someone else's
+   jam, by a grip at each row's start, since a finger's drag elsewhere scrolls; the row
+   dims where it was, a copy follows the finger, a line shows where it lands, and the list
+   scrolls near its edges, as `row_drag.rs` does. The playlist's move goes to YouTube
+   Music as the desktop's `PlaylistMove`)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
    *(done: the core draws them itself, with the desktop's code, through OpenGL ES on a
    surface the app hands it (`mobile/rust/src/stage.rs`, `StageView`): a thread per
@@ -135,8 +139,10 @@ mobile/
    rows). A theme's cover filling the screen (`nowplaying::backdrop`) goes between two
    of the core's surfaces, the background under it and the scrim, glow and visualizer
    over it, the app drawing the cover cropped to the screen, darkened as the desktop
-   tints it and crossfading to the next song's where the theme does. Still to come: the
-   break chip's frost (it has nothing behind it on a surface of its own). The Lyrics
+   tints it and crossfading to the next song's where the theme does. The break chip
+   doesn't frost what's behind it, as Frosted glass doesn't (Settings): the lyrics are a
+   surface of their own over the background's, so the chip has nothing under it to blur
+   short of drawing the background twice, once more on the lyrics' surface. The Lyrics
    chip is off for a song without any, as the desktop's, the cover then showing alone)*
 8. **Sign-in** — Google and Spotify through an Android WebView, cookies to the core.
    *(done: the sign-in page is the service's own in a WebView of the app's

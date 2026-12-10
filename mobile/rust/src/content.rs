@@ -1682,6 +1682,7 @@ impl Content {
             Resp::ConfirmDownload { target, title, tracks, count, kept } => self.confirm_download(target, title, tracks, count, kept),
             Resp::Collaboration(c) => self.on_collaboration(c),
             Resp::Uploaded { done, failed } => self.uploaded(done, failed),
+            Resp::PlaylistMoved { id, move_id, ok } => self.playlist_moved(&id, move_id, ok),
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), Some(load), true),
@@ -2293,6 +2294,11 @@ impl Content {
             "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueClear" => self.queue_clear(play),
+            // A queued song dragged to `gap`, checked to still be the song it was.
+            "QueueMove" => {
+                let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
+                self.queue_move(n("from"), n("gap"), str_of(&v, "id")?, play);
+            }
             // Up next's Save queue to a playlist: each of its songs once, as Add to playlist.
             "SaveQueue" => {
                 let tracks = play.with(|p| p.queue.songs_once());
@@ -2770,6 +2776,7 @@ impl Content {
         let target = if c.is_album { json!({ "Album": c.id }) } else { json!({ "Playlist": c.id }) };
         let download = self.download_pill(id, &target, &c.title, &c.tracks, o.complete);
         let keep = self.keep_item(id, c.is_album);
+        let own = self.logged_in && !c.is_album && !matches!(id, "LM" | "SE") && c.owned;
         json!({
             "id": c.id,
             "isAlbum": c.is_album,
@@ -2777,7 +2784,9 @@ impl Content {
             "download": download,
             "keep": keep,
             // Your own playlist: it can be deleted (mixes and others' playlists can't).
-            "own": self.logged_in && !c.is_album && !matches!(id, "LM" | "SE") && c.owned,
+            "own": own,
+            // Its rows can be dragged into another order: not while found in or sorted.
+            "movable": own && !self.find.searching(page) && !self.find.reordered(page),
             "kind": kind.to_uppercase(),
             "title": c.title,
             "byline": c.byline(),

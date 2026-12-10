@@ -27,6 +27,22 @@ impl Content {
         self.toast(crate::tr!("status-playing-next"));
     }
 
+    /// A queued song dragged to another place (`Action::QueueMove`): `gap` is where it
+    /// goes, 0 above the first, counted in the queue as it was.
+    pub(super) fn queue_move(&mut self, from: usize, gap: usize, id: &str, play: &Play) {
+        if play.jam_guest() {
+            return self.toast(crate::tr!("jam-host-only-queue"));
+        }
+        play.with_room(|p, s| {
+            let same_row = p.queue.entries.get(from).is_some_and(|e| e.track.id == id);
+            if same_row && p.queue.move_track(from, gap) {
+                // The host's own order, which By listener would undo.
+                s.order = Order::Added;
+                p.prefetch_next();
+            }
+        });
+    }
+
     /// A song out of the queue, `i`, with an Undo (`Action::QueueRemove`).
     pub(super) fn queue_remove(&mut self, i: usize, play: &Play) {
         if play.jam_guest() {

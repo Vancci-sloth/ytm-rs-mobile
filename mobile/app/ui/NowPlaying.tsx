@@ -5,7 +5,7 @@
 // panel; the one showing, picked again, leaves the artwork alone. Swiping down closes it.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core,
 // with the Song/Video switch under the header.
-import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, usePlayer, usePlayingFrom, useShell, type NpTab, type Track } from '../core';
@@ -22,6 +22,7 @@ import { I, Icon } from './icon';
 import { openItems, openMenu } from './Menu';
 import { openPlayOn } from './PlayOn';
 import { RelatedPanel } from './Related';
+import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
@@ -128,10 +129,28 @@ function SongVideoSwitch({ picked }: { picked: boolean }) {
   );
 }
 
-const Row = memo(function Row({ track, index, current, added }: { track: Track; index: number; current: boolean; added?: string | null }) {
+const Row = memo(function Row({
+  track,
+  index,
+  current,
+  added,
+  grip,
+  lifted,
+  line,
+}: {
+  track: Track;
+  index: number;
+  current: boolean;
+  added?: string | null;
+  /** Its grip, to drag it to another place in the queue (not the song playing). */
+  grip?: ReactNode;
+  lifted?: boolean;
+  line?: 'top' | 'bottom' | null;
+}) {
   const t = useTheme();
   const artists = track.artists.map((a) => a.name).join(', ');
   return (
+    <View style={{ opacity: lifted ? 0.35 : 1 }}>
     <Pressable
       // The playing row pauses or goes on instead of starting again.
       onPress={() => player(current ? { type: 'Toggle' } : { type: 'QueueJump', index })}
@@ -142,10 +161,12 @@ const Row = memo(function Row({ track, index, current, added }: { track: Track; 
         alignItems: 'center',
         height: 56,
         paddingHorizontal: 8,
+        paddingLeft: grip ? 0 : 8,
         borderRadius: 8,
         backgroundColor: pressed || current ? t.glass(0.07) : 'transparent',
       })}
     >
+      {grip}
       <Cover thumbs={track.thumbs} side={40} radius={t.tokens.radius.thumb} />
       <View style={{ flex: 1, marginLeft: 12 }}>
         <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: current ? t.color.accent : t.color.text }]}>
@@ -158,6 +179,8 @@ const Row = memo(function Row({ track, index, current, added }: { track: Track; 
       </View>
       {track.duration ? <Text style={[t.font('regular', 13), { color: t.color.textDim, marginLeft: 8 }]}>{fmtTime(track.duration)}</Text> : null}
     </Pressable>
+    {line ? <DropLine edge={line} /> : null}
+    </View>
   );
 });
 
@@ -166,7 +189,15 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   const state = usePlayer();
   const account = useAccount();
   const list = useRef<FlatList<Track>>(null);
+  const box = useRef<ComponentRef<typeof View>>(null);
   const index = state?.index ?? null;
+  // Its songs dragged into another order by their grips, those played too, as in YouTube
+  // Music's queue; not in someone else's jam (`queue_list`, `movable`).
+  const queue = state?.queue ?? [];
+  const drag = useRowDrag({ list, box }, queue.length, 56, (from, gap) => {
+    if (queue[from]) act({ type: 'QueueMove', from, gap, id: queue[from].id });
+  });
+  const movable = !state?.jam?.guest;
   // Scrolled to the song playing when it changes.
   useEffect(() => {
     if (index != null && list.current) list.current.scrollToIndex({ index, animated: true, viewPosition: 0 });
@@ -187,15 +218,32 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       </View>
       <AutoplayCheck on={state.settings?.autoplay ?? true} />
       {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
+      <View ref={box} style={{ flex: 1 }}>
       <FlatList
       ref={list}
       data={state.queue}
+      extraData={drag.at}
       keyExtractor={(tr, i) => `${i}:${tr.id}`}
       getItemLayout={(_, i) => ({ length: 56, offset: 56 * i, index: i })}
       initialScrollIndex={index ?? 0}
       onScrollBeginDrag={onScroll}
-      renderItem={({ item, index: i }) => <Row track={item} index={i} current={i === index} added={state.added?.[i]} />}
+      scrollEnabled={drag.scrollEnabled}
+      onScroll={drag.onScroll}
+      scrollEventThrottle={16}
+      renderItem={({ item, index: i }) => (
+        <Row
+          track={item}
+          index={i}
+          current={i === index}
+          added={state.added?.[i]}
+          grip={movable && i !== index ? <Grip drag={drag} row={i} height={56} /> : movable ? <View style={{ width: 32 }} /> : undefined}
+          lifted={drag.at?.from === i}
+          line={lineAt(drag.at, i, state.queue.length)}
+        />
+      )}
       />
+      <Carried drag={drag} track={drag.at ? state.queue[drag.at.from] : undefined} height={56} />
+      </View>
     </View>
   );
 }

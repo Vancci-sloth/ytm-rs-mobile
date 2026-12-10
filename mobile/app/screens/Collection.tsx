@@ -2,7 +2,7 @@
 // which are kept as playlists: the header (cover above the text on a phone), its buttons,
 // the find box and sort, then the songs. What's kept, loaded, found and sorted is the
 // core's (mobile/rust/src/content.rs, over the desktop's lists.rs and find.rs).
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { BackHandler, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { act, tr, usePlayer, useContent, useRatings, type Link, type Page, type PlayerState, type Target, type Thumb, type Track } from '../core';
 import { useTheme } from '../theme';
@@ -13,6 +13,7 @@ import { IconButton, MorePill, Pill } from '../ui/controls';
 import { I, Icon } from '../ui/icon';
 import { openItems } from '../ui/Menu';
 import { Heart } from '../ui/Rating';
+import { Carried, Grip, lineAt, useRowDrag } from '../ui/rowDrag';
 import { GUTTER } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
 import { Linked, SongRow } from '../ui/SongRow';
@@ -44,6 +45,8 @@ export type ListData = {
   sort: { label: string; options: { key: string; label: string; on: boolean }[] };
   /** Its Select, and while selecting, the picks; null where none can be picked. */
   select: Select | null;
+  /** Your own playlist neither found in nor sorted: its rows can be dragged. */
+  movable?: boolean;
 };
 
 /** Songs picked to act on together (`Selection`): their rows, and what the bar shows. */
@@ -53,7 +56,7 @@ export type Select =
 
 /** Songs as a list shows them, found and sorted: an album's or playlist's, or a Library
  * tab's (History, Uploads). */
-export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'select' | 'complete' | 'receiving' | 'isAlbum'>;
+export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 'sort' | 'select' | 'movable' | 'complete' | 'receiving' | 'isAlbum'>;
 
 /** The list's Play: pause or go on while it's what plays; else all of it from the top, in
  * the order it's sorted (`play_pill`, `play_all`). */
@@ -305,12 +308,26 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
   const shown = d.shown ?? d.tracks.map((_, i) => i);
   const sel = d.select?.on ? d.select : null;
   const picked = sel ? new Set(sel.rows) : null;
+  const rowH = t.tokens.preset.app?.row_look?.height ?? 56;
+  // Your own playlist's rows, by their grips, as shown (`list`, `movable`); a gap past the
+  // last row on show is the end of the whole list.
+  const list = useRef<FlatList<number>>(null);
+  const box = useRef<ComponentRef<typeof View>>(null);
+  const drag = useRowDrag({ list, box }, shown.length, rowH + 6, (from, gap) => {
+    const i = shown[from];
+    if (d.tracks[i]) act({ type: 'PlaylistMove', from: i, gap: shown[gap] ?? d.tracks.length, id: d.tracks[i].id });
+  });
+  const movable = !!d.movable && !sel;
   return (
-    <View style={{ flex: 1 }}>
+    <View ref={box} style={{ flex: 1 }}>
     <ArriveGroup style={{ flex: 1 }}>
     <FlatList
+      ref={list}
       data={shown}
-      extraData={d.select}
+      extraData={[d.select, drag.at, movable]}
+      scrollEnabled={drag.scrollEnabled}
+      onScroll={drag.onScroll}
+      scrollEventThrottle={16}
       keyExtractor={(i) => `${d.tracks[i].id}-${i}`}
       ListHeaderComponent={<>{header}</>}
       ListFooterComponent={
@@ -331,6 +348,9 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
               numbered={d.isAlbum}
               row={i}
               picked={picked ? picked.has(i) : undefined}
+              grip={movable ? <Grip drag={drag} row={k} height={rowH} /> : undefined}
+              lifted={drag.at?.from === k}
+              line={lineAt(drag.at, k, shown.length)}
               onPress={() => {
                 if (picked) act({ type: 'SelectRow', row: i });
                 else if (d.shown) act({ type: 'PlayFound', tracks: d.shown.map((j) => d.tracks[j]), index: k });
@@ -341,6 +361,7 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
       )}
     />
     </ArriveGroup>
+    <Carried drag={drag} track={drag.at ? d.tracks[shown[drag.at.from]] : undefined} height={rowH} inset={GUTTER} />
     {sel ? <SelectionBar s={sel} /> : null}
     </View>
   );
