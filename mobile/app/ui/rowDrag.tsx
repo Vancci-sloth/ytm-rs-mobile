@@ -30,13 +30,20 @@ export type RowDrag = {
 export type DragRefs = { list: RefObject<FlatList<any> | null>; box: RefObject<ComponentRef<typeof View> | null> };
 
 /** A list's drag: `count` rows `rowH` apart, and `onDrop(from, gap)` once one is let go
- * somewhere new. */
-export function useRowDrag({ list, box }: DragRefs, count: number, rowH: number, onDrop: (from: number, gap: number) => void): RowDrag {
+ * somewhere new. `onCarry` hears a row carried: in a swipe's area (Now playing), the
+ * drag is the grip's, not a swipe closing it. */
+export function useRowDrag(
+  { list, box }: DragRefs,
+  count: number,
+  rowH: number,
+  onDrop: (from: number, gap: number) => void,
+  onCarry?: () => void,
+): RowDrag {
   const [at, setAt] = useState<RowDrag['at']>(null);
   const [y] = useState(() => new Animated.Value(0));
-  const opts = useRef({ count, rowH, onDrop });
+  const opts = useRef({ count, rowH, onDrop, onCarry });
   useLayoutEffect(() => {
-    opts.current = { count, rowH, onDrop };
+    opts.current = { count, rowH, onDrop, onCarry };
   });
   const s = useRef({ from: -1, gap: -1, startY: 0, lastY: 0, grab: 0, top: 0, height: 0, scroll: 0, startScroll: 0, timer: null as ReturnType<typeof setInterval> | null });
   const calls = useMemo(() => {
@@ -77,6 +84,9 @@ export function useRowDrag({ list, box }: DragRefs, count: number, rowH: number,
         update();
       },
       move: (pageY: number) => {
+        // Told as it moves, not as it's picked up: the grip takes the touch before the
+        // swipe's area hears it start, which would forget being told.
+        opts.current.onCarry?.();
         s.current.lastY = pageY;
         update();
       },

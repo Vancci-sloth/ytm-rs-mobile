@@ -194,9 +194,15 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   // Its songs dragged into another order by their grips, those played too, as in YouTube
   // Music's queue; not in someone else's jam (`queue_list`, `movable`).
   const queue = state?.queue ?? [];
-  const drag = useRowDrag({ list, box }, queue.length, 56, (from, gap) => {
-    if (queue[from]) act({ type: 'QueueMove', from, gap, id: queue[from].id });
-  });
+  const drag = useRowDrag(
+    { list, box },
+    queue.length,
+    56,
+    (from, gap) => {
+      if (queue[from]) act({ type: 'QueueMove', from, gap, id: queue[from].id });
+    },
+    onScroll,
+  );
   const movable = !state?.jam?.guest;
   // Scrolled to the song playing when it changes.
   useEffect(() => {
