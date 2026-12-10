@@ -302,8 +302,9 @@ export type MenuItem = { divider: true } | { glyph: string | null; label: string
 
 /** A song's or a card's menu, as the core lists it. */
 export const menuOf = (of: MenuOf): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
-/** Whose menu: a song's (`queued`, its place in Up next), or a card's. */
-export type MenuOf = { track: Track; album?: string | null; queued?: number } | { card: Card };
+/** Whose menu: a song's (`queued`, its place in Up next; `row`, its row on the playlist
+ * page shown; `entry`, its place in the queue, played from a playlist row), or a card's. */
+export type MenuOf = { track: Track; album?: string | null; queued?: number; row?: number; entry?: number } | { card: Card };
 
 /** Now playing's Comments panel (mobile/rust/src/comments_view.rs). */
 export type CommentRow =

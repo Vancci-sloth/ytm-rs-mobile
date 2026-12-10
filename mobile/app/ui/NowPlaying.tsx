@@ -136,7 +136,7 @@ const Row = memo(function Row({ track, index, current, added }: { track: Track; 
       // The playing row pauses or goes on instead of starting again.
       onPress={() => player(current ? { type: 'Toggle' } : { type: 'QueueJump', index })}
       // Its menu: Play next moves it up, and Remove from queue takes it out (not the one playing).
-      onLongPress={(e) => openMenu({ track, queued: current ? undefined : index }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      onLongPress={(e) => openMenu({ track, queued: current ? undefined : index, entry: index }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',

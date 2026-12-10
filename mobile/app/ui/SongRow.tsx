@@ -89,6 +89,8 @@ export type RowProps = {
   album?: string | null;
   /** Show the number (albums) instead of the cover. */
   numbered?: boolean;
+  /** Its row in the playlist shown, for the menu's Remove from playlist. */
+  row?: number;
 };
 
 /** A downloaded song's mark (`widgets::download_mark`): a down arrow in an accent dot. */
@@ -101,7 +103,7 @@ function DownloadMark() {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered }: RowProps) {
+export function SongRow({ track, onPress, album, numbered, row }: RowProps) {
   const t = useTheme();
   const p = usePlayer();
   const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
@@ -113,7 +115,7 @@ export function SongRow({ track, onPress, album, numbered }: RowProps) {
   const c = t.color;
   const artists = track.albumArtists ? '' : track.artists.map((a) => a.name).join(', ');
   const sub = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
-  const menu = (e: GestureResponderEvent) => openMenu({ track, album }, e.nativeEvent.pageX, e.nativeEvent.pageY);
+  const menu = (e: GestureResponderEvent) => openMenu({ track, album, row }, e.nativeEvent.pageX, e.nativeEvent.pageY);
   const titleColor = current ? c.accent : c.text;
   // Its rating (`ratings::row`): what's rated is the video a song version stands in for.
   const rated = track.stands_for ?? track.id;

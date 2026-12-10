@@ -700,7 +700,10 @@ pub fn menu(json: String) -> Result<String, CoreError> {
     } else {
         let t: crate::model::Track = serde_json::from_value(v.get("track").cloned().unwrap_or_default()).map_err(anyhow::Error::from)?;
         let queued = v.get("queued").and_then(|q| q.as_u64()).map(|q| q as usize);
-        content.song_menu(&t, v.get("album").and_then(|a| a.as_str()), queued)
+        let row = v.get("row").and_then(|q| q.as_u64()).map(|q| q as usize);
+        let entry = v.get("entry").and_then(|q| q.as_u64()).map(|q| q as usize);
+        let remove = content.remove_act(row, entry, &core.play);
+        content.song_menu(&t, v.get("album").and_then(|a| a.as_str()), queued, remove)
     };
     Ok(items.to_string())
 }

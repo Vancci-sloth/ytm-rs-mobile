@@ -523,6 +523,42 @@ impl Content {
         self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id, rows: taken });
     }
 
+    /// Rows out of your own playlist at once, and out of YouTube Music's once the Undo is
+    /// gone (`actions::remove_playlist_rows`).
+    fn remove_playlist_rows(&mut self, playlist: String, rows: &[usize]) {
+        let Some(c) = self.lists.collection_mut(&playlist) else { return };
+        let taken = crate::lists::taken(c, rows);
+        c.remove_rows(rows);
+        self.lists.edits.remove(&playlist, &items(&taken));
+        self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id: playlist, rows: taken });
+    }
+
+    /// Where `row` is in your own playlist as kept, unless that one waits to be deleted
+    /// (`collections::own_row_in`); signed in, and not in someone else's jam.
+    fn own_row(&self, row: &crate::player::queue::Row, play: &Play) -> Option<usize> {
+        if !self.logged_in || play.jam_guest() || matches!(&self.undo, Some(Undo::Delete { id, .. }) if *id == row.playlist) {
+            return None;
+        }
+        let c = &self.lists.get(&row.playlist)?.c;
+        if !c.owned || c.is_album {
+            return None;
+        }
+        c.set_ids.iter().position(|s| s.as_deref() == Some(row.set_id.as_str()))
+    }
+
+    /// Remove from playlist for a song's menu (`widgets::PlaylistRemove`): row `row` of
+    /// your own playlist shown, or the queue's song `entry` played from a row of yours.
+    pub(crate) fn remove_act(&self, row: Option<usize>, entry: Option<usize>, play: &Play) -> Option<Value> {
+        if let Some(i) = entry {
+            let row = play.with(|p| p.queue.entries.get(i).and_then(|e| e.row.clone()))?;
+            self.own_row(&row, play)?;
+            return Some(json!({ "type": "RemoveQueuedFromPlaylist", "playlist": row.playlist, "setId": row.set_id }));
+        }
+        let (i, id) = (row?, self.page_list()?);
+        let c = &self.lists.get(id)?.c;
+        (self.logged_in && c.owned && !c.is_album).then(|| json!({ "type": "RemoveFromPlaylist", "playlist": id, "rows": [i] }))
+    }
+
     fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track]) {
         self.lists.added(&playlist_id, tracks);
         // Kept downloaded: they're downloaded at once, as liked songs are.
@@ -2114,6 +2150,30 @@ impl Content {
             "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueClear" => self.queue_clear(play),
+            // Remove from playlist, on a row of the playlist shown (`Action::RemoveFromPlaylist`).
+            "RemoveFromPlaylist" => {
+                let playlist = str_of(&v, "playlist")?.to_owned();
+                let mut rows: Vec<usize> = of(&v, "rows")?;
+                rows.sort_unstable();
+                rows.dedup();
+                let own = self.page_list() == Some(playlist.as_str()) && self.lists.get(&playlist).is_some_and(|o| o.c.owned && !o.c.is_album);
+                if own {
+                    let c = &self.lists.get(&playlist).expect("just found").c;
+                    rows.retain(|&i| c.set_ids.get(i).is_some_and(Option::is_some));
+                    if rows.is_empty() {
+                        self.toast(crate::tr!("status-playlist-reload"));
+                    } else {
+                        self.remove_playlist_rows(playlist, &rows);
+                    }
+                }
+            }
+            // On a queued song: the row it was played from; one gone meanwhile stays gone.
+            "RemoveQueuedFromPlaylist" => {
+                let row = crate::player::queue::Row { playlist: str_of(&v, "playlist")?.to_owned(), set_id: str_of(&v, "setId")?.to_owned() };
+                if let Some(i) = self.own_row(&row, play) {
+                    self.remove_playlist_rows(row.playlist, &[i]);
+                }
+            }
             // The toast went: what its Undo could take back stands, and one that waited shows.
             "ToastGone" => {
                 self.settle();
@@ -2233,8 +2293,9 @@ impl Content {
     /// A song's menu (`widgets::song_menu`): `album`, a song card's album when the song
     /// doesn't name one.
     /// `queued`: the song's place in the queue, for Up next's rows: Play next moves it
-    /// there, and Remove from queue stands for Add to queue.
-    pub(crate) fn song_menu(&self, t: &Track, album: Option<&str>, queued: Option<usize>) -> Value {
+    /// there, and Remove from queue stands for Add to queue. `remove`: what Remove from
+    /// playlist does, for a row of your own playlist (`widgets::PlaylistRemove`).
+    pub(crate) fn song_menu(&self, t: &Track, album: Option<&str>, queued: Option<usize>, remove: Option<Value>) -> Value {
         let target = json!({ "Song": t });
         let mut items = vec![
             {
@@ -2244,6 +2305,9 @@ impl Content {
             item(Some("THUMBS_DOWN"), crate::tr!("ui-dislike-song"), json!({ "type": "Dislike", "track": t })),
             item(Some("LIST_PLUS"), crate::tr!("ui-add-playlist"), json!({ "type": "AddToPlaylist", "tracks": [t] })),
         ];
+        if let Some(act) = remove {
+            items.push(item(Some("LIST_MINUS"), crate::tr!("ui-remove-playlist"), act));
+        }
         if let Some(saved) = crate::ytm::in_library(&t.id) {
             items.push(item(Some("LIBRARY"), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, json!({ "type": "SaveToLibrary", "target": target, "save": !saved })));
         }
@@ -2280,7 +2344,7 @@ impl Content {
     /// A card's menu (`widgets::card_menu_contents`); a song card's is the song's.
     pub(crate) fn card_menu(&self, card: &Card) -> Value {
         if let Target::Song(t) = &card.target {
-            return self.song_menu(t, card.album.as_deref(), None);
+            return self.song_menu(t, card.album.as_deref(), None, None);
         }
         let target = serde_json::to_value(&card.target).unwrap_or(Value::Null);
         let list = matches!(card.target, Target::Album(_) | Target::Playlist(_));

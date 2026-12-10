@@ -244,6 +244,7 @@ export function TrackList({ d, header, footer }: { d: SongsData; header: ReactNo
             <SongRow
               track={d.tracks[i]}
               numbered={d.isAlbum}
+              row={i}
               onPress={() => {
                 if (d.shown) act({ type: 'PlayFound', tracks: d.shown.map((j) => d.tracks[j]), index: k });
                 else act({ type: 'Play', tracks: d.tracks, index: i });
