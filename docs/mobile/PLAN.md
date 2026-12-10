@@ -95,7 +95,15 @@ mobile/
    whose panel comes up while the cover shrinks beside the title; the player bar is the
    mini player only; a song's or card's menu is a sheet from the bottom; an album, a
    playlist or an artist starts with its picture under the top bar; the tabs are Home /
-   Search / Library / Listen together, Explore's shelves standing under Search's box)*
+   Search / Library / Listen together, Explore's shelves standing under Search's box.
+   The measures are that app's too, read off a phone beside ours and kept in the
+   YouTube Music theme's preset where a theme can change them: a menu is a floating
+   sheet and a question two equal pills; a Settings choice opens a dialog of radios;
+   Settings has the whole screen, its rows flat with a line between them and Material
+   switches, a row pressed anywhere; Library puts the chip picked first behind one that
+   clears it, lists in rows or in a grid of two covers, and makes a playlist from the
+   New pill; History is a page of its own under the days' headings; the lyrics start at
+   the left; and YouTube answers in the phone's language until another is picked)*
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,
    queue, with every menu action. *(done for what works signed out:
    `mobile/rust/src/content.rs` keeps what the pages load, page in and play as the

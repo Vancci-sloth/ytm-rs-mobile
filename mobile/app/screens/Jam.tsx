@@ -72,7 +72,8 @@ function Lobby({ jam }: { jam: Room }) {
   const join = () => player({ type: 'JamJoin', code, name: me });
   return (
     <View>
-      <Dim text={tr('jam-intro')} style={{ marginTop: 6 }} />
+      {/* In a flat list the words start where its rows do. */}
+      <Dim text={tr('jam-intro')} style={{ marginTop: 6, marginHorizontal: t.tokens.preset.app?.settings_flat ? 8 : 0 }} />
       <SettingsSection title={tr('jam-start')}>
         <SettingRow title={tr('jam-name')} desc={tr('jam-name-desc')}>
           <Field
