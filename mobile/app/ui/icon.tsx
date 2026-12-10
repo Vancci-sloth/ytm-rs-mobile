@@ -8,6 +8,8 @@ export const I = {
   COMPASS: '\u{e09b}',
   LIBRARY: '\u{e100}',
   USERS: '\u{e1a4}',
+  CROWN: '\u{e1d6}',
+  HEADPHONES: '\u{e0f1}',
   SETTINGS: '\u{e154}',
   VOLUME_2: '\u{e1ab}',
   CIRCLE_USER: '\u{e461}',

@@ -12,7 +12,7 @@ use crate::model::Track;
 use crate::player::{Effect, Player};
 
 use super::queue::{Entry, QueueFill};
-use super::{App, Sleep, jam, lyric_prefs, widgets};
+use super::{App, Sleep, lyric_prefs, widgets};
 
 impl App {
     /// Do `f` with the player, then what it asks of the window. Calls into the player go
@@ -31,7 +31,7 @@ impl App {
 
     /// What the player asked of the window.
     pub(super) fn player_effects(&mut self) {
-        for e in self.player.take_effects() {
+        for e in self.player.take_effects_with(&mut self.jam) {
             match e {
                 Effect::Toast(msg) => self.toast(msg),
                 Effect::ShowInMedia(shown) => self.show_in_media(&shown),
@@ -42,10 +42,18 @@ impl App {
                 }
                 Effect::RequestArt => self.request_art(),
                 Effect::RefreshLyrics(playing) => self.refresh_lyrics(playing),
-                Effect::QueueReplaced => jam::queue_replaced(self),
-                Effect::QueueCameBack => jam::queue_came_back(self),
-                Effect::OrderAsAdded => self.jam.order = jam::Order::Added,
-                Effect::JamRequest(cmd) => jam::request(self, cmd),
+                // The room's, done by the player with it (`take_effects_with`).
+                Effect::QueueReplaced | Effect::QueueCameBack | Effect::OrderAsAdded | Effect::JamRequest(_) => {}
+                Effect::RoomQueue => {
+                    self.queue_source = None;
+                    self.play_pending = None;
+                    self.queue_pending.clear();
+                }
+                Effect::ForgetQueueUndo => {
+                    if matches!(self.undo, Some(super::undo::Undo::Queue(_))) {
+                        self.undo = None;
+                    }
+                }
                 Effect::DropPendingPlay => self.drop_pending_play(),
                 Effect::ForgetQueueSource => self.queue_source = None,
                 Effect::DropSeekDrag => self.seek_drag = None,

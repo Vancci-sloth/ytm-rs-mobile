@@ -111,7 +111,11 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
     let (audio_tx, audio_rx) = crossbeam_channel::unbounded();
     let audio = crate::audio::spawn(0.8, true, crate::play_on::at_start(), audio_tx, || {});
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
-    let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(|| {}))?;
+    // What wakes the desktop's window (a Listen together room's message) wakes the loop below.
+    let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
+    let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(move || {
+        let _ = wake_tx.try_send(());
+    }))?;
     // As the desktop's window opens: Sound's settings, the quality, Song info, podcasts.
     crate::settings::apply_at_start(&audio, &backend);
     let play = crate::play::Play::new(backend.clone(), audio.clone(), &data_dir);
@@ -172,6 +176,7 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
                         }
                         Err(_) => break,
                     },
+                    recv(wake_rx) -> _ => {}
                     default(crate::play::TICK) => {}
                 }
                 core.play.tick();

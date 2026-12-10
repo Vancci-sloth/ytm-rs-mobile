@@ -64,7 +64,7 @@ export function SettingRow({ title, desc, enabled = true, lead, children }: { ti
   );
 }
 
-function Divider() {
+export function Divider() {
   const t = useTheme();
   return <View style={{ height: 1, backgroundColor: t.glassPanel(0.07) }} />;
 }

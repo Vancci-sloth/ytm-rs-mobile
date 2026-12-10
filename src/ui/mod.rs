@@ -69,7 +69,7 @@ use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
 use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
-use crate::player::{BackupPrompt, Player, Sleep, queue, shuffle};
+use crate::player::{BackupPrompt, Player, Sleep, queue};
 use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
 pub use crate::player::{Repeat, fmt_time};
@@ -1296,7 +1296,7 @@ impl App {
             Ok("art") => app.np_tab = NpTab::Art,
             _ => {}
         }
-        app.jam.name = get("jam_name").unwrap_or_default();
+        app.jam = jam::Session::named(get("jam_name").unwrap_or_default());
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
         if app.logged_in

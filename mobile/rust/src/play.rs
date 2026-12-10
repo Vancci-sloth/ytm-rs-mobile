@@ -17,6 +17,8 @@ use crate::audio::{AudioCmd, AudioEvent, AudioHandle};
 use crate::backend::{Backend, Req, Resp};
 use crate::model::{Target, Track};
 use crate::player::media::{MediaSync, Shown};
+use crate::jam::Cmd;
+use crate::player::jam::{Order, Session};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
 
 mod videos;
@@ -24,6 +26,8 @@ pub(crate) use videos::{ambient_light, animated_covers, fill as video_fill, qual
 
 pub(crate) struct Play {
     player: Mutex<Player>,
+    /// Listen together's room (the desktop's `App::jam`), locked after the player.
+    jam: Mutex<Session>,
     media: Mutex<MediaSide>,
     backend: Backend,
     audio: AudioHandle,
@@ -216,6 +220,7 @@ impl Play {
         }
         Self {
             player: Mutex::new(player),
+            jam: Mutex::new(Session::named(crate::settings::get("jam_name").unwrap_or_default())),
             // MediaSession's controllers count the position on while playing, as Windows does.
             media: Mutex::new(MediaSide { sync: MediaSync::new(true), told: None }),
             backend,
@@ -242,10 +247,20 @@ impl Play {
 
     /// Do `f` with the player, then tell the app what it asked for and how it stands now.
     pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Player) -> R) -> R {
+        self.with_room(|p, _| f(p))
+    }
+
+    /// `with`, the Listen together room too: the player plays as the room has it.
+    pub(crate) fn with_room<R>(&self, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
         let (r, effects, state, media) = {
             let mut p = self.player.lock().unwrap();
-            let r = f(&mut p);
-            let effects = p.take_effects();
+            let mut room = self.jam.lock().unwrap();
+            p.jam = room.role();
+            let r = f(&mut p, &mut room);
+            let effects = p.take_effects_with(&mut room);
+            p.jam = room.role();
+            let jam = jam_json(&room);
+            drop(room);
             if effects.iter().any(|e| matches!(e, Effect::RequestArt)) {
                 self.request_art(&p);
             }
@@ -253,6 +268,11 @@ impl Play {
                 match e {
                     Effect::ForgetQueueSource => *self.source.lock().unwrap() = None,
                     Effect::DropPendingPlay => {
+                        self.drops.fetch_add(1, Ordering::Relaxed);
+                    }
+                    // A guest's queue is the host's: what was about to play here doesn't.
+                    Effect::RoomQueue => {
+                        *self.source.lock().unwrap() = None;
                         self.drops.fetch_add(1, Ordering::Relaxed);
                     }
                     Effect::RefreshLyrics(playing) => self.refresh_lyrics(playing),
@@ -265,7 +285,7 @@ impl Play {
             let clip = p.current_id().and_then(|id| self.clip_colours(id));
             let cover = self.cover.lock().unwrap().json(clip.as_ref());
             let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
-            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio)), media)
+            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -292,6 +312,25 @@ impl Play {
         let index = |key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0) as usize;
         match kind.as_str() {
             // A list played from one of its songs (a row tapped).
+            // In someone else's room, what would change its playback goes to the host
+            // (`jam::guest_action`).
+            "PlayList" if self.jam_guest() => {
+                let (list, start) = (tracks("tracks")?, index("start"));
+                self.with_room(|p, s| p.jam_guest_play(s, list, start));
+            }
+            "PlayShuffled" if self.jam_guest() => toast(crate::tr!("jam-add-one").into()),
+            "StartRadio" if self.jam_guest() => {
+                let track = track("track")?;
+                self.with_room(|p, s| p.jam_request(s, Cmd::Add { track }));
+            }
+            "QueueJump" if self.jam_guest() => {
+                let index = index("index");
+                self.with_room(|p, s| p.jam_request(s, Cmd::Jump { index }));
+            }
+            "Seek" if self.jam_guest() => {
+                let pos = v.get("ms").and_then(Value::as_u64).unwrap_or(0);
+                self.with_room(|p, s| p.jam_request(s, Cmd::Seek { pos }));
+            }
             "PlayList" => {
                 let (list, start) = (tracks("tracks")?, index("start"));
                 if list.get(start).is_some_and(|t| self.with(|p| p.explicit_hidden(t))) {
@@ -427,6 +466,42 @@ impl Play {
                 self.told.lock().unwrap().clear();
                 self.with(|_| ());
             }
+            // Listen together's page (`jam::page`): start a room, join one, leave it.
+            "JamStart" => {
+                let name = str_arg(&v, "name");
+                self.with_room(|p, s| p.jam_start(s, None, name));
+            }
+            "JamJoin" => {
+                let (code, name) = (str_arg(&v, "code"), str_arg(&v, "name"));
+                self.with_room(|p, s| p.jam_join(s, &code, name));
+            }
+            "JamLeave" => self.with_room(Player::jam_leave),
+            // The code typed on the page: a mistake shown under it goes as it changes.
+            "JamCode" => {
+                let code = str_arg(&v, "code");
+                self.with_room(|_, s| {
+                    s.code_input = code;
+                    s.error = None;
+                });
+            }
+            // The name others see, kept for next time.
+            "JamName" => {
+                let name: String = str_arg(&v, "name").chars().take(32).collect();
+                crate::settings::put("jam_name", name.clone());
+                self.with_room(|_, s| s.name = name);
+            }
+            // The host's switches: guests may add songs, control playback.
+            "JamControl" => {
+                let (on, queue) = (v.get("control").and_then(Value::as_bool), v.get("queue").and_then(Value::as_bool));
+                self.with_room(|_, s| s.set_control(on.unwrap_or(s.control), queue.unwrap_or(s.queue)));
+            }
+            "JamOrder" => {
+                let order = if v.get("order").and_then(Value::as_str) == Some("listener") { Order::ByListener } else { Order::Added };
+                self.with_room(|p, s| p.jam_set_order(s, order));
+            }
+            "JamShuffleOnce" => self.with_room(Player::jam_shuffle_once),
+            // The app put the room's link or code on the clipboard.
+            "JamCopied" => toast(if v.get("link").and_then(Value::as_bool).unwrap_or(false) { crate::tr!("status-link-copied") } else { crate::tr!("jam-code-copied") }.into()),
             other => anyhow::bail!("unknown player command {other}"),
         }
         Ok(())
@@ -699,6 +774,10 @@ impl Play {
     pub(crate) fn tick(&self) {
         let now = self.started.elapsed().as_secs_f64();
         let logged_in = self.backend.is_logged_in();
+        // Listen together: what the room sent, and the host's playback sent to it.
+        if self.jam.lock().unwrap().active() {
+            self.with_room(Player::jam_tick);
+        }
         self.with(|p| {
             p.sync_sleep(Instant::now());
             p.sync_staged();
@@ -736,12 +815,65 @@ impl Play {
         }
     }
 
+    /// In a room someone else hosts: what would change its playback goes to the host.
+    pub(crate) fn jam_guest(&self) -> bool {
+        self.jam.lock().unwrap().guest()
+    }
+
+    /// Hosting a room.
+    pub(crate) fn jam_host(&self) -> bool {
+        self.jam.lock().unwrap().is_host()
+    }
+
     /// Now playing opened or closed: the Song/Video switch is looked into while it's open.
     pub(crate) fn set_np_open(&self, open: bool) {
         if self.np_open.swap(open, Ordering::Relaxed) != open {
             self.with(|_| ());
         }
     }
+}
+
+/// A string argument of a command (empty without it).
+fn str_arg(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+/// Listen together's room, for its page: the code, who's in it, what guests may do.
+fn jam_json(s: &Session) -> Value {
+    let code = s.conn.as_ref().map(|c| c.code.clone());
+    let status = if !s.active() {
+        None
+    } else if !s.welcomed {
+        Some(crate::tr!("jam-connecting"))
+    } else if s.reconnecting {
+        Some(crate::tr!("jam-reconnecting"))
+    } else {
+        None
+    };
+    let members: Vec<Value> = s
+        .members
+        .iter()
+        .map(|m| {
+            let you = if m.id == s.you { " (you)" } else { "" };
+            json!({ "name": format!("{}{you}", m.name), "host": m.id == s.host })
+        })
+        .collect();
+    json!({
+        "active": s.active(),
+        "host": s.is_host(),
+        "guest": s.guest(),
+        "link": code.as_deref().map(crate::jam::share_link),
+        "code": code,
+        "status": status,
+        "control": s.control,
+        "queue": s.queue,
+        "order": if s.order == Order::ByListener { "listener" } else { "added" },
+        "members": members,
+        "people": crate::tr!("jam-listening-count", count = s.members.len()),
+        "name": s.name,
+        "codeInput": s.code_input,
+        "error": s.error,
+    })
 }
 
 /// A toast, as the player's own (`Effect::Toast`).
@@ -778,7 +910,7 @@ fn video_json(p: &mut Player, np_open: bool, height: Option<u32>) -> Value {
 }
 
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value) -> String {
+fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -786,9 +918,20 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
         None => Value::Null,
     };
     let queue: Vec<&Track> = p.queue.entries.iter().map(|e| &e.track).collect();
+    // A jam's songs say who added them, and Smart shuffle's say so (`queue_list`).
+    let added: Vec<Option<String>> = p
+        .queue
+        .entries
+        .iter()
+        .map(|e| match e.jam.as_ref().and_then(|j| j.by.as_deref()) {
+            Some(name) => Some(crate::tr!("player-added-by", name = name)),
+            None => p.queue.is_mixed(&e.track.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
+        })
+        .collect();
     json!({
         "type": "State",
         "queue": queue,
+        "added": added,
         "index": p.queue.index,
         "generation": p.generation,
         "playing": p.playing(),
@@ -810,6 +953,8 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
         "video": video,
         // Now playing's "Play on" button (`play_on::button`).
         "playOn": play_on,
+        // Listen together's room (`jam_json`).
+        "jam": jam,
     })
     .to_string()
 }
@@ -830,6 +975,8 @@ fn effect_json(e: Effect) -> Option<String> {
         | Effect::QueueCameBack
         | Effect::OrderAsAdded
         | Effect::JamRequest(_)
+        | Effect::RoomQueue
+        | Effect::ForgetQueueUndo
         | Effect::DropPendingPlay
         | Effect::ForgetQueueSource
         | Effect::DropSeekDrag

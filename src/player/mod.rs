@@ -5,6 +5,7 @@
 //! the same; what it needs of the interface around it (a toast, the system's media
 //! controls, lyrics for the song now playing) it asks for as [`Effect`]s.
 
+pub mod jam;
 pub mod media;
 mod playback;
 pub mod queue;
@@ -91,6 +92,11 @@ pub enum Effect {
     OrderAsAdded,
     /// Jam guest: the host is asked to do this instead.
     JamRequest(crate::jam::Cmd),
+    /// Jam guest: the queue is the host's now. The album or playlist it was started
+    /// from, and whatever was about to play or go in the queue here, are forgotten.
+    RoomQueue,
+    /// Jam: an undo of the queue from before would bring back songs no one added now.
+    ForgetQueueUndo,
     /// Whatever was about to play (a playlist's first page, a link being looked up) doesn't:
     /// something else does.
     DropPendingPlay,

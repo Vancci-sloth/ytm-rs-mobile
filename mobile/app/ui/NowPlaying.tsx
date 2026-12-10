@@ -15,6 +15,7 @@ import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
 import { BAR_H } from './Bar';
 import { CommentsPanel } from './Comments';
+import { IconButton } from './controls';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
 import { openItems } from './Menu';
@@ -125,8 +126,9 @@ function SongVideoSwitch({ picked }: { picked: boolean }) {
   );
 }
 
-const Row = memo(function Row({ track, index, current }: { track: Track; index: number; current: boolean }) {
+const Row = memo(function Row({ track, index, current, added }: { track: Track; index: number; current: boolean; added?: string | null }) {
   const t = useTheme();
+  const artists = track.artists.map((a) => a.name).join(', ');
   return (
     <Pressable
       onPress={() => player({ type: 'QueueJump', index })}
@@ -145,7 +147,8 @@ const Row = memo(function Row({ track, index, current }: { track: Track; index: 
           {track.title}
         </Text>
         <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim }]}>
-          {track.artists.map((a) => a.name).join(', ')}
+          {/* Who added it first: in a narrow queue the end of the line is cut off. */}
+          {added ? (artists ? `${added} • ${artists}` : added) : artists}
         </Text>
       </View>
       {track.duration ? <Text style={[t.font('regular', 13), { color: t.color.textDim, marginLeft: 8 }]}>{fmtTime(track.duration)}</Text> : null}
@@ -165,15 +168,29 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   if (!state || state.queue.length === 0)
     return <Text style={[t.font('regular', 14), { color: t.color.textDim, textAlign: 'center', marginTop: 24 }]}>{tr('ui-empty-queue')}</Text>;
   return (
-    <FlatList
+    <View style={{ flex: 1 }}>
+      {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
+      <FlatList
       ref={list}
       data={state.queue}
       keyExtractor={(tr, i) => `${i}:${tr.id}`}
       getItemLayout={(_, i) => ({ length: 56, offset: 56 * i, index: i })}
       initialScrollIndex={index ?? 0}
       onScrollBeginDrag={onScroll}
-      renderItem={({ item, index: i }) => <Row track={item} index={i} current={i === index} />}
-    />
+      renderItem={({ item, index: i }) => <Row track={item} index={i} current={i === index} added={state.added?.[i]} />}
+      />
+    </View>
+  );
+}
+
+/** Hosting a jam, above the queue (`jam::order_row`): how it's kept in order, and Shuffle once. */
+function JamOrder({ order }: { order: 'added' | 'listener' }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingBottom: 6 }}>
+      <Chip label={tr('jam-order-added')} on={order === 'added'} onPress={() => player({ type: 'JamOrder', order: 'added' })} />
+      <Chip label={tr('jam-order-by-listener')} on={order === 'listener'} onPress={() => player({ type: 'JamOrder', order: 'listener' })} />
+      <IconButton glyph={I.SHUFFLE} size={14} label={tr('jam-shuffle-once')} onPress={() => player({ type: 'JamShuffleOnce' })} />
+    </View>
   );
 }
 

@@ -4,7 +4,7 @@
 // for it.
 import { Image, Pressable, Text, View } from 'react-native';
 import { Triangle } from './shapes';
-import { go, openSettings, shell, tr, useAccount, useShell, type Page } from '../core';
+import { go, openSettings, shell, tr, useAccount, useShell } from '../core';
 import { useTheme } from '../theme';
 import { css, lerpColor, parse } from '../theme/color';
 import { I, Icon } from './icon';
@@ -21,12 +21,6 @@ function Logo() {
       </View>
     </View>
   );
-}
-
-/** The name of a page that doesn't show its own yet (the content pages draw theirs, as
- * the desktop's `page_title`; Listen together comes with milestone 10). */
-function pageTitle(page: Page): string {
-  return page.kind === 'Jam' ? tr('nav-listen-together') : '';
 }
 
 function Button({ glyph, label, onPress }: { glyph: string; label: string; onPress(): void }) {
@@ -83,7 +77,8 @@ export function TopBar() {
   const page = frame.page;
   const logo = t.tokens.preset.app.top_bar ?? {};
   const back = frame.settingsOpen || frame.canGoBack;
-  const title = frame.settingsOpen ? frame.settingsTitle : pageTitle(page);
+  // The pages draw their own title, as the desktop's `page_title`.
+  const title = frame.settingsOpen ? frame.settingsTitle : '';
   return (
     <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
       {back ? <Button glyph={I.CHEVRON_LEFT} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 8 }} />}

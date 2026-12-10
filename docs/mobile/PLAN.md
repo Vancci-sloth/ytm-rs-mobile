@@ -57,7 +57,9 @@ mobile/
   videos, where long tracks were left, the session and the sleep timer. What it needs
   of an interface (a toast, the media controls, lyrics for the song now playing) it
   asks for as `player::Effect`s, which the desktop window does and the phone gets as
-  events. Undo, Listen together sync and scrobbling (spec §9) are still in `src/ui/`.
+  events. Listen together's room is `src/player/jam.rs`: the host sending its playback,
+  guests following it and asking it for what they'd change, By listener's turns. Undo
+  is still in `src/ui/`.
 - **Looks come from the same data.** Themes are resolved from the same presets
   (`assets/themes/presets`), translations from the same `locales/`, fonts from the same
   files in `assets/`.
@@ -188,7 +190,14 @@ mobile/
     that looks for speakers (holding Wi-Fi's multicast lock while it's on, which Android
     needs for their answers), the speakers with their kind, connecting and why one
     failed, and the note while looking. A phone has one way out of its own, so there's
-    no list of sound cards. Groups of speakers aren't there, as on the desktop)*
+    no list of sound cards. Groups of speakers aren't there, as on the desktop.
+    Listen together (`mobile/app/screens/Jam.tsx` over the room in
+    `src/player/jam.rs`, kept beside the player in `mobile/rust/src/play.rs`): its page
+    with the name others see, Start and joining with a code; in a room its code and link
+    to copy, the host's switches for what guests may do, Leave or End, and who's in it.
+    A guest's taps that would change the room's playback go to the host, as the
+    desktop's do; the host's queue says who added each song, with As added, By listener
+    and Shuffle once above it. Links that open the app into a room aren't there yet)*
 
 ## Building
 

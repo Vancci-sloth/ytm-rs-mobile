@@ -152,11 +152,11 @@ impl Player {
         self.audio.status.playing.load(Ordering::Relaxed)
     }
 
-    fn request_art(&mut self) {
+    pub(super) fn request_art(&mut self) {
         self.effects.push(Effect::RequestArt);
     }
 
-    fn show_in_media(&mut self, shown: &Track) {
+    pub(super) fn show_in_media(&mut self, shown: &Track) {
         self.effects.push(Effect::ShowInMedia(shown.clone()));
     }
 

@@ -1,6 +1,6 @@
 // The page shown, by the frame's page (mobile/rust/src/shell.rs). What each shows is the
-// core's (mobile/rust/src/content.rs); Listen together comes with its milestone
-// (docs/mobile/PLAN.md), and is its frame until then. Settings is its own screen (screens/Settings.tsx), the Spotify transfer too (screens/Transfer.tsx).
+// core's (mobile/rust/src/content.rs), Listen together's the player's room
+// (screens/Jam.tsx). Settings is its own screen (screens/Settings.tsx), the Spotify transfer too (screens/Transfer.tsx).
 import { Fragment } from 'react';
 import { RefreshControl, ScrollView } from 'react-native';
 import { go, useShell, type Page } from '../core';
@@ -8,6 +8,7 @@ import { useTheme } from '../theme';
 import { Artist } from './Artist';
 import { Collection } from './Collection';
 import { Explore, Home, Mood } from './Home';
+import { Jam } from './Jam';
 import { Library } from './Library';
 import { Search } from './Search';
 import { Settings } from './Settings';
@@ -51,6 +52,8 @@ function pageOf(page: Page) {
       return <Library tab={page.id} />;
     case 'Transfer':
       return <Transfer />;
+    case 'Jam':
+      return <Jam />;
     default:
       return <Empty page={page} />;
   }

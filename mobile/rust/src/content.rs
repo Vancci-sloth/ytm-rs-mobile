@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::api::{Event, emit};
 use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, PlaylistChange, Req, Resp, SearchResults, SearchSection, UnlikeVersions, compact};
 use crate::find::{ListFind, Sort, sort_options};
+use crate::jam::Cmd;
 use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start, Taken, Unliked};
 use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, shelf_title};
 use crate::nav::{LibTab, Page};
@@ -216,6 +217,21 @@ fn of<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> anyhow::Result<T>
 /// A search: signed out for one a transfer's Search button opened (`App::search_req`).
 fn search_req(q: &str) -> Req {
     if crate::transfer_view::signed_out(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }
+}
+
+/// A guest's song for the host (`jam::guest_action`): a song opened, its radio or mix,
+/// or Add to queue add it to the room's queue; Play next puts it next.
+fn guest_song(v: &Value) -> Option<Cmd> {
+    let kind = v.get("type")?.as_str()?;
+    let track: Track = match kind {
+        "Open" => match serde_json::from_value(v.get("target")?.clone()).ok()? {
+            Target::Song(t) => t,
+            _ => return None,
+        },
+        "Radio" | "Mix" | "Enqueue" | "PlayNext" => serde_json::from_value(v.get("track")?.clone()).ok()?,
+        _ => return None,
+    };
+    Some(if kind == "PlayNext" { Cmd::Next { track } } else { Cmd::Add { track } })
 }
 
 fn toast(text: impl Into<String>) {
@@ -1672,7 +1688,21 @@ impl Content {
             self.changed();
             return Ok(out);
         }
+        if play.jam_guest()
+            && let Some(cmd) = guest_song(&v)
+        {
+            play.with_room(|p, s| p.jam_request(s, cmd));
+            return Ok(out);
+        }
         match str_of(&v, "type")? {
+            // In someone else's room, what would change its playback goes to the host
+            // instead (`jam::guest_action`).
+            "Play" | "PlayFound" if play.jam_guest() => {
+                let tracks: Vec<Track> = of(&v, "tracks")?;
+                let i = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                play.with_room(|p, s| p.jam_guest_play(s, tracks, i));
+            }
+            "Shuffle" | "PlayCollection" | "QueueCollection" if play.jam_guest() => toast(crate::tr!("jam-add-one")),
             // A row: the list from it. The song playing pauses or goes on instead.
             kind @ ("Play" | "PlayFound") => {
                 let tracks: Vec<Track> = of(&v, "tracks")?;
@@ -1741,6 +1771,17 @@ impl Content {
             }
             "Open" => match of::<Target>(&v, "target")? {
                 Target::Song(t) if hidden(&t) => {}
+                // Hosting a room, a song tapped plays now and what people queued stays after it.
+                Target::Song(t) if play.jam_host() => {
+                    if play.with(|p| p.current_id() != Some(t.id.as_str())) {
+                        play.with_room(|p, s| {
+                            let entry = s.host_entry(t, false);
+                            p.queue.play_now(entry);
+                            p.jam_reorder(s);
+                            p.play_current();
+                        });
+                    }
+                }
                 // Autoplay off: the song plays on its own (#648).
                 Target::Song(t) if !play.with(|p| p.settings.autoplay) => {
                     if play.with(|p| p.current_id() != Some(t.id.as_str())) {
@@ -1774,7 +1815,11 @@ impl Content {
             "PlayNext" => {
                 let t: Track = of(&v, "track")?;
                 if !hidden(&t) {
-                    let start = play.with(|p| p.queue.play_next(t));
+                    let start = play.with_room(|p, s| {
+                        let start = p.queue.play_next(s.host_entry(t, true));
+                        p.jam_reorder(s);
+                        start
+                    });
                     toast(crate::tr!("status-playing-next"));
                     play.with(|p| if start { p.play_current() } else { p.prefetch_next() });
                 }
@@ -1782,7 +1827,11 @@ impl Content {
             "Enqueue" => {
                 let t: Track = of(&v, "track")?;
                 if !hidden(&t) {
-                    let start = play.with(|p| p.queue.enqueue(t));
+                    let start = play.with_room(|p, s| {
+                        let start = p.queue.enqueue(s.host_entry(t, false));
+                        p.jam_reorder(s);
+                        start
+                    });
                     toast(crate::tr!("status-added-queue"));
                     if start {
                         play.with(|p| p.play_current());
@@ -2373,11 +2422,16 @@ fn account_cache(backend: &Backend) -> PathBuf {
 /// they start (`actions::queue_tracks`).
 fn queue_tracks(play: &Play, tracks: Vec<Track>, next: bool) {
     let hidden = play.hide_explicit();
-    let tracks: Vec<Entry> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).map(Entry::from).collect();
+    let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
     if tracks.is_empty() {
         return;
     }
-    let start = play.with(|p| p.queue.add_many(tracks, next));
+    let start = play.with_room(|p, s| {
+        let entries: Vec<Entry> = tracks.into_iter().enumerate().map(|(i, t)| s.host_entry(t, next && i == 0)).collect();
+        let start = p.queue.add_many(entries, next);
+        p.jam_reorder(s);
+        start
+    });
     toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
     play.with(|p| {
         if start {

@@ -54,6 +54,30 @@ export type PlayerState = {
   video?: { shown: string | null; picked: boolean; switch: boolean; height: number | null; quality: number; animatedCovers: boolean; fill: boolean };
   /** Now playing's "Play on" button: the speakers' kind, lit while the music goes to them. */
   playOn?: { glyph: string; lit: boolean; label: string };
+  /** Each queue row's note: who added it to a jam, or Smart shuffle's. */
+  added?: (string | null)[];
+  /** Listen together's room. */
+  jam?: Jam;
+};
+
+/** Listen together's room (mobile/rust/src/play.rs, `jam_json`): the code, who's in it,
+ * what guests may do; the name and code typed on its page. */
+export type Jam = {
+  active: boolean;
+  host: boolean;
+  guest: boolean;
+  code: string | null;
+  link: string | null;
+  /** Connecting, or reconnecting. */
+  status: string | null;
+  control: boolean;
+  queue: boolean;
+  order: 'added' | 'listener';
+  members: { name: string; host: boolean }[];
+  people: string;
+  name: string;
+  codeInput: string;
+  error: string | null;
 };
 
 /** `nav::Page`, as the core writes it. */
