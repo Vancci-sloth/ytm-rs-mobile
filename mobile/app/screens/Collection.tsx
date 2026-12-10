@@ -444,17 +444,19 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
 }
 
 export function Collection({ page }: { page: Page }) {
+  const t = useTheme();
   const view = useContent<ListData>(page);
   const { width, height } = useWindowDimensions();
   const insets = useInsets();
   const d = view.data;
   // The top bar takes the title once the one under the cover has gone under it.
   const at = Math.min(width, Math.max(240, height * 0.55)) - insets.top - TOP_H;
+  // Its ⋮ lists what the list is now: told again as the list changes, without the bar
+  // forgetting how far the page has scrolled, which leaving the page does.
   useEffect(() => {
     if (d) setTopHero({ title: d.title, at, more: moreOf(d) });
-    return () => setTopHero(null);
-    // The ⋮ lists what the list is now.
   }, [d, at]);
+  useEffect(() => () => setTopHero(null), []);
   if (!d)
     return (
       <View style={{ paddingHorizontal: GUTTER, paddingTop: insets.top + TOP_H }}>
@@ -463,7 +465,15 @@ export function Collection({ page }: { page: Page }) {
     );
   return (
     <View style={{ flex: 1 }}>
-      <TrackList hero d={d} header={<Header d={d} />} footer={d.complete && !d.tracks.length ? <Note text={tr('nav-empty')} top={20} /> : null} />
+      <TrackList hero d={d} header={<Header d={d} />} footer={
+          d.complete && !d.tracks.length ? (
+            <Note text={tr('nav-empty')} top={20} />
+          ) : d.isAlbum && d.complete && d.stats ? (
+            // How many songs and how long, under an album's last one (YouTube Music's).
+            <Text style={[t.font('regular', 14), { color: t.color.textDim, textAlign: 'center', marginTop: 24, marginBottom: 8 }]}>{d.stats}</Text>
+          ) : null
+        }
+      />
       <FloatingPlay d={d} from={at + 190} />
     </View>
   );

@@ -10,7 +10,7 @@ import YtmCore from './modules/ytm-core';
 import { PageView } from './screens/Pages';
 import { ThemeProvider, useTheme } from './theme';
 import { curve, easeBack, easeOut, useLinear } from './ui/anim';
-import { Backdrop } from './ui/Backdrop';
+import { Backdrop, PageGlow } from './ui/Backdrop';
 import { Bar, BAR_H } from './ui/Bar';
 import { AccountLayer } from './ui/Account';
 import { DialogLayer } from './ui/Dialogs';
@@ -97,6 +97,8 @@ function Frame() {
       {/* Nothing drawn under Now playing once it's all the way up; the page keeps where it was. */}
       <View style={{ flex: 1, display: npUp ? 'none' : 'flex' }}>
         <Backdrop light={t.light} />
+        {/* Home glows in the playing song's colour at its top. */}
+        {frame.page.kind === 'Home' && !frame.settingsOpen ? <PageGlow /> : null}
         <View style={{ flex: 1, paddingBottom: TAB_H + insets.bottom + barRoom }}>
           {/* A page with a picture at its top (an album, an artist) starts at the top of
               the screen, the bar over it; searching has its box for a bar; the rest start

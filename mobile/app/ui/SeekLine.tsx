@@ -36,9 +36,11 @@ export function SeekLine({
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
   const h = useAnimBool(drag != null, t.dur(0.15));
-  const px = chrome.progress_px ?? 3;
-  const lip = roomy ? ROOMY : LIP;
-  const below = roomy ? ROOMY : BELOW;
+  const thin = chrome.progress_px ?? 3;
+  // Now playing's line is at least 4 points thick, as YouTube Music's, about the same middle.
+  const px = roomy ? Math.max(4, thin) : thin;
+  const lip = roomy ? ROOMY - (px - thin) / 2 : LIP;
+  const below = roomy ? ROOMY - (px - thin) / 2 : BELOW;
   const shown = drag ?? pos;
   const frac = total > 0 ? Math.min(1, Math.max(0, shown / total)) : 0;
   const at = (x: number) => (Math.min(width, Math.max(0, x)) / Math.max(width, 1)) * total;

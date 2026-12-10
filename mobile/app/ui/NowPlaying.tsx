@@ -330,7 +330,7 @@ function Controls({ onTake }: { onTake(): void }) {
       {/* As YouTube Music places them: shuffle and repeat at the edges, previous and next
           nearer the play disc than to them. */}
       <View style={{ height: TRANSPORT_H, marginHorizontal: 4 - PADX, flexDirection: 'row', alignItems: 'center' }}>
-        <Transport glyph={M.SHUFFLE} size={24} label={tr('ui-shuffle')} dot={!!state?.shuffled} onPress={() => player({ type: 'ToggleShuffle' })} />
+        <Transport glyph={M.SHUFFLE} size={30} label={tr('ui-shuffle')} dot={!!state?.shuffled} onPress={() => player({ type: 'ToggleShuffle' })} />
         <View style={{ flex: 26 }} />
         <Transport glyph={M.PREVIOUS} size={48} label={tr('ui-previous')} onPress={() => player({ type: 'Prev' })} />
         <View style={{ flex: 38 }} />
@@ -345,7 +345,7 @@ function Controls({ onTake }: { onTake(): void }) {
         <View style={{ flex: 38 }} />
         <Transport glyph={M.NEXT} size={48} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />
         <View style={{ flex: 26 }} />
-        <Transport glyph={state?.repeat === 'one' ? M.REPEAT_ONE : M.REPEAT} size={24} label={tr('ui-repeat')} dot={!!state && state.repeat !== 'off'} onPress={() => player({ type: 'Repeat' })} />
+        <Transport glyph={state?.repeat === 'one' ? M.REPEAT_ONE : M.REPEAT} size={28} label={tr('ui-repeat')} dot={!!state && state.repeat !== 'off'} onPress={() => player({ type: 'Repeat' })} />
       </View>
     </View>
   );

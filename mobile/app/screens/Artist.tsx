@@ -61,7 +61,7 @@ function Hero({ a }: { a: ArtistData }) {
       {/* The wash goes on under the picture, into the page's own background. */}
       <LinearGradient pointerEvents="none" colors={[wash(1), wash(0)]} style={{ position: 'absolute', left: -GUTTER, right: -GUTTER, top: h, height: 150 }} />
       {/* The name ends 26 points over the banner's foot, what it has under it. */}
-      <View style={{ marginTop: -26, transform: [{ translateY: 0 }] }}>
+      <View style={{ marginTop: -26 }}>
         <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.6} style={[t.font('bold', 36), { color: t.color.text, position: 'absolute', left: 0, right: 0, bottom: '100%' }]}>
           {a.name}
         </Text>
@@ -120,8 +120,9 @@ export function Artist({ id }: { id: string }) {
   useEffect(() => {
     // Its ⋮ is the artist's own menu, as a card of them has.
     if (a) setTopHero({ title: a.name, at, more: (x, y) => openMenu({ card: { title: a.name, subtitle: a.subscribers ?? '', thumbs: a.banner ? [a.banner] : [], target: { Artist: a.id }, round: true, links: [] } }, x, y) });
-    return () => setTopHero(null);
   }, [a, at]);
+  // Leaving the page gives the bar back; the page changing under it doesn't.
+  useEffect(() => () => setTopHero(null), []);
   if (!a)
     return (
       <PageScroll>

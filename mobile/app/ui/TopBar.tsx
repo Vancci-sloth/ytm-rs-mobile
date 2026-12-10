@@ -33,6 +33,8 @@ export function setTopHero(h: Hero | null) {
 }
 /** How far the page under the bar has scrolled. */
 export const topHeroScroll = (y: number) => heroY.setValue(y);
+/** The same, to animate by. */
+export const topScrollY: Animated.Value = heroY;
 /** Whether the page under the bar has scrolled past `y`: its big Play has left the screen,
  * and one floats in its place. */
 export function useScrolledPast(y: number) {

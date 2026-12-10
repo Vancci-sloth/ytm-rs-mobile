@@ -50,18 +50,25 @@ export function Home() {
   const card = useCardWidth();
   const h = view.data;
   return (
-    <PageScroll onNearEnd={() => h?.more && !h.loadingMore && act({ type: 'HomeMore' })}>
-      {h?.chips.length ? (
-        <ArriveGroup style={{ paddingTop: 13, paddingBottom: 13 }}>
-          <ChipRow>
-            {h.chips.map((c, i) => (
-              <Arrive key={c.title} seq={i} rise={6}>
-                <Chip label={c.title} selected={c.selected} onPress={() => act({ type: 'HomeChip', params: c.selected ? null : c.params })} />
-              </Arrive>
-            ))}
-          </ChipRow>
-        </ArriveGroup>
-      ) : null}
+    <PageScroll
+      onNearEnd={() => h?.more && !h.loadingMore && act({ type: 'HomeMore' })}
+      // The chips stay under the bar as the shelves scroll, as YouTube Music's.
+      pinned={
+        h?.chips.length ? (
+          <ArriveGroup style={{ paddingTop: 13, paddingBottom: 13 }}>
+            <ChipRow>
+              {h.chips.map((c, i) => (
+                <Arrive key={c.title} seq={i} rise={6}>
+                  <Chip label={c.title} selected={c.selected} onPress={() => act({ type: 'HomeChip', params: c.selected ? null : c.params })} />
+                </Arrive>
+              ))}
+            </ChipRow>
+          </ArriveGroup>
+        ) : (
+          <View />
+        )
+      }
+    >
       {!h || h.skeleton ? (
         <Placeholder state={view.state} rows={3} card={card} />
       ) : (

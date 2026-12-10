@@ -1,8 +1,8 @@
 // What every content page shares (`pages.rs:21-196`): one vertical scroll with the page's
 // margins, pulled down to reload as its tab tapped again does; the title; the skeleton
 // while there's nothing to show, the retry when it couldn't load, and the offline page.
-import { useRef, type ReactNode } from 'react';
-import { RefreshControl, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent } from 'react-native';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Animated, RefreshControl, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent } from 'react-native';
 import { act, go, tr, useInsets, type PageState } from '../core';
 import { useTheme } from '../theme';
 import { PageScrollProvider, usePageScroll } from '../ui/arrive';
@@ -10,15 +10,34 @@ import { Pill } from '../ui/controls';
 import { I } from '../ui/icon';
 import { GUTTER } from '../ui/Shelf';
 import { Skeleton } from '../ui/skeleton';
-import { TOP_H, topHeroScroll } from '../ui/TopBar';
+import { TOP_H, topHeroScroll, topScrollY } from '../ui/TopBar';
+
+/** What stays at the top of a page as it scrolls (Home's chips): clear over the page's
+ * glow, then the page's colour with a line under it once something scrolls beneath. */
+function Pinned({ children }: { children: ReactNode }) {
+  const t = useTheme();
+  const under = topScrollY.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' });
+  return (
+    <View style={{ marginHorizontal: -GUTTER, paddingHorizontal: GUTTER }}>
+      <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: t.color.bg, opacity: under }} />
+      {children}
+      <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1, backgroundColor: t.glass(0.12), opacity: under }} />
+    </View>
+  );
+}
 
 /** A page's scroll: `onNearEnd` when its end is less than 700 points away (Home's more).
  * `hero`: the page starts with a picture under the top bar, which is told how far it
- * has scrolled. */
-export function PageScroll({ children, onNearEnd, hero }: { children: ReactNode; onNearEnd?(): void; hero?: boolean }) {
+ * has scrolled. `pinned`: what stays at the page's top as the rest scrolls under it. */
+export function PageScroll({ children, onNearEnd, hero, pinned }: { children: ReactNode; onNearEnd?(): void; hero?: boolean; pinned?: ReactNode }) {
   const t = useTheme();
   const insets = useInsets();
   const { scroll, onScroll, onLayout } = usePageScroll();
+  // The frame is told how far a page with something pinned has scrolled, as a hero's is,
+  // and that it's back at its top once the page has gone.
+  const told = hero || pinned != null;
+  const pins = pinned != null;
+  useEffect(() => (pins ? () => topHeroScroll(0) : undefined), [pins]);
   const near = (e: { nativeEvent: NativeScrollEvent }) => {
     const n = e.nativeEvent;
     if (onNearEnd && n.contentSize.height - (n.contentOffset.y + n.layoutMeasurement.height) < 700) onNearEnd();
@@ -29,10 +48,11 @@ export function PageScroll({ children, onNearEnd, hero }: { children: ReactNode;
       onScroll={(e) => {
         onScroll(e);
         near(e);
-        if (hero) topHeroScroll(e.nativeEvent.contentOffset.y);
+        if (told) topHeroScroll(e.nativeEvent.contentOffset.y);
       }}
       onContentSizeChange={() => onNearEnd && scroll.h > 0 && onNearEnd()}
-      scrollEventThrottle={hero ? 16 : 32}
+      scrollEventThrottle={told ? 16 : 32}
+      stickyHeaderIndices={pinned != null ? [0] : undefined}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}
@@ -40,6 +60,7 @@ export function PageScroll({ children, onNearEnd, hero }: { children: ReactNode;
         <RefreshControl refreshing={false} progressViewOffset={hero ? insets.top + TOP_H : 0} onRefresh={() => act({ type: 'Refresh' })} colors={[t.color.accent]} progressBackgroundColor={t.color.menuSolid} />
       }
     >
+      {pinned != null ? <Pinned>{pinned}</Pinned> : null}
       <PageScrollProvider scroll={scroll}>{children}</PageScrollProvider>
     </ScrollView>
   );
