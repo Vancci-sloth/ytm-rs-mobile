@@ -482,7 +482,7 @@ settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었
 settings-background = 배경
 settings-about-background-credit = Kawarp 포트, MIT © Better Lyrics
 settings-fonts-and-icons = 글꼴 및 아이콘
-settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans(SIL OFL 1.1) • Lucide(ISC)
+settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans(SIL OFL 1.1) • Lucide(ISC) • Material Symbols (Apache 2.0)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = 현재까지 다운로드 { $shown }회
 settings-counting-downloads = 다운로드 횟수를 계산하는 중…

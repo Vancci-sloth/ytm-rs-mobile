@@ -485,7 +485,7 @@ settings-about-themes-credit = 改编自Better Lyrics主题商店；每张卡都
 settings-background = 背景
 settings-about-background-credit = Kawarp 的端口，麻省理工学院 © Better Lyrics
 settings-fonts-and-icons = 字体和图标
-settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
+settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = 截至目前已下载 { $shown } 次
 settings-counting-downloads = 正在计算下载量...

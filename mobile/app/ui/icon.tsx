@@ -56,12 +56,230 @@ export const I = {
   PIN_OFF: '\u{e2b6}',
 } as const;
 
+/** Google's Material Symbols, rounded (Apache-2.0), by their codepoints: the icons of a
+ * theme that asks for them (`app.icon_set`), which YouTube Music draws filled for what's
+ * on and outlined otherwise. The two fonts hold these glyphs only. */
+export const M = {
+  HOME: '\u{e9b2}',
+  SEARCH: '\u{ef7a}',
+  BOOKMARK: '\u{e8e7}',
+  BOOKMARK_BORDER: '\u{e8e7}',
+  BOOKMARK_ADDED: '\u{e599}',
+  GROUP: '\u{ea21}',
+  CAST: '\u{e307}',
+  CAST_CONNECTED: '\u{e308}',
+  MORE_VERT: '\u{e5d4}',
+  PLAY: '\u{e037}',
+  PAUSE: '\u{e034}',
+  NEXT: '\u{e044}',
+  PREVIOUS: '\u{e045}',
+  SHUFFLE: '\u{e043}',
+  REPEAT: '\u{e040}',
+  REPEAT_ONE: '\u{e041}',
+  THUMB_UP: '\u{f577}',
+  THUMB_DOWN: '\u{f578}',
+  DOWN: '\u{e313}',
+  UP: '\u{e316}',
+  RIGHT: '\u{e5cc}',
+  LEFT: '\u{e5cb}',
+  BACK: '\u{e5c4}',
+  FORWARD: '\u{e5c8}',
+  CLOSE: '\u{e5cd}',
+  HEADPHONES: '\u{f01f}',
+  VIDEO: '\u{f06a}',
+  PLAYLIST_ADD: '\u{e03b}',
+  PLAYLIST_ADDED: '\u{e065}',
+  PLAYLIST_REMOVE: '\u{eb80}',
+  DOWNLOAD: '\u{f090}',
+  DOWNLOAD_DONE: '\u{f091}',
+  SHARE: '\u{e15e}',
+  RADIO: '\u{e51e}',
+  COMMENT: '\u{e0c9}',
+  LYRICS: '\u{e244}',
+  LIBRARY_ADD: '\u{e8e7}',
+  LIBRARY_ADDED: '\u{e599}',
+  DRAG: '\u{e25d}',
+  PERSON: '\u{f0d3}',
+  ACCOUNT: '\u{f20b}',
+  ACCOUNT_BOX: '\u{e851}',
+  HISTORY: '\u{e8b3}',
+  NORTH_WEST: '\u{f1e2}',
+  MIC: '\u{e31d}',
+  SORT: '\u{e164}',
+  CHECK: '\u{e668}',
+  ADD: '\u{e145}',
+  QUEUE_MUSIC: '\u{e03d}',
+  PLAYLIST_PLAY: '\u{e05f}',
+  PLAY_NEXT: '\u{e066}',
+  ADD_TO_QUEUE: '\u{e16d}',
+  FULLSCREEN: '\u{e5d0}',
+  FULLSCREEN_EXIT: '\u{e5d1}',
+  OPEN_FULL: '\u{f1ce}',
+  PIP: '\u{e8aa}',
+  EDIT: '\u{f097}',
+  DELETE: '\u{e92e}',
+  ALBUM: '\u{e019}',
+  ARTIST: '\u{e01a}',
+  CREDITS: '\u{f233}',
+  PIN: '\u{f027}',
+  PIN_OFF: '\u{e6f9}',
+  SETTINGS: '\u{e8b8}',
+  HELP: '\u{e8fd}',
+  GRID: '\u{e9b0}',
+  LIST: '\u{e8ef}',
+  EXPAND: '\u{e5cf}',
+  COLLAPSE: '\u{e5ce}',
+  NOTIFICATIONS: '\u{e7f5}',
+  MUSIC_NOTE: '\u{e405}',
+  EQUALIZER: '\u{e1b8}',
+  TRENDING: '\u{e8e5}',
+  MOOD: '\u{ea22}',
+  NEW_RELEASES: '\u{ef76}',
+  PODCASTS: '\u{f048}',
+  EXPLORE: '\u{e87a}',
+  LIBRARY: '\u{e030}',
+  CROWN: '\u{ecb3}',
+  VOLUME: '\u{e050}',
+  FAVORITE: '\u{e87e}',
+  LOGOUT: '\u{e9ba}',
+  LOGIN: '\u{ea77}',
+  LINK: '\u{e250}',
+  COPY: '\u{e14d}',
+  UPLOAD: '\u{f09b}',
+  FOLDER: '\u{e2c8}',
+  INFO: '\u{e88e}',
+  TUNE: '\u{e429}',
+  PALETTE: '\u{e40a}',
+  TIMER: '\u{e425}',
+  REFRESH: '\u{e5d5}',
+  CANCEL: '\u{e888}',
+  ERROR: '\u{f8b6}',
+  OPEN_IN_NEW: '\u{e89e}',
+  SPEED: '\u{e9e4}',
+  SLEEP: '\u{f159}',
+  DEVICES: '\u{e326}',
+  QR: '\u{ef6b}',
+  MORE_HORIZ: '\u{e5d3}',
+  MENU: '\u{e5d2}',
+  FILTER: '\u{e152}',
+  SYNC: '\u{e627}',
+  LOCK: '\u{e899}',
+  STAR: '\u{f09a}',
+  VISIBILITY: '\u{e8f4}',
+  BLOCK: '\u{f08c}',
+  FLAG: '\u{f0c6}',
+  PERSON_ADD: '\u{ea4d}',
+  REMOVE: '\u{e15b}',
+  DROP_DOWN: '\u{e5c5}',
+  LANGUAGE: '\u{ea07}',
+  IMAGE: '\u{e3f4}',
+  SWAP: '\u{e8d5}',
+  SPEAKER: '\u{e32d}',
+  STOP: '\u{e047}',
+} as const;
+
+/** The Lucide glyphs' Material Symbols, for a theme that draws those. */
+const SYMBOL_OF: Record<string, string> = {
+  [I.HOUSE]: M.HOME,
+  [I.COMPASS]: M.EXPLORE,
+  [I.LIBRARY]: M.LIBRARY,
+  [I.USERS]: M.GROUP,
+  [I.CROWN]: M.CROWN,
+  [I.HEADPHONES]: M.HEADPHONES,
+  [I.SETTINGS]: M.SETTINGS,
+  [I.VOLUME_2]: M.VOLUME,
+  [I.CIRCLE_USER]: M.ACCOUNT,
+  [I.USER]: M.PERSON,
+  [I.SEARCH]: M.SEARCH,
+  [I.HISTORY]: M.HISTORY,
+  [I.X]: M.CLOSE,
+  [I.CHEVRON_LEFT]: M.BACK,
+  [I.CHEVRON_RIGHT]: M.RIGHT,
+  [I.CHEVRON_UP]: M.UP,
+  [I.CHEVRON_DOWN]: M.DOWN,
+  [I.SHUFFLE]: M.SHUFFLE,
+  [I.SKIP_BACK]: M.PREVIOUS,
+  [I.SKIP_FORWARD]: M.NEXT,
+  [I.REPEAT]: M.REPEAT,
+  [I.REPEAT_1]: M.REPEAT_ONE,
+  [I.PLAY]: M.PLAY,
+  [I.PAUSE]: M.PAUSE,
+  [I.LIST_MUSIC]: M.QUEUE_MUSIC,
+  [I.MIC_VOCAL]: M.LYRICS,
+  [I.HEART]: M.FAVORITE,
+  [I.MUSIC]: M.MUSIC_NOTE,
+  [I.ELLIPSIS_VERTICAL]: M.MORE_VERT,
+  [I.THUMBS_DOWN]: M.THUMB_DOWN,
+  [I.THUMBS_UP]: M.THUMB_UP,
+  [I.TRASH_2]: M.DELETE,
+  [I.LIST_PLUS]: M.PLAYLIST_ADD,
+  [I.LIST_MINUS]: M.PLAYLIST_REMOVE,
+  [I.LIST_CHECKS]: M.PLAYLIST_ADDED,
+  [I.RADIO]: M.RADIO,
+  [I.DISC_3]: M.ALBUM,
+  [I.CHECK]: M.CHECK,
+  [I.EXPAND]: M.FULLSCREEN,
+  [I.SHRINK]: M.FULLSCREEN_EXIT,
+  [I.PICTURE_IN_PICTURE]: M.PIP,
+  [I.MAXIMIZE_2]: M.OPEN_FULL,
+  [I.UPLOAD]: M.UPLOAD,
+  [I.LOG_OUT]: M.LOGOUT,
+  [I.LINK]: M.LINK,
+  [I.COPY]: M.COPY,
+  [I.DOWNLOAD]: M.DOWNLOAD,
+  [I.FOLDER_OPEN]: M.FOLDER,
+  [I.PIN]: M.PIN,
+  [I.PIN_OFF]: M.PIN_OFF,
+};
+/** And back: the frame's and the player's icons in a theme that draws Lucide. */
+const LUCIDE_OF: Record<string, string> = Object.fromEntries(Object.entries(SYMBOL_OF).map(([lucide, symbol]) => [symbol, lucide]));
+/** Symbols with no outline to speak of: drawn filled wherever they stand in for Lucide's. */
+const SOLID = new Set<string>([M.PLAY, M.PAUSE, M.NEXT, M.PREVIOUS]);
+
+/** A Lucide glyph's Material Symbol, if it has one. */
+export const symbolFor = (lucide: string | null | undefined): string | null => (lucide ? (SYMBOL_OF[lucide] ?? null) : null);
+
+/** Whether the theme draws Material Symbols. */
+const useSymbols = () => useTheme().tokens.preset.app?.icon_set === 'material';
+
+/** A Material Symbol `size` points across: `filled`, or its outline. A theme that draws
+ * Lucide gets that glyph where there is one. */
+export function MIcon({ glyph, size, color, filled, style }: { glyph: string; size: number; color?: string; filled?: boolean; style?: StyleProp<TextStyle> }) {
+  const t = useTheme();
+  const lucide = useSymbols() ? undefined : LUCIDE_OF[glyph];
+  return (
+    <Text
+      allowFontScaling={false}
+      style={[
+        {
+          fontFamily: lucide ? t.tokens.font.icons || 'lucide' : filled ? 'MaterialSymbolsRounded-Filled' : 'MaterialSymbolsRounded-Regular',
+          fontSize: lucide ? size * 0.84 : size,
+          lineHeight: size,
+          width: size,
+          height: size,
+          includeFontPadding: false,
+          textAlign: 'center',
+          color: color ?? t.color.text,
+          // The share arrow is the reply arrow, turned round.
+          transform: glyph === M.SHARE && !lucide ? [{ scaleX: -1 }] : undefined,
+        },
+        style,
+      ]}
+    >
+      {lucide ?? glyph}
+    </Text>
+  );
+}
+
 /** A glyph by the name the core gives it (a menu row's), as `theme::icon` names it. */
 export const glyphOf = (name: string | null | undefined): string | null => (name ? ((I as Record<string, string>)[name] ?? null) : null);
 
 /** A glyph `size` points tall, in the text colour unless told. */
 export function Icon({ glyph, size, color, style }: { glyph: string; size: number; color?: string; style?: StyleProp<TextStyle> }) {
   const t = useTheme();
+  // A theme of Material Symbols draws them for Lucide's too.
+  const symbol = t.tokens.preset.app?.icon_set === 'material' ? SYMBOL_OF[glyph] : undefined;
+  if (symbol) return <MIcon glyph={symbol} size={size * 1.15} color={color} filled={SOLID.has(symbol)} style={style} />;
   return (
     <Text
       allowFontScaling={false}

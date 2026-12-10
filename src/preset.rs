@@ -1492,6 +1492,9 @@ pub struct AppStyle {
     pub top_songs_cols: u32,
     /// The theme's own icons, by name: home, explore, library, previous, next, up_next, lyrics, song, video.
     pub icons: std::collections::HashMap<String, VectorIcon>,
+    /// The icon font on a phone: Lucide, or "material" for Google's Material Symbols
+    /// (rounded), outlined and filled for what's on.
+    pub icon_set: String,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -1976,6 +1979,7 @@ impl Default for AppStyle {
             queue_look: QueueLook::default(),
             top_songs_cols: 1,
             icons: Default::default(),
+            icon_set: String::new(),
         }
     }
 }

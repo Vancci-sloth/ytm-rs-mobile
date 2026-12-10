@@ -359,6 +359,9 @@ class YtmCoreModule : Module() {
       val view = activity?.window?.decorView
       if (view != null && view !== watched) {
         watched = view
+        // The app paints under a three-button navigation bar itself (its tab bar runs to
+        // the edge): without the system's veil over it.
+        if (android.os.Build.VERSION.SDK_INT >= 29) activity.runOnUiThread { activity.window.isNavigationBarContrastEnforced = false }
         view.viewTreeObserver.addOnGlobalLayoutListener {
           val now = insetsOf(view)
           if (now != lastInsets) {

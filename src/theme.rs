@@ -1155,7 +1155,12 @@ pub const FACE_FILES: &[(&str, [&str; 5])] = &[
 /// in ems as egui lays it out (ascent to descent, plus line gap).
 #[cfg_attr(not(ytm_mobile), allow(dead_code))]
 pub fn bundled_face(name: &str) -> (&'static str, [&'static str; 6], f32) {
-    let key = lyric_key(&effective_font(name)).unwrap_or("inter");
+    let name = effective_font(name);
+    // The phone's own font, drawn by the platform: no file of ours, Roboto's line height.
+    if name.eq_ignore_ascii_case("system") {
+        return ("system", [""; 6], 1.35);
+    }
+    let key = lyric_key(&name).unwrap_or("inter");
     let files = FACE_FILES.iter().find(|(k, _)| *k == key).map_or(FACE_FILES[0].1, |(_, f)| *f);
     let regular = if key == "inter" { INTER[0] } else { LYRIC_FONTS.iter().find(|(k, _)| *k == key).map_or(INTER[0], |(_, w)| w[0]) };
     let line = em_metrics(regular, 0).map_or(1.21, |(_, h)| h);
@@ -1185,6 +1190,7 @@ fn face_files_are_the_bundled_faces() {
     assert_eq!((key, files[5]), ("figtree", "Figtree-ExtraBold"));
     assert!((line - 1.2).abs() < 0.005, "{line}");
     assert_eq!(bundled_face("Segoe UI Variable").0, "inter");
+    assert_eq!(bundled_face("System").0, "system");
 }
 
 // ------------------------------------------------------------------ font setting

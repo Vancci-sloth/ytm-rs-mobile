@@ -2,26 +2,36 @@
   "id": "youtube-music",
   "name": "YouTube Music",
   "creators": ["ytm-rs"],
-  "blurb": "YouTube Music's own look: black pages with a glow in the cover's colour, a flat player bar and small corners.",
+  "blurb": "YouTube Music's own look: black pages, a flat grey player bar, rounded icons and the phone's own font.",
   "source": "ytm-rs",
-  "accent": "#ff0033",
-  "background": { "mode": "accent_gradient", "solid": "#030303", "scrim": 0.2 },
-  "lyrics": {
-    "rem": 16,
-    "opacity_transition": { "secs": 0.195 },
-    "blur_transition": { "secs": 0.35 }
-  },
-  "cover": { "radius": 8, "shadow": 0.4, "shadow_blur": 40 },
+  "accent": "#ffffff",
+  "background": { "mode": "accent_gradient", "solid": "#000000", "scrim": 0.2 },
+  "lyrics": { "rem": 16, "opacity_transition": { "secs": 0.195 }, "blur_transition": { "secs": 0.35 } },
+  "cover": { "radius": 11, "shadow": 0.4, "shadow_blur": 40 },
   "now_playing": { "title_align": "left", "title_px": 24, "artist_px": 16 },
-  "chrome": { "bar_height": 72, "bar_radius": 0, "bar_margin": [0, 0] },
+  "chrome": {
+    "bar_height": 72,
+    "bar_radius": 0,
+    "bar_margin": [0, 0],
+    "bar_color": "#1d1d1d",
+    "bar_title_weight": "regular",
+    "thumb_radius": 2,
+    "progress_px": 2,
+    "progress_track": 0.0
+  },
   "app": {
-    "page_bg": "accent",
+    "font": "system",
+    "icon_set": "material",
+    "page_bg": "solid",
     "sidebar": "solid",
-    "bar_alpha": 0.92,
+    "bar_alpha": 1.0,
     "card_radius": 4,
-    "thumb_radius": 3,
+    "thumb_radius": 2,
     "panel_radius": 12,
     "search_radius": 24,
-    "text_dim": "#aaaaaa"
+    "chip_radius": 8,
+    "chip_look": { "weight": "regular" },
+    "heading_px": 20,
+    "text_dim": "#b3b3b3"
   }
 }

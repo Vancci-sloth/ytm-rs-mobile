@@ -90,11 +90,14 @@ export type Theme = {
 };
 
 const toCss = (c: Color) => css(c);
+const SYSTEM_WEIGHT: Record<Weight, TextStyle['fontWeight']> = { light: '300', regular: '400', medium: '500', semibold: '600', bold: '700', extrabold: '800' };
 
 /** `face` at `weight`, as egui lays it out: the slot's file, its line height. */
 function faceStyle(face: Face, weight: Weight, size: number, allBold: boolean, ui: boolean): TextStyle {
   // A theme drawing all its text bold (`app.all_bold`) does so for the interface only.
   const w = ui && allBold && weight !== 'extrabold' ? 'bold' : weight;
+  // The phone's own font (a theme that asks for "system"): Android's, at the weight.
+  if (face.key === 'system') return { fontSize: size, lineHeight: Math.round(size * face.lineHeight), fontWeight: SYSTEM_WEIGHT[w], includeFontPadding: false };
   return {
     fontFamily: face.faces[SLOT[w]],
     fontSize: size,
@@ -106,7 +109,10 @@ function faceStyle(face: Face, weight: Weight, size: number, allBold: boolean, u
 }
 
 function makeTheme(tokens: LookTokens, light: boolean, choose: Theme['choose']): Theme {
-  const color = light ? tokens.light : tokens.dark;
+  const mode = light ? tokens.light : tokens.dark;
+  // A theme with flat pages: what's drawn over them (a bar filling in, a picture's wash) is
+  // the pages' own colour, not the app's.
+  const color = tokens.preset.app?.page_bg === 'solid' && mode.page ? { ...mode, bg: mode.page } : mode;
   const glass = tokens.glass;
   const menuRadius = tokens.radius.menu;
   const { speed, fade, animSpeed } = tokens.motion;

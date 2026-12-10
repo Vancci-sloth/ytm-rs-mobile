@@ -485,7 +485,7 @@ settings-about-themes-credit = Better Lyrics थीम स्टोर से �
 settings-background = पृष्ठभूमि
 settings-about-background-credit = Kawarp का एक बंदरगाह, एमआईटी © Better Lyrics
 settings-fonts-and-icons = फ़ॉन्ट और चिह्न
-settings-about-fonts-credit = Inter, DM Sans, Google सैन्स फ्लेक्स, Figtree, Instrument Sans (एसआईएल ओएफएल 1.1) • ल्यूसाइड (आईएससी)
+settings-about-fonts-credit = Inter, DM Sans, Google सैन्स फ्लेक्स, Figtree, Instrument Sans (एसआईएल ओएफएल 1.1) • ल्यूसाइड (आईएससी) • Material Symbols (Apache 2.0)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = अब तक { $shown } डाउनलोड
 settings-counting-downloads = डाउनलोड की गिनती हो रही है...
