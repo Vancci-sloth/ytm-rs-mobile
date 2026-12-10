@@ -4660,6 +4660,9 @@ fn settings_value(value: Option<&str>) -> Option<String> {
 }
 
 fn settings_frame() -> egui::Frame {
+    if crate::preset::active().app.settings_flat {
+        return egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6));
+    }
     egui::Frame::new()
         .fill(theme::glass_panel(0.06))
         .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.05)))
@@ -4789,10 +4792,12 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let accent = tl.color.map_or(accent, |[r, g, b]| Color32::from_rgb(r, g, b));
     let fade = if ui.is_enabled() { 1.0 } else { 0.4 };
-    let off = theme::glass(0.16 + 0.06 * h);
+    let off = theme::glass(tl.track_alpha.unwrap_or(0.16) + 0.06 * h);
     let off = if tl.outline { Color32::TRANSPARENT } else { off };
-    ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::lerp_color(off, accent, t), fade));
+    let on_track = tl.track_alpha.map_or(accent, |a| theme::with_alpha(accent, a));
+    ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::lerp_color(off, on_track, t), fade));
     if tl.outline && t < 1.0 {
         let line = match tl.off_outline {
             Some([px, a]) => egui::Stroke::new(px, theme::with_alpha(if theme::light() { Color32::BLACK } else { Color32::WHITE }, a * (1.0 - t) * fade)),
@@ -4809,8 +4814,15 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
     // On a pale accent a white knob would vanish into its track.
     let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
-    let on_knob = if pale { Color32::from_gray(24) } else { Color32::WHITE };
-    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
+    let on_knob = if tl.track_alpha.is_some() {
+        accent
+    } else if pale {
+        Color32::from_gray(24)
+    } else {
+        Color32::WHITE
+    };
+    let off_knob = if tl.track_alpha.is_some() { Color32::from_gray(236) } else { Color32::WHITE };
+    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { off_knob } else { on_knob }, fade));
     resp
 }
 

@@ -6,7 +6,18 @@
   "source": "ytm-rs",
   "accent": "#ffffff",
   "background": { "mode": "accent_gradient", "solid": "#000000", "scrim": 0.2 },
-  "lyrics": { "rem": 16, "opacity_transition": { "secs": 0.195 }, "blur_transition": { "secs": 0.35 } },
+  "lyrics": {
+    "rem": 16,
+    "font_rem": [[0, 1.5], [700, 3.0]],
+    "line_padding_rem": 1.0,
+    "padding_inline": [8.75, 8.75],
+    "portrait_left": true,
+    "dim_alpha": 0.4,
+    "rest_scale": 1.0,
+    "wobble": false,
+    "opacity_transition": { "secs": 0.195 },
+    "blur_transition": { "secs": 0.35 }
+  },
   "cover": { "radius": 11, "shadow": 0.4, "shadow_blur": 40 },
   "now_playing": { "title_align": "left", "title_px": 24, "artist_px": 16 },
   "chrome": {
@@ -32,6 +43,10 @@
     "chip_radius": 8,
     "chip_look": { "weight": "regular" },
     "heading_px": 20,
-    "text_dim": "#b3b3b3"
+    "text_dim": "#b3b3b3",
+    "menu_color": "#212121",
+    "row_look": { "radius": 0, "current": 0.1 },
+    "toggle_look": { "size": [34, 14], "knob": 20, "color": [62, 166, 255], "track_alpha": 0.3 },
+    "settings_flat": true
   }
 }

@@ -350,6 +350,9 @@ pub struct LyricStyle {
     pub line_padding_rem: f32,
     /// `.blyrics-container { padding-inline: start end }`, px.
     pub padding_inline: [f32; 2],
+    /// A portrait view (a phone, a tall window) starts its lines at the left in place of
+    /// centring them.
+    pub portrait_left: bool,
     /// Where the active line sits, a fraction down the view.
     pub anchor: f32,
     pub fill: Fill,
@@ -590,6 +593,7 @@ impl Default for LyricStyle {
             letter_spacing_em: 0.0,
             line_padding_rem: 2.0,
             padding_inline: [0.0, 0.0],
+            portrait_left: false,
             anchor: 0.37,
             fill: Fill::Sweep,
             dim_alpha: 0.3,
@@ -1429,6 +1433,8 @@ pub struct AppStyle {
     pub top_bar: TopBarLook,
     pub toast_look: ToastLook,
     pub toggle_look: ToggleLook,
+    /// Settings' rows lie on the page with a line between them, not in a card.
+    pub settings_flat: bool,
     /// Scrollbars: `[width px, white alpha]`.
     pub scrollbar: Option<[f32; 2]>,
     /// Section headings: px and weight, and the strapline's opacity.
@@ -1900,6 +1906,11 @@ pub struct ToggleLook {
     pub on_outline: bool,
     /// Off's outline: `[px, white alpha]`, in place of a thin line in the dim colour.
     pub off_outline: Option<[f32; 2]>,
+    /// On's colour in place of the accent, `[r, g, b]`.
+    pub color: Option<[u8; 3]>,
+    /// A Material switch, its knob taller than its track: on, the knob is the colour and
+    /// the track this much of it; off, the track is this much white under a pale knob.
+    pub track_alpha: Option<f32>,
 }
 
 impl Default for AppStyle {
@@ -1943,6 +1954,7 @@ impl Default for AppStyle {
             top_bar: TopBarLook::default(),
             toast_look: ToastLook::default(),
             toggle_look: ToggleLook::default(),
+            settings_flat: false,
             scrollbar: None,
             heading_px: 24.0,
             heading_weight: Weight::Bold,
