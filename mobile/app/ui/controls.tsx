@@ -5,7 +5,7 @@ import { useTheme } from '../theme';
 import { I, Icon, MIcon } from './icon';
 
 /** Text that reads on `hex` (`theme::on_fill`). */
-function onFill(hex: string): string {
+export function onFill(hex: string): string {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex);
   if (!m) return '#ffffff';
   const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);

@@ -1,27 +1,31 @@
-// The dialogs over the pages (`dialogs::show_dialog`), as the core keeps them: Add to
-// playlist, its playlists ticked where the song already is; New playlist; and a question
-// to confirm (`dialogs::confirm`: Clear cache); Song info, with the song's credits as
-// they come; Edit playlist and Collaborate, from your own playlist's More menu. Each tick
-// applies at once, so Add to playlist has only Done; Back or a tap outside closes any of
-// them.
-import { useEffect, useState } from 'react';
+// The dialogs over the pages (`dialogs::show_dialog`), as the core keeps them, drawn as
+// YouTube Music's: Add to playlist is a sheet up from the foot, its playlists marked where
+// the song already is; the rest stand in the middle with outlined fields and two pills.
+// New playlist; a question to confirm (`dialogs::confirm`: Clear cache); Song info, with
+// the song's credits as they come; Edit playlist and Collaborate, from your own playlist's
+// More menu. Each mark applies at once, so Add to playlist has only Done; Back or a tap
+// outside closes any of them.
+import { useEffect, useState, type ReactNode } from 'react';
 import { BackHandler, Image, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
-import { act, tr, useDialog, type Collaborate as CollabView, type Credit, type PickRow, type Thumb } from '../core';
+import { act, tr, useDialog, useInsets, type Collaborate as CollabView, type Credit, type PickRow, type Thumb } from '../core';
 import { useTheme } from '../theme';
-import { Pill } from './controls';
+import { onFill } from './controls';
 import { Cover } from './Cover';
-import { I, Icon } from './icon';
+import { M, MIcon } from './icon';
 import { Toggle } from './settingControls';
+import { BottomSheet, useKeyboard } from './Sheet';
 
 const close = () => act({ type: 'CloseDialog' });
-const TITLES = { PickPlaylist: 'ui-add-playlist', SongInfo: 'ui-song-info', NewPlaylist: 'ui-new-playlist', EditPlaylist: 'dialog-edit-playlist', Collaborate: 'ui-collaborate' } as const;
+const TITLES = { SongInfo: 'ui-song-info', NewPlaylist: 'ui-new-playlist', EditPlaylist: 'dialog-edit-playlist', Collaborate: 'ui-collaborate' } as const;
 
 export function DialogLayer() {
   const t = useTheme();
   const [query, setQuery] = useState('');
   const d = useDialog(query);
   const { width } = useWindowDimensions();
+  const insets = useInsets();
+  const keys = useKeyboard();
   const open = d != null;
   // Closed: the next one's search starts empty.
   const [wasOpen, setWasOpen] = useState(open);
@@ -40,17 +44,15 @@ export function DialogLayer() {
   }, [open]);
 
   if (!d) return null;
+  if (d.kind === 'PickPlaylist') return <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />;
   return (
-    <View style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}>
-      <Pressable style={{ position: 'absolute', inset: 0, backgroundColor: t.shade(0.55) }} onPress={close} />
-      <View style={{ width: Math.min(440, width - 48), borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, paddingLeft: 26, paddingRight: 26, paddingTop: 24, paddingBottom: 22, elevation: 16 }}>
-        <Text style={[t.font('bold', 22), { color: t.color.text, marginBottom: d.kind === 'Confirm' ? 10 : 18 }]}>
-          {d.kind === 'Confirm' ? d.title : tr(TITLES[d.kind])}
-        </Text>
+    // In the middle of what the status bar and the keyboard leave.
+    <View style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center', paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, keys) }}>
+      <Pressable style={{ position: 'absolute', inset: 0, backgroundColor: t.shade(0.6) }} onPress={close} />
+      <View style={{ width: Math.min(440, width - 64), borderRadius: 28, backgroundColor: t.color.menuSolid, padding: 24, elevation: 16 }}>
+        <Text style={[t.font('bold', 20), { color: t.color.text, lineHeight: 27, marginBottom: d.kind === 'Confirm' ? 12 : 20 }]}>{d.kind === 'Confirm' ? d.title : tr(TITLES[d.kind])}</Text>
         {d.kind === 'SongInfo' ? (
           <SongInfo title={d.title} artists={d.artists} duration={d.duration} credits={d.credits} />
-        ) : d.kind === 'PickPlaylist' ? (
-          <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />
         ) : d.kind === 'Confirm' ? (
           <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} danger={d.danger !== false} middle={d.middle} />
         ) : d.kind === 'EditPlaylist' ? (
@@ -65,46 +67,107 @@ export function DialogLayer() {
   );
 }
 
-function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty: boolean; query: string; setQuery(q: string): void }) {
+/** A dialog's answer: a pill 36 tall, outlined, or filled for the one that goes ahead (red
+ * where that can't be taken back). */
+function Btn({ label, name, glyph, kind, disabled, wide, grow, onPress }: { label: string; name?: string; glyph?: string; kind?: 'primary' | 'danger' | 'soft'; disabled?: boolean; wide?: boolean; grow?: boolean; onPress(): void }) {
   const t = useTheme();
-  const { height } = useWindowDimensions();
-  // As tall as the list, up to 340, leaving room for the rest of the dialog.
-  const tall = Math.min(340, Math.max(120, height - 300));
+  const accent = !!t.tokens.preset.app?.controls?.accent_primary;
   return (
-    <>
-      <Row glyph={I.LIST_PLUS} label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist' })} />
-      <View style={{ height: 1, backgroundColor: t.glass(0.08), marginVertical: 6 }} />
-      <View style={{ height: 38, borderRadius: 19, backgroundColor: t.glass(0.09), flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-        <Icon glyph={I.SEARCH} size={15} color={t.color.textDim} style={{ marginLeft: 12, width: 15 }} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder={tr('dialog-search-playlists')}
-          placeholderTextColor={t.color.textFaint}
-          selectionColor={t.color.accent}
-          style={[t.font('regular', 14), { flex: 1, color: t.color.text, marginLeft: 9, paddingVertical: 0 }]}
-        />
-        {query ? (
-          <Pressable accessibilityLabel={tr('settings-clear')} onPress={() => setQuery('')} hitSlop={6} style={({ pressed }) => ({ width: 26, height: 26, borderRadius: 13, marginRight: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}>
-            <Icon glyph={I.X} size={14} color={t.color.textDim} />
-          </Pressable>
-        ) : null}
-      </View>
-      <ScrollView style={{ maxHeight: tall }} keyboardShouldPersistTaps="handled">
-        {rows.map((r) => (
-          <Row key={r.id} thumbs={r} label={r.title} tick={r.tick} onPress={() => act({ type: 'PickPlaylist', id: r.id })} />
-        ))}
-      </ScrollView>
-      {empty ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 10 }]}>{tr('nav-no-results')}</Text> : null}
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 18 }}>
-        <Pill label={tr('ui-done')} primary onPress={close} />
-      </View>
-    </>
+    <Pressable accessibilityRole="button" accessibilityLabel={name ?? label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} hitSlop={4} style={wide ? { alignSelf: 'stretch' } : grow ? { flex: 1 } : undefined}>
+      {({ pressed }) => {
+        // Not yet: the fill fades, what it says stays.
+        const fill = kind === 'danger' ? (pressed ? 'rgb(236,56,72)' : 'rgb(214,40,57)') : kind === 'soft' ? t.glass(pressed ? 0.16 : 0.1) : kind !== 'primary' ? (pressed ? t.glass(0.1) : 'transparent') : disabled ? t.glass(0.3) : accent ? t.color.accent : t.light ? t.color.text : 'rgb(241,241,241)';
+        const fg = kind === 'danger' ? '#ffffff' : kind !== 'primary' ? t.color.text : accent ? onFill(t.color.accent) : t.light ? t.color.bg : 'rgb(15,15,15)';
+        return (
+          <View
+            style={{
+              height: 36,
+              borderRadius: 18,
+              paddingHorizontal: 16,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: fill,
+              borderWidth: kind ? 0 : 1,
+              borderColor: t.glass(0.2),
+              opacity: kind && pressed ? 0.85 : 1,
+            }}
+          >
+            {glyph ? <MIcon glyph={glyph} size={18} color={fg} style={{ marginRight: 8 }} /> : null}
+            <Text numberOfLines={1} style={[t.font('regular', 14), { color: fg }]}>
+              {label}
+            </Text>
+          </View>
+        );
+      }}
+    </Pressable>
   );
 }
 
-/** A row of the dialog, 52 tall: a cover or a glyph, the label, and a tick box. */
-function Row({ thumbs, glyph, label, tick, onPress }: { thumbs?: Pick<PickRow, 'thumbs'>; glyph?: string; label: string; tick?: PickRow['tick']; onPress(): void }) {
+/** A dialog's answers, at its right. */
+function Answers({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
+  return <View style={{ flexDirection: 'row', flexWrap: wrap ? 'wrap' : 'nowrap', justifyContent: 'flex-end', marginTop: 24, columnGap: 8, rowGap: 8 }}>{children}</View>;
+}
+
+/** Add to playlist: New playlist, then yours, each with its mark; the glass finds one by
+ * name; Done across the foot. */
+function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty: boolean; query: string; setQuery(q: string): void }) {
+  const t = useTheme();
+  const [finding, setFinding] = useState(false);
+  const find = (on: boolean) => {
+    setFinding(on);
+    if (!on) setQuery('');
+  };
+  return (
+    <BottomSheet
+      title={tr('ui-add-playlist')}
+      onClose={close}
+      right={
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={tr(finding ? 'settings-clear' : 'dialog-search-playlists')}
+          onPress={() => find(!finding)}
+          style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+        >
+          <MIcon glyph={finding ? M.CLOSE : M.SEARCH} size={24} color={t.color.text} />
+        </Pressable>
+      }
+    >
+      {(leave) => (
+        <>
+          {finding ? (
+            <View style={{ height: 40, borderRadius: 20, backgroundColor: t.glass(0.1), marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 16, justifyContent: 'center' }}>
+              <TextInput
+                autoFocus
+                value={query}
+                onChangeText={setQuery}
+                autoCapitalize="none"
+                placeholder={tr('dialog-search-playlists')}
+                placeholderTextColor={t.color.textDim}
+                selectionColor={t.color.accent}
+                style={[t.font('regular', 16), { color: t.color.text, paddingVertical: 0 }]}
+              />
+            </View>
+          ) : null}
+          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+            <Row label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist' })} />
+            {rows.map((r) => (
+              <Row key={r.id} thumbs={r.thumbs} label={r.title} sub={r.sub} tick={r.tick} onPress={() => act({ type: 'PickPlaylist', id: r.id })} />
+            ))}
+            {empty ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginHorizontal: 16, marginVertical: 12 }]}>{tr('nav-no-results')}</Text> : null}
+          </ScrollView>
+          <View style={{ padding: 12 }}>
+            <Btn label={tr('ui-done')} kind="primary" wide onPress={() => leave()} />
+          </View>
+        </>
+      )}
+    </BottomSheet>
+  );
+}
+
+/** A row of the sheet, 68 tall: a cover (a plus for New playlist), its name over what it
+ * holds, and its mark: filled where the song is in it. */
+function Row({ thumbs, label, sub, tick, onPress }: { thumbs?: Thumb[]; label: string; sub?: string; tick?: PickRow['tick']; onPress(): void }) {
   const t = useTheme();
   const on = tick === 'on' || tick === 'stays';
   return (
@@ -113,39 +176,27 @@ function Row({ thumbs, glyph, label, tick, onPress }: { thumbs?: Pick<PickRow, '
       accessibilityState={tick ? { checked: on } : undefined}
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => ({ height: 52, flexDirection: 'row', alignItems: 'center', borderRadius: 10, backgroundColor: pressed ? t.glass(0.08) : 'transparent' })}
+      style={({ pressed }) => ({ height: 68, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, backgroundColor: pressed ? t.glass(0.08) : 'transparent' })}
     >
-      <View style={{ marginLeft: 8, width: 40, height: 40 }}>
-        {thumbs ? (
-          <Cover thumbs={thumbs.thumbs} side={40} radius={6} />
-        ) : (
-          <View style={{ width: 40, height: 40, borderRadius: 6, backgroundColor: t.glassPanel(0.1), alignItems: 'center', justifyContent: 'center' }}>
-            <Icon glyph={glyph ?? I.LIST_PLUS} size={18} color={t.color.text} />
-          </View>
-        )}
-      </View>
-      <Text numberOfLines={1} style={[t.font('semibold', 14), { flex: 1, color: t.color.text, marginLeft: 14, marginRight: 12 }]}>
-        {label}
-      </Text>
-      {tick ? (
-        // Faint while YouTube Music is asked which have the song.
-        <View
-          style={{
-            width: 20,
-            height: 20,
-            marginRight: 12,
-            borderRadius: 6,
-            borderWidth: on ? 0 : 1.5,
-            borderColor: t.color.textDim,
-            opacity: tick === 'unknown' ? 0.4 : 1,
-            backgroundColor: on ? t.color.text : 'transparent',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          {on ? <Icon glyph={I.CHECK} size={14} color={t.color.onText} /> : null}
+      {thumbs ? (
+        <Cover thumbs={thumbs} side={48} radius={2} />
+      ) : (
+        <View style={{ width: 48, height: 48, borderRadius: 2, backgroundColor: t.glass(0.05), alignItems: 'center', justifyContent: 'center' }}>
+          <MIcon glyph={M.ADD} size={24} color={t.color.text} />
         </View>
-      ) : null}
+      )}
+      <View style={{ flex: 1, marginLeft: 24 }}>
+        <Text numberOfLines={1} style={[t.font('regular', 16), { color: t.color.text, lineHeight: 22 }]}>
+          {label}
+        </Text>
+        {sub ? (
+          <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, lineHeight: 16, marginTop: 6 }]}>
+            {sub}
+          </Text>
+        ) : null}
+      </View>
+      {/* Faint while YouTube Music is asked which have the song. */}
+      <View style={{ width: 56, alignItems: 'center', opacity: tick === 'unknown' ? 0.4 : 1 }}>{tick ? <MIcon glyph={M.BOOKMARK} size={24} color={t.color.text} filled={on} /> : null}</View>
     </Pressable>
   );
 }
@@ -157,22 +208,20 @@ function Confirm({ body, ok, name, act: then, danger, middle }: { body: string; 
   const t = useTheme();
   return (
     <>
-      <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{body}</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 22, columnGap: 10, rowGap: 10 }}>
-        <Pill label={tr('ui-cancel')} onPress={close} />
-        {middle ? <Pill label={middle.label} onPress={() => act(middle.act)} /> : null}
-        {danger ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={() => act(then)}>
-            {({ pressed }) => (
-              <View style={{ height: 38, borderRadius: 19, paddingHorizontal: 20, justifyContent: 'center', backgroundColor: pressed ? 'rgb(236,56,72)' : 'rgb(214,40,57)' }}>
-                <Text style={[t.font('semibold', 14), { color: '#ffffff' }]}>{ok}</Text>
-              </View>
-            )}
-          </Pressable>
-        ) : (
-          <Pill label={ok} primary onPress={() => act(then)} />
-        )}
-      </View>
+      <Text style={[t.font('regular', 16), { color: t.color.text, lineHeight: 20 }]}>{body}</Text>
+      {middle ? (
+        <Answers wrap>
+          <Btn label={tr('ui-cancel')} kind="soft" onPress={close} />
+          <Btn label={middle.label} kind="soft" onPress={() => act(middle.act)} />
+          <Btn label={ok} name={danger ? name : undefined} kind={danger ? 'danger' : 'primary'} onPress={() => act(then)} />
+        </Answers>
+      ) : (
+        // Yes or no, side by side and as wide as each other, as YouTube Music asks.
+        <View style={{ flexDirection: 'row', columnGap: 8, marginTop: 22 }}>
+          <Btn label={tr('ui-cancel')} kind="soft" grow onPress={close} />
+          <Btn label={ok} name={danger ? name : undefined} kind={danger ? 'danger' : 'primary'} grow onPress={() => act(then)} />
+        </View>
+      )}
     </>
   );
 }
@@ -182,7 +231,7 @@ function Confirm({ body, ok, name, act: then, danger, middle }: { body: string; 
 function SongInfo({ title, artists, duration, credits }: { title: string; artists: string; duration: string | null; credits: Credit[] | 'none' | 'loading' | 'failed' }) {
   const t = useTheme();
   const { height } = useWindowDimensions();
-  const label = (text: string) => <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginBottom: 8 }]}>{text}</Text>;
+  const label = (text: string) => <Text style={[t.font('regular', 12), { color: t.color.textDim, marginBottom: 4 }]}>{text}</Text>;
   const line = (text: string, dim?: boolean) => (
     <Text selectable style={[t.font('regular', 14), { color: dim ? t.color.textDim : t.color.text }]}>
       {text}
@@ -190,10 +239,10 @@ function SongInfo({ title, artists, duration, credits }: { title: string; artist
   );
   return (
     <>
-      <Text selectable style={[t.font('semibold', 15), { color: t.color.text }]}>
+      <Text selectable style={[t.font('regular', 16), { color: t.color.text }]}>
         {title}
       </Text>
-      <Text selectable style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2, marginBottom: 18 }]}>
+      <Text selectable style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 2, marginBottom: 18 }]}>
         {artists}
       </Text>
       {duration ? (
@@ -222,9 +271,9 @@ function SongInfo({ title, artists, duration, credits }: { title: string; artist
           ))}
         </ScrollView>
       )}
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24 }}>
-        <Pill label={tr('ui-done')} primary onPress={close} />
-      </View>
+      <Answers>
+        <Btn label={tr('ui-done')} kind="primary" onPress={close} />
+      </Answers>
     </>
   );
 }
@@ -232,73 +281,47 @@ function SongInfo({ title, artists, duration, credits }: { title: string; artist
 function NewPlaylist() {
   const t = useTheme();
   const [title, setTitle] = useState('');
-  const [focus, setFocus] = useState(false);
   const ok = title.trim().length > 0;
   const create = () => ok && act({ type: 'CreatePlaylist', title });
   return (
     <>
-      <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginBottom: 8 }]}>{tr('dialog-name')}</Text>
-      <TextInput
-        autoFocus
-        value={title}
-        onChangeText={setTitle}
-        onFocus={() => setFocus(true)}
-        onBlur={() => setFocus(false)}
-        onSubmitEditing={create}
-        returnKeyType="done"
-        placeholder={tr('dialog-my-playlist')}
-        placeholderTextColor={t.color.textFaint}
-        selectionColor={t.color.accent}
-        style={[
-          t.font('regular', 14),
-          { height: 42, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 0, color: t.color.text, backgroundColor: t.glass(focus ? 0.11 : 0.08), borderWidth: 1, borderColor: t.glass(focus ? 0.24 : 0.06) },
-        ]}
-      />
-      <Text style={[t.font('regular', 12.5), { color: t.color.textFaint, marginTop: 8 }]}>{tr('dialog-private-desc')}</Text>
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, columnGap: 10 }}>
-        <Pill label={tr('ui-cancel')} onPress={close} />
-        <Pill label={tr('ui-create')} primary disabled={!ok} onPress={create} />
-      </View>
+      <Field label={tr('dialog-name')} value={title} onChange={setTitle} placeholder={tr('dialog-my-playlist')} autoFocus onSubmit={create} />
+      <Text style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 8, marginLeft: 14 }]}>{tr('dialog-private-desc')}</Text>
+      <Answers>
+        <Btn label={tr('ui-cancel')} onPress={close} />
+        <Btn label={tr('ui-create')} kind="primary" disabled={!ok} onPress={create} />
+      </Answers>
     </>
   );
 }
 
-/** A field's label over it (`field_label`). */
-function Label({ text }: { text: string }) {
-  const t = useTheme();
-  return <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginBottom: 8 }]}>{text}</Text>;
-}
-
-/** A text field of the dialogs (`text_field`): glass, brighter while typing in it. */
-function Field({ value, onChange, placeholder, multiline }: { value: string; onChange(v: string): void; placeholder: string; multiline?: boolean }) {
+/** A text field of the dialogs (`text_field`): outlined, its label inside over what's
+ * typed; the outline thickens and whitens while typing in it. */
+function Field({ label, value, onChange, placeholder, multiline, autoFocus, onSubmit }: { label: string; value: string; onChange(v: string): void; placeholder: string; multiline?: boolean; autoFocus?: boolean; onSubmit?(): void }) {
   const t = useTheme();
   const [focus, setFocus] = useState(false);
+  const edge = focus ? 2 : 1;
   return (
-    <TextInput
-      value={value}
-      onChangeText={onChange}
-      onFocus={() => setFocus(true)}
-      onBlur={() => setFocus(false)}
-      multiline={multiline}
-      placeholder={placeholder}
-      placeholderTextColor={t.color.textFaint}
-      selectionColor={t.color.accent}
-      style={[
-        t.font('regular', 14),
-        {
-          minHeight: multiline ? 84 : 42,
-          maxHeight: multiline ? 140 : 42,
-          borderRadius: 10,
-          paddingHorizontal: 14,
-          paddingVertical: multiline ? 10 : 0,
-          textAlignVertical: multiline ? 'top' : 'center',
-          color: t.color.text,
-          backgroundColor: t.glass(focus ? 0.11 : 0.08),
-          borderWidth: 1,
-          borderColor: t.glass(focus ? 0.24 : 0.06),
-        },
-      ]}
-    />
+    <View style={{ minHeight: 56, borderRadius: 8, borderWidth: edge, borderColor: focus ? t.color.text : t.glass(0.2), paddingHorizontal: 14 - edge, paddingTop: 9 - edge, paddingBottom: 8 - edge }}>
+      <Text numberOfLines={1} style={[t.font('regular', 12), { color: focus ? t.color.text : t.color.textDim, lineHeight: 16 }]}>
+        {label}
+      </Text>
+      <TextInput
+        accessibilityLabel={label}
+        autoFocus={autoFocus}
+        value={value}
+        onChangeText={onChange}
+        onFocus={() => setFocus(true)}
+        onBlur={() => setFocus(false)}
+        onSubmitEditing={onSubmit}
+        returnKeyType={multiline ? undefined : 'done'}
+        multiline={multiline}
+        placeholder={placeholder}
+        placeholderTextColor={t.color.textFaint}
+        selectionColor={t.color.accent}
+        style={[t.font('regular', 16), { minHeight: 22, maxHeight: multiline ? 110 : 22, padding: 0, textAlignVertical: multiline ? 'top' : 'center', color: t.color.text }]}
+      />
+    </View>
   );
 }
 
@@ -326,45 +349,39 @@ function EditPlaylist({ title: was, description: wasDesc, thumbs, picked, remove
   return (
     <>
       <ScrollView style={{ maxHeight: Math.max(220, height - 330) }} keyboardShouldPersistTaps="handled">
-        <Label text={tr('dialog-picture')} />
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          {picked ? <Image source={{ uri: picked }} style={{ width: 88, height: 88, borderRadius: 8 }} /> : <Cover thumbs={removed ? [] : thumbs} side={88} radius={8} />}
-          <View style={{ flex: 1, marginLeft: 18, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <Pill label={tr('dialog-change-picture')} glyph={I.UPLOAD} onPress={() => void pick()} />
-            {removed ? null : <Pill label={tr('dialog-remove-picture')} onPress={() => act({ type: 'RemoveCover' })} />}
+        <View accessibilityLabel={tr('dialog-picture')} style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {picked ? <Image source={{ uri: picked }} style={{ width: 88, height: 88, borderRadius: 4 }} /> : <Cover thumbs={removed ? [] : thumbs} side={88} radius={4} />}
+          <View style={{ flex: 1, marginLeft: 16, alignItems: 'flex-start', gap: 8 }}>
+            <Btn label={tr('dialog-change-picture')} glyph={M.IMAGE} onPress={() => void pick()} />
+            {removed ? null : <Btn label={tr('dialog-remove-picture')} onPress={() => act({ type: 'RemoveCover' })} />}
           </View>
         </View>
+        <View style={{ height: 20 }} />
+        <Field label={tr('dialog-name')} value={title} onChange={setTitle} placeholder={tr('dialog-playlist-name')} />
         <View style={{ height: 16 }} />
-        <Label text={tr('dialog-name')} />
-        <Field value={title} onChange={setTitle} placeholder={tr('dialog-playlist-name')} />
+        <Field label={tr('dialog-description')} value={description} onChange={setDescription} placeholder={tr('dialog-optional-description')} multiline />
         <View style={{ height: 16 }} />
-        <Label text={tr('dialog-description')} />
-        <Field value={description} onChange={setDescription} placeholder={tr('dialog-optional-description')} multiline />
-        <View style={{ height: 16 }} />
-        <Label text={tr('dialog-visibility')} />
-        {/* `privacy_picker`: three on a glass track, the one picked filled. */}
-        <View style={{ height: 38, borderRadius: 10, backgroundColor: t.glass(0.08), flexDirection: 'row', padding: 3 }}>
+        <Text style={[t.font('regular', 12), { color: t.color.textDim, marginLeft: 14, marginBottom: 8 }]}>{tr('dialog-visibility')}</Text>
+        {/* `privacy_picker`: three outlined pills, the one picked filled. */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {PRIVACY.map(([value, label]) => {
             const on = privacy === value;
             return (
-              <Pressable
-                key={value}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: on }}
-                accessibilityLabel={tr(label)}
-                onPress={() => setPrivacy(value)}
-                style={({ pressed }) => ({ flex: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? t.color.text : pressed ? t.glass(0.06) : 'transparent' })}
-              >
-                <Text style={[t.font('semibold', 13), { color: on ? t.color.onText : t.color.text }]}>{tr(label)}</Text>
+              <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={tr(label)} onPress={() => setPrivacy(value)}>
+                {({ pressed }) => (
+                  <View style={{ height: 32, borderRadius: 8, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: on ? t.color.text : t.glass(pressed ? 0.2 : 0.1) }}>
+                    <Text style={[t.font('regular', 14), { color: on ? t.color.onText : t.color.text }]}>{tr(label)}</Text>
+                  </View>
+                )}
               </Pressable>
             );
           })}
         </View>
       </ScrollView>
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, columnGap: 10 }}>
-        <Pill label={tr('ui-cancel')} onPress={close} />
-        <Pill label={tr('settings-save')} primary disabled={!ok} onPress={() => act({ type: 'SaveEdit', title, description, privacy })} />
-      </View>
+      <Answers>
+        <Btn label={tr('ui-cancel')} onPress={close} />
+        <Btn label={tr('settings-save')} kind="primary" disabled={!ok} onPress={() => act({ type: 'SaveEdit', title, description, privacy })} />
+      </Answers>
     </>
   );
 }
@@ -376,9 +393,9 @@ function Collaborate({ d }: { d: CollabView }) {
   const t = useTheme();
   const dim = (text: string, size = 13, faint = false) => <Text style={[t.font('regular', size), { color: faint ? t.color.textFaint : t.color.textDim }]}>{text}</Text>;
   const done = (
-    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24 }}>
-      <Pill label={tr('ui-done')} primary onPress={close} />
-    </View>
+    <Answers>
+      <Btn label={tr('ui-done')} kind="primary" onPress={close} />
+    </Answers>
   );
   if (d.loading)
     return (
@@ -390,18 +407,18 @@ function Collaborate({ d }: { d: CollabView }) {
   if (d.confirmOff)
     return (
       <>
-        <Text style={[t.font('semibold', 15), { color: t.color.text, marginBottom: 6 }]}>{tr('dialog-stop-collaboration')}</Text>
+        <Text style={[t.font('regular', 16), { color: t.color.text, marginBottom: 6 }]}>{tr('dialog-stop-collaboration')}</Text>
         {dim(tr('dialog-stop-collaboration-desc'))}
-        <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 24, columnGap: 10 }}>
-          <Pill label={tr('ui-cancel')} onPress={() => act({ type: 'CollabTurnOff', on: false })} />
-          <Pill label={tr('dialog-turn-off')} primary disabled={d.busy} onPress={() => act({ type: 'CollabTurnOff', on: true })} />
-        </View>
+        <Answers>
+          <Btn label={tr('ui-cancel')} onPress={() => act({ type: 'CollabTurnOff', on: false })} />
+          <Btn label={tr('dialog-turn-off')} kind="primary" disabled={d.busy} onPress={() => act({ type: 'CollabTurnOff', on: true })} />
+        </Answers>
       </>
     );
   const row = (label: string, desc: string, on: boolean, type: string) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
       <View style={{ flex: 1, marginRight: 14 }}>
-        <Text style={[t.font('semibold', 14), { color: t.color.text }]}>{label}</Text>
+        <Text style={[t.font('regular', 16), { color: t.color.text }]}>{label}</Text>
         {dim(desc, 12.5)}
       </View>
       <Toggle on={on} enabled={!d.busy} label={label} onChange={(v) => act({ type, on: v })} />
@@ -416,7 +433,7 @@ function Collaborate({ d }: { d: CollabView }) {
           {d.invite ? (
             <>
               <View style={{ flexDirection: 'row' }}>
-                <Pill label={tr('dialog-copy-invite')} glyph={I.LINK} primary onPress={() => act({ type: 'CopyInvite' })} />
+                <Btn label={tr('dialog-copy-invite')} glyph={M.LINK} kind="primary" onPress={() => act({ type: 'CopyInvite' })} />
               </View>
               <View style={{ height: 8 }} />
               {dim(tr('dialog-invite-instructions'), 12.5, true)}
@@ -425,7 +442,7 @@ function Collaborate({ d }: { d: CollabView }) {
             dim(tr('dialog-invites-off'), 12.5, true)
           )}
           <View style={{ height: 16 }} />
-          <Label text={tr('dialog-collaborators')} />
+          <Text style={[t.font('regular', 12), { color: t.color.textDim, marginBottom: 8 }]}>{tr('dialog-collaborators')}</Text>
           {d.collaborators.length === 0 ? dim(tr('dialog-no-collaborators'), 13.5) : null}
           {d.collaborators.map((name, i) => (
             <Text key={i} selectable style={[t.font('regular', 14), { color: t.color.text, marginBottom: 4 }]}>

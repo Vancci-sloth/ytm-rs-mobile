@@ -593,7 +593,7 @@ export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAc
 
 /** A playlist's row in Add to playlist: `tick` "on" (it has the song: a tap takes it out),
  * "stays" (added here), "off", or "unknown" while YouTube Music is asked. */
-export type PickRow = { id: string; title: string; thumbs: Thumb[]; tick: 'on' | 'stays' | 'off' | 'unknown' };
+export type PickRow = { id: string; title: string; sub?: string; thumbs: Thumb[]; tick: 'on' | 'stays' | 'off' | 'unknown' };
 /** The dialog open over the pages (mobile/rust/src/content.rs, `dialog_view`). */
 export type Dialog =
   | null

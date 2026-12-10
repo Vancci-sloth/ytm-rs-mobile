@@ -15,6 +15,7 @@ import { Bar, BAR_H } from './ui/Bar';
 import { AccountLayer } from './ui/Account';
 import { DialogLayer } from './ui/Dialogs';
 import { MenuLayer } from './ui/Menu';
+import { ChoiceLayer } from './ui/Sheet';
 import { NowPlaying, TABS_H } from './ui/NowPlaying';
 import { PlayOnLayer } from './ui/PlayOn';
 import { RecognizeCardLayer } from './ui/Recognize';
@@ -137,6 +138,8 @@ function Frame() {
       <RecognizeCardLayer bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
       {/* The account's page, from the top bar's picture: over the page, the bar and the tabs. */}
       <AccountLayer />
+      {/* A sheet of choices (New, in Library). */}
+      <ChoiceLayer />
       {/* Add to playlist, New playlist: over the page and the bar. */}
       <DialogLayer />
       {/* The music video in full screen or in picture in picture, over everything. */}

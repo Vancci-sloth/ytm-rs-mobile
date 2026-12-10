@@ -253,7 +253,7 @@ function Sheet({ items, of, head: given }: { items: MenuItem[]; of?: MenuOf; hea
           marginBottom: insets.bottom + EDGE,
           borderRadius: 12,
           overflow: 'hidden',
-          backgroundColor: t.tokens.preset.chrome?.bar_color || t.color.menuSolid,
+          backgroundColor: t.color.menuSolid,
           elevation: 16,
           transform: [{ translateY: Animated.add(up.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag) }],
         }}
