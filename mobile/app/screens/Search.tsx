@@ -37,7 +37,7 @@ import { CardsShelf, GUTTER, ShelfHeader, useCardWidth, useRoom } from '../ui/Sh
 import { SkeletonRows } from '../ui/skeleton';
 import { Linked, SongRow } from '../ui/SongRow';
 import { PageScroll, PageTitle, Placeholder } from './common';
-import { openExplore, type ExplorePart } from './Home';
+import { ExploreTiles } from './Home';
 
 type Results = {
   empty: boolean;
@@ -410,36 +410,6 @@ function Suggested({ box }: { box: Box }) {
   );
 }
 
-/** What there is to explore, two tiles across (YouTube Music's, under the past searches):
- * each opens its part of Explore. */
-function Tiles() {
-  const t = useTheme();
-  const room = useRoom();
-  const w = Math.floor((room - 16) / 2);
-  const tiles: [ExplorePart, string, string][] = [
-    ['New', M.NEW_RELEASES, tr('ui-new-releases')],
-    ['Charts', M.TRENDING, tr('nav-charts')],
-    ['Moods', M.MOOD, tr('nav-mood-genres')],
-    ['Top', M.MUSIC_NOTE, tr('nav-top-songs')],
-  ];
-  return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 16, marginTop: 40 }}>
-      {tiles.map(([part, glyph, label]) => (
-        <Pressable key={part} accessibilityRole="button" accessibilityLabel={label} onPress={() => openExplore(part)}>
-          {({ pressed }) => (
-            <View style={{ width: w, height: 106, borderRadius: 16, backgroundColor: t.glass(pressed ? 0.16 : 0.1), justifyContent: 'space-between', paddingLeft: 16, paddingRight: 12, paddingTop: 15, paddingBottom: 16 }}>
-              <MIcon glyph={glyph} size={20} style={{ marginLeft: -1 }} />
-              <Text numberOfLines={2} style={[t.font('bold', 16), { color: t.color.text, lineHeight: 20 }]}>
-                {label}
-              </Text>
-            </View>
-          )}
-        </Pressable>
-      ))}
-    </View>
-  );
-}
-
 /** YT Music, Library and Uploads over a search's results, as on music.youtube.com
  * (`pages::scope_tabs`): like the library's tabs they swap in place, and the one shown
  * refreshes. */
@@ -477,7 +447,11 @@ export function Search({ query }: { query: string }) {
         <PageScroll>
           <Suggested box={box} />
           {/* Nothing typed: under the past searches, what there is to explore. */}
-          {box.text ? null : <Tiles />}
+          {box.text ? null : (
+            <View style={{ marginTop: 40 }}>
+              <ExploreTiles />
+            </View>
+          )}
         </PageScroll>
       ) : (
         <PageScroll>

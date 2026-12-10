@@ -147,6 +147,8 @@ mod tests {
             strapline: None,
             strap_thumb: None,
             own: false,
+            look: Default::default(),
+            more: None,
             kind: ShelfKind::Cards(Vec::new()),
         }
     }

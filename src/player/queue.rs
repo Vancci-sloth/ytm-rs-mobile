@@ -569,6 +569,20 @@ impl Queue {
         });
     }
 
+    /// A song queued by its name alone (Speed dial's squares say no more) learns who it's
+    /// by, its album and its length from `own`, the same song as the queue lists it.
+    /// Whether one did.
+    pub fn learn(&mut self, own: &Track) -> bool {
+        let mut learnt = false;
+        for e in self.entries.iter_mut().filter(|e| e.track.id == own.id && e.track.artists.is_empty() && !own.artists.is_empty()) {
+            e.track.artists = own.artists.clone();
+            e.track.album = e.track.album.take().or_else(|| own.album.clone());
+            e.track.duration = e.track.duration.or(own.duration);
+            learnt = true;
+        }
+        learnt
+    }
+
     /// Radio songs for `seed` join the end, without the seed or songs already queued.
     /// Returns whether the song playing was the last one.
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
@@ -1114,6 +1128,20 @@ mod tests {
         assert!(q.add_radio("seed", vec![track("seed"), track("a"), track("b"), track("c")]));
         assert_eq!(ids(&q), ["seed", "a", "b", "c"]);
         assert!(!q.add_radio("seed", vec![track("d")]));
+    }
+
+    #[test]
+    fn a_song_queued_by_its_name_alone_learns_who_its_by() {
+        let mut q = queue(&["seed", "a"], 0, Repeat::Off);
+        let by = |name: &str| vec![crate::model::Link { name: name.into(), id: None }];
+        assert!(q.learn(&Track { artists: by("Someone"), duration: Some(200), ..track("seed") }));
+        assert_eq!(q.entries[0].track.artists, by("Someone"));
+        assert_eq!(q.entries[0].track.duration, Some(200));
+        assert!(q.entries[1].track.artists.is_empty());
+        // One that says who it's by keeps that; a song not queued teaches nothing.
+        assert!(!q.learn(&Track { artists: by("Another"), ..track("seed") }));
+        assert_eq!(q.entries[0].track.artists, by("Someone"));
+        assert!(!q.learn(&Track { artists: by("Another"), ..track("gone") }));
     }
 
     #[test]

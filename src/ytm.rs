@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
-use crate::model::{Card, Chip, Link, Shelf, ShelfKind, Target, Thumb, Track};
+use crate::model::{Card, Chip, Link, Shelf, ShelfKind, ShelfLook, ShelfMore, Target, Thumb, Track};
 use crate::ytmapi::Api;
 
 pub struct HomePage {
@@ -2499,7 +2499,7 @@ fn shelves(contents: &Value) -> Vec<Shelf> {
 fn shelf(s: &Value) -> Option<Shelf> {
     let r = &s["musicCarouselShelfRenderer"];
     if r.is_null() {
-        return None;
+        return speed_dial(&s["musicGridCarouselShelfViewModel"]);
     }
     let h = &r["header"]["musicCarouselShelfBasicHeaderRenderer"];
     let title = text(&h["title"])?;
@@ -2522,7 +2522,140 @@ fn shelf(s: &Value) -> Option<Shelf> {
         ShelfKind::Cards(c) => c.is_empty(),
         ShelfKind::Songs { tracks, .. } => tracks.is_empty(),
     };
-    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, kind })
+    let look = match &kind {
+        ShelfKind::Cards(cards) => cards_look(&title, &items, cards),
+        ShelfKind::Songs { .. } => ShelfLook::Row,
+    };
+    let more = shelf_more(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]);
+    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, look, more, kind })
+}
+
+/// YouTube Music's own numbers for three of Home's shelves, which every card of one
+/// carries in what it opens (`shelf_group`): its playlists with their first songs, and
+/// Daily discover's wide pictures, in its own app.
+const FROM_LIBRARY: u32 = 896;
+const FROM_COMMUNITY: u32 = 929;
+const DAILY_DISCOVER: u32 = 1692;
+
+/// How YouTube Music's app lays this shelf of cards out: by the shelf's number, and by its
+/// title where that comes in English.
+fn cards_look(title: &str, items: &[&Value], cards: &[Card]) -> ShelfLook {
+    let group = items.iter().find_map(|i| i["musicTwoRowItemRenderer"]["navigationEndpoint"]["browseEndpoint"]["params"].as_str()).and_then(shelf_group);
+    let playlists = cards.iter().all(|c| matches!(c.target, Target::Playlist(_)));
+    match group {
+        Some(FROM_LIBRARY | FROM_COMMUNITY) if playlists => ShelfLook::Panels,
+        Some(DAILY_DISCOVER) => ShelfLook::Wide,
+        _ if playlists && matches!(title, "From your library" | "From the community") => ShelfLook::Panels,
+        _ if title == "Your daily discover" => ShelfLook::Wide,
+        _ => ShelfLook::Row,
+    }
+}
+
+/// The number of the shelf a card is on, from its browse params: base64 of a message
+/// whose field 48 holds, in field 32, that number (`ggMEgAKABw==` is 896).
+fn shelf_group(params: &str) -> Option<u32> {
+    use base64::Engine;
+    let plain = params.replace("%3D", "=").replace('-', "+").replace('_', "/");
+    let bytes = base64::engine::general_purpose::STANDARD.decode(plain).ok()?;
+    let inner = proto_fields(&bytes).find_map(|(field, value)| match value {
+        Proto::Bytes(b) if field == 48 => Some(b),
+        _ => None,
+    })?;
+    proto_fields(inner).find_map(|(field, value)| match value {
+        Proto::Number(n) if field == 32 => u32::try_from(n).ok(),
+        _ => None,
+    })
+}
+
+enum Proto<'a> {
+    Number(u64),
+    Bytes(&'a [u8]),
+}
+
+/// The fields of a protobuf message, as far as it reads (numbers and what has a length).
+fn proto_fields(mut bytes: &[u8]) -> impl Iterator<Item = (u64, Proto<'_>)> {
+    fn varint(bytes: &mut &[u8]) -> Option<u64> {
+        let mut n = 0u64;
+        for shift in (0..64).step_by(7) {
+            let (&b, rest) = bytes.split_first()?;
+            *bytes = rest;
+            n |= u64::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Some(n);
+            }
+        }
+        None
+    }
+    std::iter::from_fn(move || {
+        let key = varint(&mut bytes)?;
+        let value = match key & 7 {
+            0 => Proto::Number(varint(&mut bytes)?),
+            2 => {
+                let len = usize::try_from(varint(&mut bytes)?).ok()?;
+                let (head, rest) = bytes.split_at_checked(len)?;
+                bytes = rest;
+                Proto::Bytes(head)
+            }
+            _ => return None,
+        };
+        Some((key >> 3, value))
+    })
+}
+
+/// What a shelf's heading button does: Play all, or one of the pages there are here.
+fn shelf_more(nav: &Value) -> Option<ShelfMore> {
+    if !nav["watchEndpoint"].is_null() || !nav["watchPlaylistEndpoint"].is_null() {
+        return Some(ShelfMore::PlayAll);
+    }
+    let browse = &nav["browseEndpoint"];
+    let params = || browse["params"].as_str().map(str::to_owned);
+    match browse["browseId"].as_str()? {
+        "FEmusic_library_landing" => Some(ShelfMore::Library),
+        "FEmusic_new_releases_albums" => Some(ShelfMore::NewReleases),
+        "FEmusic_moods_and_genres_category" => params().map(ShelfMore::Mood),
+        id if page_type(nav) == Some("MUSIC_PAGE_TYPE_ARTIST") => Some(ShelfMore::Artist(id.to_owned())),
+        _ => None,
+    }
+}
+
+/// Speed dial: what the account plays most and what it pinned, as squares with their
+/// names on them. Its videos stay: they are what the account plays.
+fn speed_dial(r: &Value) -> Option<Shelf> {
+    let title = r["header"]["sectionHeaderViewModel"]["headline"]["content"].as_str()?.to_owned();
+    let cards: Vec<Card> = arr(&r["contents"]).iter().filter_map(|i| lockup(&i["lockupViewModel"])).collect();
+    (!cards.is_empty()).then_some(Shelf { title, strapline: None, strap_thumb: None, own: false, look: ShelfLook::Dial, more: None, kind: ShelfKind::Cards(cards) })
+}
+
+/// A card as the newer shelves hold them: a picture with its name, and what a tap does.
+fn lockup(l: &Value) -> Option<Card> {
+    let title = l["metadata"]["lockupMetadataViewModel"]["title"]["content"].as_str()?.to_owned();
+    let thumbs: Vec<Thumb> = arr(&l["contentImage"]["thumbnailViewModel"]["image"]["sources"])
+        .iter()
+        .filter_map(|t| Some(Thumb { url: t["url"].as_str()?.to_owned(), width: t["width"].as_u64().unwrap_or(0) as u32, height: t["height"].as_u64().unwrap_or(0) as u32 }))
+        .collect();
+    let nav = &l["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"];
+    let target = if let Some(video_id) = nav["watchEndpoint"]["videoId"].as_str() {
+        Target::Song(Track {
+            id: video_id.to_owned(),
+            title: title.clone(),
+            artists: Vec::new(),
+            album: None,
+            duration: None,
+            thumbs: thumbs.clone(),
+            track_nr: None,
+            plays: None,
+            music_video: music_video(&[nav]),
+            video: has_video(&[nav]),
+            explicit: false,
+            stands_for: None,
+        })
+    } else if let Some(playlist) = nav["watchPlaylistEndpoint"]["playlistId"].as_str() {
+        Target::Playlist(playlist.to_owned())
+    } else {
+        target(nav)?
+    };
+    let round = matches!(target, Target::Artist(_));
+    Some(Card { title, subtitle: String::new(), thumbs, target, round, links: Vec::new(), album: None })
 }
 
 /// The album a menu's Go to album opens: a song card's only mention of its album.
@@ -2962,6 +3095,91 @@ fn upload_page(run: &Value) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    /// A card of a Home shelf, trimmed from YouTube Music's answers (December 2026).
+    fn home_card(title: &str, nav: Value) -> Value {
+        json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": title}]}, "subtitle": {"runs": [{"text": "Someone"}]}, "navigationEndpoint": nav}})
+    }
+
+    fn home_playlist(id: &str, params: &str) -> Value {
+        let config = json!({"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}});
+        home_card(id, json!({"browseEndpoint": {"browseId": format!("VL{id}"), "params": params, "browseEndpointContextSupportedConfigs": config}}))
+    }
+
+    fn home_shelf(title: &str, cards: Vec<Value>, more: Value) -> Value {
+        let button = json!({"buttonRenderer": {"text": {"runs": [{"text": "More"}]}, "navigationEndpoint": more}});
+        json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}, "moreContentButton": button}}, "contents": cards}})
+    }
+
+    #[test]
+    fn a_cards_browse_params_say_which_shelf_it_is_on() {
+        assert_eq!(shelf_group("ggMEgAKABw%3D%3D"), Some(FROM_LIBRARY));
+        assert_eq!(shelf_group("ggMEgAKhBw%3D%3D"), Some(FROM_COMMUNITY));
+        assert_eq!(shelf_group("ggMEgAKcDQ%3D%3D"), Some(DAILY_DISCOVER));
+        assert_eq!(shelf_group("ggMEgAKABw=="), Some(FROM_LIBRARY));
+        // Params that say something else, or nothing that reads.
+        assert_eq!(shelf_group("wAEB"), None);
+        assert_eq!(shelf_group("not base64!"), None);
+        assert_eq!(shelf_group(""), None);
+    }
+
+    #[test]
+    fn homes_playlist_shelves_show_as_panels_whatever_the_language() {
+        let library = json!({"browseEndpoint": {"browseId": "FEmusic_library_landing"}});
+        let s = shelf(&home_shelf("De tu biblioteca", vec![home_playlist("PLa", "ggMEgAKABw%3D%3D"), home_playlist("PLb", "ggMEgAKABw%3D%3D")], library)).unwrap();
+        assert_eq!(s.look, ShelfLook::Panels);
+        assert_eq!(s.more, Some(ShelfMore::Library));
+        let s = shelf(&home_shelf("De la comunidad", vec![home_playlist("PLc", "ggMEgAKhBw%3D%3D")], Value::Null)).unwrap();
+        assert_eq!((s.look, s.more), (ShelfLook::Panels, None));
+        // The first card of Daily discover is its mix; songs follow.
+        let song = home_card("A song", json!({"watchEndpoint": {"videoId": "v", "playlistId": "RDAMVMv"}}));
+        let s = shelf(&home_shelf("Tus descubrimientos diarios", vec![home_playlist("RDTMa", "ggMEgAKcDQ%3D%3D"), song.clone()], Value::Null)).unwrap();
+        assert_eq!(s.look, ShelfLook::Wide);
+        // A shelf of another number is cards in a row; so is a panel shelf holding a song.
+        let s = shelf(&home_shelf("Mixed for you", vec![home_playlist("RDa", "ggMEgAKCBA%3D%3D")], Value::Null)).unwrap();
+        assert_eq!(s.look, ShelfLook::Row);
+        let s = shelf(&home_shelf("De tu biblioteca", vec![home_playlist("PLa", "ggMEgAKABw%3D%3D"), song], Value::Null)).unwrap();
+        assert_eq!(s.look, ShelfLook::Row);
+    }
+
+    #[test]
+    fn a_shelfs_heading_button_plays_it_or_opens_a_page() {
+        assert_eq!(shelf_more(&json!({"watchEndpoint": {"videoId": "v", "playlistId": "RDa"}})), Some(ShelfMore::PlayAll));
+        assert_eq!(shelf_more(&json!({"watchPlaylistEndpoint": {"playlistId": "RDa"}})), Some(ShelfMore::PlayAll));
+        assert_eq!(shelf_more(&json!({"browseEndpoint": {"browseId": "FEmusic_new_releases_albums"}})), Some(ShelfMore::NewReleases));
+        assert_eq!(shelf_more(&json!({"browseEndpoint": {"browseId": "FEmusic_moods_and_genres_category", "params": "ggMPOg1uX1BmNzc2V2p0YXJ5"}})), Some(ShelfMore::Mood("ggMPOg1uX1BmNzc2V2p0YXJ5".into())));
+        let artist = json!({"browseEndpoint": {"browseId": "UCa", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}});
+        assert_eq!(shelf_more(&artist), Some(ShelfMore::Artist("UCa".into())));
+        // A page there isn't here (Mixed for you's own): no button.
+        assert_eq!(shelf_more(&json!({"browseEndpoint": {"browseId": "FEmusic_mixed_for_you"}})), None);
+        assert_eq!(shelf_more(&Value::Null), None);
+    }
+
+    #[test]
+    fn speed_dial_is_a_shelf_of_named_squares() {
+        let item = |title: &str, tap: Value| {
+            json!({"lockupViewModel": {
+                "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                "contentImage": {"thumbnailViewModel": {"image": {"sources": [{"url": "https://example.com/a", "width": 200, "height": 200}]}}},
+                "metadata": {"lockupMetadataViewModel": {"title": {"content": title}}},
+                "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": tap}}},
+            }})
+        };
+        let playlist = json!({"browseEndpoint": {"browseId": "VLRDTMa", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}});
+        let dial = json!({"musicGridCarouselShelfViewModel": {
+            "header": {"sectionHeaderViewModel": {"headline": {"content": "Speed dial"}}},
+            "contents": [item("A mix", playlist), item("A song", json!({"watchEndpoint": {"videoId": "v"}})), item("Nothing to open", json!({}))],
+        }});
+        let s = shelf(&dial).unwrap();
+        assert_eq!((s.title.as_str(), s.look, &s.more), ("Speed dial", ShelfLook::Dial, &None));
+        let ShelfKind::Cards(cards) = &s.kind else { panic!("cards") };
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].target, Target::Playlist("RDTMa".into()));
+        assert_eq!(cards[0].thumbs.len(), 1);
+        assert!(matches!(&cards[1].target, Target::Song(t) if t.id == "v" && t.title == "A song"));
+        // One with nothing in it isn't a shelf.
+        assert!(shelf(&json!({"musicGridCarouselShelfViewModel": {"header": {"sectionHeaderViewModel": {"headline": {"content": "Speed dial"}}}, "contents": []}})).is_none());
+    }
+
     #[test]
     fn a_refused_add_offering_add_anyway_is_about_duplicates() {
         // Trimmed from YouTube Music's answers (November 2026): one song, then two.
@@ -3130,6 +3348,31 @@ mod tests {
         for c in channels(&api).await.unwrap() {
             let mark = if c.page_id == current { "*" } else { " " };
             println!("{mark} {} {:?} channel {} page {:?}", c.name, c.handle, c.has_channel, c.page_id);
+        }
+    }
+
+    /// Home as YouTube Music answers the signed-in account, every page of it, written to
+    /// `YTM_OUT` (a folder) as it came: what to read when a kind of shelf is new.
+    /// `YTM_DATA_DIR=<profile> YTM_OUT=<folder> cargo test --release -- --ignored home_live --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn home_live() {
+        let api = Api::new(&std::path::PathBuf::from(std::env::var("YTM_DATA_DIR").unwrap()));
+        let out = std::path::PathBuf::from(std::env::var("YTM_OUT").unwrap());
+        let mut v = api.call("browse", json!({ "browseId": "FEmusic_home" }), true).await.unwrap();
+        let mut sec = v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"].clone();
+        for page in 0..12 {
+            std::fs::write(out.join(format!("home{page}.json")), serde_json::to_string_pretty(&v).unwrap()).unwrap();
+            for s in arr(&sec["contents"]) {
+                let kind = s.as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
+                let inner = &s[&kind];
+                let title = text(&inner["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]).or_else(|| text(&inner["header"]["musicResponsiveHeaderRenderer"]["title"])).unwrap_or_default();
+                let item = arr(&inner["contents"]).first().and_then(|i| i.as_object()).and_then(|o| o.keys().next().cloned()).unwrap_or_default();
+                println!("{page} {kind} | {title} | {item} x{}", arr(&inner["contents"]).len());
+            }
+            let Some(token) = continuation(&sec) else { break };
+            v = api.call("browse", json!({ "continuation": token }), true).await.unwrap();
+            sec = v["continuationContents"]["sectionListContinuation"].clone();
         }
     }
 

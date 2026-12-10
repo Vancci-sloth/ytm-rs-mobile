@@ -103,6 +103,8 @@ export type RowProps = {
   line?: 'top' | 'bottom' | null;
   /** A shelf's row, as YouTube Music's Home has them: 72 tall with a 56-point cover, no length. */
   big?: boolean;
+  /** A row of a playlist's panel on Home: a list's row with a shelf's title, and no length. */
+  preview?: boolean;
 };
 
 /** A downloaded song's mark (`widgets::download_mark`): a down arrow in an accent dot. */
@@ -137,7 +139,7 @@ function PickMark({ on }: { on: boolean }) {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line, big }: RowProps) {
+export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line, big, preview }: RowProps) {
   const t = useTheme();
   const p = usePlayer();
   const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
@@ -147,12 +149,12 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
   const thumb = big ? 56 : 48;
   const pad = 0;
   // How far the row's fill runs past its text: a list's gutter where rows are square.
-  const bleed = look.radius === 0 && !big ? 16 : 8;
+  const bleed = look.radius === 0 && !big && !preview ? 16 : 8;
   const c = t.color;
   const artists = track.albumArtists ? '' : track.artists.map((a) => a.name).join(', ');
   const by = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
   // A list's row says how long the song is after who it's by, as YouTube Music's does.
-  const timed = track.duration && !big ? fmtTime(track.duration) : '';
+  const timed = track.duration && !big && !preview ? fmtTime(track.duration) : '';
   const sub = timed ? (by ? `${by} • ${timed}` : timed) : by;
   const menu = (e: GestureResponderEvent) => openMenu({ track, album, row }, e.nativeEvent.pageX, e.nativeEvent.pageY);
   const titleColor = current ? c.accent : c.text;
@@ -177,7 +179,8 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
           bottom: 0,
           left: -bleed,
           right: -bleed,
-          borderRadius: look.radius ?? 8,
+          // A panel's rows are rounded inside it, whatever a list's are.
+          borderRadius: preview ? 8 : (look.radius ?? 8),
           backgroundColor: picked
             ? css(withAlpha(colorOf(c.accent), 0.14 + 0.06 * (pressed ? 1 : 0)))
             : current
@@ -210,7 +213,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
         <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', opacity }}>
           <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center' }}>
             {track.dl && !sub ? <DownloadMark /> : null}
-            <Text numberOfLines={1} style={[t.font(big ? 'medium' : 'regular', 14), { color: titleColor, flexShrink: 1 }]}>
+            <Text numberOfLines={1} style={[t.font(big || preview ? 'medium' : 'regular', 14), { color: titleColor, flexShrink: 1 }]}>
               {track.title}
             </Text>
             {track.explicit ? <Explicit size={16} /> : null}

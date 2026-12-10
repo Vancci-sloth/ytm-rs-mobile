@@ -428,6 +428,7 @@ impl App {
             Resp::Radio { seed, tracks, smart, ask } => self.with_player(|p| p.on_radio(seed, tracks, smart, ask)),
             // Its error is shown already.
             Resp::RadioFailed { ask } => self.player.radio_failed(ask),
+            Resp::SongDetails(t) => self.with_player(|p| p.on_song_details(t)),
             Resp::Link { link, to: LinkUse::Preview, found } => {
                 if crate::link::parse(&self.search_text).as_ref() == Some(&link) {
                     self.link_preview = match found {
@@ -711,6 +712,8 @@ impl App {
                 self.online_wait = wait;
             }
             Resp::Reachable(_) => {}
+            // A playlist's panel on a phone's Home.
+            Resp::Preview { .. } => {}
             Resp::Offline => self.on_offline(None),
         }
     }

@@ -5,33 +5,74 @@ import { act, go, tr, useContent, type Card, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Chip } from '../ui/controls';
-import { CardsShelf, ShelfHeader, SongGrid, useCardWidth, useRoom } from '../ui/Shelf';
+import { DialShelf, PanelsShelf, WideShelf } from '../ui/HomeShelves';
+import { M, MIcon } from '../ui/icon';
+import { CardsShelf, ShelfHeader, SongGrid, useCardWidth, useRoom, type HeadingEnd } from '../ui/Shelf';
 import { SongRow } from '../ui/SongRow';
 import { useTopTitle } from '../ui/TopBar';
 import { Skeleton } from '../ui/skeleton';
 import { ChipRow, Note, PageScroll, Placeholder } from './common';
 import { Grid } from './Library';
 
-type ShelfData = { key: string; title: string; strapline?: string | null; strapThumb?: string | null; cards?: Card[]; tracks?: Track[]; rows?: number; morePicks?: boolean };
+/** `model::ShelfMore`, as serde writes it: what a shelf's heading button does. */
+type ShelfMore = 'PlayAll' | 'Library' | 'NewReleases' | { Mood: string } | { Artist: string };
+type ShelfData = {
+  key: string;
+  title: string;
+  strapline?: string | null;
+  strapThumb?: string | null;
+  cards?: Card[];
+  /** `model::ShelfLook`: how YouTube Music's app lays the cards out. */
+  look?: 'Row' | 'Dial' | 'Panels' | 'Wide';
+  more?: ShelfMore | null;
+  /** A panel's first songs, by its playlist. */
+  songs?: Record<string, Track[]>;
+  tracks?: Track[];
+  rows?: number;
+  morePicks?: boolean;
+};
 
-/** Shelves of cards and of songs, in the server's order. */
+/** The arrow at a heading's end, to the page YouTube Music's opens. */
+function pageOf(more?: ShelfMore | null): HeadingEnd | undefined {
+  if (!more || more === 'PlayAll') return undefined;
+  const label = tr('nav-show-all');
+  if (more === 'Library') return { label, onPress: () => go({ kind: 'Library', id: 'Playlists' }) };
+  if (more === 'NewReleases') return { label, onPress: () => openExplore('New') };
+  if ('Mood' in more) return { label, onPress: () => go({ kind: 'Mood', id: more.Mood }) };
+  return { label, onPress: () => act({ type: 'Open', target: { Artist: more.Artist } }) };
+}
+
+/** Play all on a shelf of cards: its songs, in order. */
+function playAllOf(s: ShelfData): HeadingEnd | undefined {
+  if (s.more !== 'PlayAll') return undefined;
+  const tracks = (s.cards ?? []).flatMap((c) => ('Song' in c.target ? [c.target.Song] : []));
+  return tracks.length ? { label: tr('ui-play-all'), onPress: () => act({ type: 'Play', tracks, index: 0 }) } : undefined;
+}
+
+/** Shelves of cards and of songs, in the server's order, each laid out as its look says. */
 export function Shelves({ shelves, feed }: { shelves: ShelfData[]; feed?: string | null }) {
   return (
     <>
-      {shelves.map((s) =>
-        s.cards ? (
-          <CardsShelf key={`${feed}-${s.key}`} title={s.title} strapline={s.strapline} strapThumb={s.strapThumb} cards={s.cards} />
-        ) : (
-          <SongGrid
-            key={`${feed}-${s.key}`}
-            title={s.title}
-            strapline={s.strapline}
-            tracks={s.tracks ?? []}
-            rows={s.rows ?? 4}
-            onEnd={s.morePicks ? () => act({ type: 'MorePicks' }) : undefined}
-          />
-        ),
-      )}
+      {shelves.map((s) => {
+        const key = `${feed}-${s.key}`;
+        if (!s.cards) {
+          return (
+            <SongGrid
+              key={key}
+              title={s.title}
+              strapline={s.strapline}
+              tracks={s.tracks ?? []}
+              rows={s.rows ?? 4}
+              onEnd={s.morePicks ? () => act({ type: 'MorePicks' }) : undefined}
+              more={pageOf(s.more)}
+            />
+          );
+        }
+        if (s.look === 'Dial') return <DialShelf key={key} title={s.title} cards={s.cards} />;
+        if (s.look === 'Panels') return <PanelsShelf key={key} title={s.title} cards={s.cards} songs={s.songs ?? {}} more={pageOf(s.more)} />;
+        if (s.look === 'Wide') return <WideShelf key={key} title={s.title} cards={s.cards} more={pageOf(s.more)} />;
+        return <CardsShelf key={key} title={s.title} strapline={s.strapline} strapThumb={s.strapThumb} cards={s.cards} action={playAllOf(s)} more={pageOf(s.more)} />;
+      })}
     </>
   );
 }
@@ -76,6 +117,17 @@ export function Home() {
           {h.shelves.length === 0 ? <Note text={tr('nav-empty')} /> : null}
           <Shelves shelves={h.shelves} feed={h.feed} />
           {h.loadingMore ? <Skeleton rows={1} card={card} /> : null}
+          {/* Past the feed's last shelf, the ways into Explore, as YouTube Music's Home ends. */}
+          {h.shelves.length && !h.more && !h.loadingMore && h.feed == null ? (
+            <ArriveGroup>
+              <Arrive seq={0} rise={10}>
+                <ShelfHeader title={tr('nav-explore')} />
+              </Arrive>
+              <Arrive seq={1} rise={10}>
+                <ExploreTiles />
+              </Arrive>
+            </ArriveGroup>
+          ) : null}
         </>
       )}
     </PageScroll>
@@ -129,6 +181,36 @@ let part: ExplorePart | null = null;
 export function openExplore(p: ExplorePart | null) {
   part = p;
   go({ kind: 'Explore' });
+}
+
+/** What there is to explore, two tiles across (YouTube Music's, at Home's end and under
+ * the past searches): each opens its part of Explore. */
+export function ExploreTiles() {
+  const t = useTheme();
+  const room = useRoom();
+  const w = Math.floor((room - 16) / 2);
+  const tiles: [ExplorePart, string, string][] = [
+    ['New', M.NEW_RELEASES, tr('ui-new-releases')],
+    ['Charts', M.TRENDING, tr('nav-charts')],
+    ['Moods', M.MOOD, tr('nav-mood-genres')],
+    ['Top', M.MUSIC_NOTE, tr('nav-top-songs')],
+  ];
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 16 }}>
+      {tiles.map(([what, glyph, label]) => (
+        <Pressable key={what} accessibilityRole="button" accessibilityLabel={label} onPress={() => openExplore(what)}>
+          {({ pressed }) => (
+            <View style={{ width: w, height: 106, borderRadius: 16, backgroundColor: t.glass(pressed ? 0.16 : 0.1), justifyContent: 'space-between', paddingLeft: 16, paddingRight: 12, paddingTop: 15, paddingBottom: 16 }}>
+              <MIcon glyph={glyph} size={20} style={{ marginLeft: -1 }} />
+              <Text numberOfLines={2} style={[t.font('bold', 16), { color: t.color.text, lineHeight: 20 }]}>
+                {label}
+              </Text>
+            </View>
+          )}
+        </Pressable>
+      ))}
+    </View>
+  );
 }
 
 export function Explore() {

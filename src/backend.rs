@@ -57,6 +57,12 @@ pub enum Req {
     /// `stream`: send the first page as soon as it's in and the rest as they come,
     /// rather than all of it at the end.
     Playlist { id: String, load: u64, stream: bool },
+    /// Who a song known by its name alone is by (`Player::play_for_radio`).
+    SongDetails(String),
+    /// A playlist's first songs, for the panel a shelf shows it in (`ShelfLook::Panels`):
+    /// only a phone's Home asks.
+    #[allow(dead_code)]
+    Preview(String),
     Library,
     History,
     /// Songs the account uploaded to YouTube Music.
@@ -178,7 +184,7 @@ impl Req {
             Req::ForgetSearch(_) => crate::tr!("nav-remove-recent-search"),
             Req::Album { .. } => crate::tr!("ui-album"),
             Req::Artist(_) | Req::ArtistReleases { .. } => crate::tr!("ui-artist"),
-            Req::Playlist { .. } => crate::tr!("transfer-playlist"),
+            Req::Playlist { .. } | Req::Preview(_) => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
             Req::Uploads => crate::tr!("nav-uploads"),
@@ -195,7 +201,7 @@ impl Req {
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
             Req::Art { .. } => crate::tr!("discord-album-art"),
-            Req::Radio { .. } => crate::tr!("ui-radio"),
+            Req::Radio { .. } | Req::SongDetails(_) => crate::tr!("ui-radio"),
             Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } => crate::tr!("player-comments"),
             Req::Related { .. } => crate::tr!("player-related"),
             Req::Link { .. } => crate::tr!("link-open"),
@@ -229,9 +235,12 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Preview(_) | Req::SongDetails(_) | Req::Reachable)
     }
 }
+
+/// How many of a playlist's songs its panel on Home shows.
+pub const PREVIEW: usize = 3;
 
 /// What a link is looked up for.
 #[derive(Clone, Copy, PartialEq)]
@@ -629,6 +638,12 @@ pub enum Resp {
     LoadFailed { load: u64, failed: Box<Resp> },
     /// `Req::Reachable`'s answer.
     Reachable(bool),
+    /// `Req::SongDetails`'s answer: the song as the queue lists it.
+    SongDetails(Track),
+    /// `Req::Preview`'s answer: the playlist's first songs (none: they couldn't be had,
+    /// and aren't asked for again).
+    #[allow(dead_code)]
+    Preview { id: String, tracks: Vec<Track> },
 }
 
 impl Resp {
@@ -638,6 +653,7 @@ impl Resp {
             self,
             Resp::Home(_)
                 | Resp::HomeMore(_)
+                | Resp::Preview { .. }
                 | Resp::QuickPicksMore { .. }
                 | Resp::Suggest { .. }
                 | Resp::SearchIn(_)
@@ -1543,6 +1559,14 @@ impl Backend {
                     Resp::Collection { load, c, more: false }
                 }
                 Req::Playlist { id, load, stream: true } => self.stream_playlist(id, load, me).await?,
+                Req::SongDetails(id) => match ytm::song(api, &id, me).await? {
+                    Some(track) => Resp::SongDetails(track),
+                    None => return Ok(None),
+                },
+                Req::Preview(id) => {
+                    let tracks = ytm::playlist(api, &id, me, Some(PREVIEW)).await.map(|c| c.tracks.into_iter().take(PREVIEW).collect()).unwrap_or_default();
+                    Resp::Preview { id, tracks }
+                }
                 Req::Artist(id) => Resp::Artist(ytm::artist(api, &id, me).await?),
                 Req::ArtistReleases { id, asked, shelf, source } => {
                     let page = ytm::artist_releases(api, &source, me).await;

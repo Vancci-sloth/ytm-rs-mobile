@@ -5,7 +5,7 @@
 //! is told when that may have changed (`Event::Content`); what's tapped comes back as an
 //! act (`act`, shaped like the desktop's `ui::Action`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,7 +18,7 @@ use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore
 use crate::find::{ListFind, Sort, sort_options};
 use crate::jam::Cmd;
 use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start, Taken, Unliked};
-use crate::model::{Card, Chip, Shelf, ShelfKind, Target, Track, browse_label, shelf_title};
+use crate::model::{Card, Chip, Shelf, ShelfKind, ShelfLook, Target, Track, browse_label, shelf_title};
 use crate::nav::{LibTab, Page};
 use crate::play::Play;
 use crate::player::queue::{Entry, QueueFill};
@@ -42,6 +42,8 @@ const ONLINE_WAIT_MOST: Duration = Duration::from_secs(60);
 const HOME_MORE_FORGOTTEN: Duration = Duration::from_secs(20);
 /// Quick picks grows by at most this many songs (`responses.rs`, `QuickPicksMore`).
 const MORE_PICKS: usize = 24;
+/// How many playlists' first songs are asked for at a time, for their panels on Home.
+const PREVIEWS_AT_ONCE: usize = 2;
 /// Last launch's name, picture and playlists, kept in the data folder (the desktop's
 /// `account_cache`).
 const ACCOUNT_CACHE: &str = "account.json";
@@ -228,8 +230,16 @@ pub(crate) struct Content {
     /// A card's Play pressed before its list was here: it plays once it comes, unless
     /// the player called it off since (the count of its drops then).
     play_pending: Option<(Target, bool, u64)>,
+    /// The song a pending play of a playlist starts at (a song tapped in its panel).
+    play_pending_from: Option<String>,
     /// Play next / Add to queue of a card, waiting for its songs.
     queue_pending: Vec<(Target, bool)>,
+    /// The first songs of the playlists Home shows as panels (`ShelfLook::Panels`), the
+    /// ones still to ask for, and how many are on their way.
+    previews: HashMap<String, Vec<Track>>,
+    previews_wanted: VecDeque<String>,
+    previews_asked: HashSet<String>,
+    previews_out: usize,
     hl: &'static str,
     /// The channels the account can act as, when they were last asked for, and the one
     /// being switched to (`App::channels`, `channels_asked`, `switching_to`).
@@ -432,6 +442,11 @@ impl Content {
             lists: Lists::default(),
             find: ListFind::default(),
             play_pending: None,
+            play_pending_from: None,
+            previews: HashMap::new(),
+            previews_wanted: VecDeque::new(),
+            previews_asked: HashSet::new(),
+            previews_out: 0,
             queue_pending: Vec::new(),
             hl: crate::settings::locale().hl,
             channels: None,
@@ -943,6 +958,9 @@ impl Content {
         play.set_source(None);
         self.play_pending = None;
         self.queue_pending.clear();
+        self.previews.clear();
+        self.previews_wanted.clear();
+        self.previews_asked.clear();
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
@@ -1386,6 +1404,12 @@ impl Content {
                     h.continuation = page.continuation;
                     h.loading_more = None;
                 }
+                self.want_previews();
+            }
+            Resp::Preview { id, tracks } => {
+                self.previews_out = self.previews_out.saturating_sub(1);
+                self.previews.insert(id, tracks);
+                self.ask_previews();
             }
             Resp::QuickPicksMore { seed, tracks } => {
                 let hl = self.hl;
@@ -1734,6 +1758,33 @@ impl Content {
         if self.page == Page::Home {
             self.loading = false;
         }
+        self.want_previews();
+    }
+
+    /// The playlists Home shows as panels need their first songs, which the feed doesn't
+    /// send: asked for a couple at a time, in the order they show.
+    fn want_previews(&mut self) {
+        let Some(h) = &self.home else { return };
+        for s in h.shelves.iter().filter(|s| s.look == ShelfLook::Panels) {
+            let ShelfKind::Cards(cards) = &s.kind else { continue };
+            for c in cards {
+                if let Target::Playlist(id) = &c.target
+                    && self.previews_asked.insert(id.clone())
+                {
+                    self.previews_wanted.push_back(id.clone());
+                }
+            }
+        }
+        self.ask_previews();
+    }
+
+    fn ask_previews(&mut self) {
+        while self.previews_out < PREVIEWS_AT_ONCE
+            && let Some(id) = self.previews_wanted.pop_front()
+        {
+            self.previews_out += 1;
+            self.backend.request(Req::Preview(id));
+        }
     }
 
     /// A search's next page: only into the results it was asked for, and only while that
@@ -1812,8 +1863,9 @@ impl Content {
         {
             let (shuffled, live) = (*shuffled, *at == play.drops());
             self.play_pending = None;
+            let from = self.play_pending_from.take();
             if live {
-                self.play_opened(&id, shuffled, play);
+                self.play_opened(&id, shuffled, from.as_deref(), play);
             }
         }
     }
@@ -1901,10 +1953,12 @@ impl Content {
         }
     }
 
-    /// Play a kept album or playlist from the start; one still coming in fills the queue
-    /// as the rest arrives (`collections::play_opened`).
-    fn play_opened(&mut self, id: &str, shuffled: bool, play: &Play) {
+    /// Play a kept album or playlist from the start, or from the song `from` when it has
+    /// it; one still coming in fills the queue as the rest arrives
+    /// (`collections::play_opened`).
+    fn play_opened(&mut self, id: &str, shuffled: bool, from: Option<&str>, play: &Play) {
         let Some(o) = self.lists.get(id).filter(|o| !o.c.tracks.is_empty()) else { return };
+        let at = from.and_then(|song| o.c.tracks.iter().position(|t| t.id == song)).unwrap_or(0);
         let fill = self.lists.receiving(id).then(|| QueueFill { id: id.to_owned(), load: o.load, ran_out: false });
         let source = if o.c.is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
         let tracks = self.listed(Some(&source), o.c.tracks.clone());
@@ -1912,7 +1966,7 @@ impl Content {
         if shuffled {
             play.with(|p| p.play_shuffled(tracks, fill));
         } else {
-            play.with(|p| p.play_list_filling(tracks, 0, fill));
+            play.with(|p| p.play_list_filling(tracks, at, fill));
         }
     }
 
@@ -1942,7 +1996,7 @@ impl Content {
         }
         // Another play asked for: a song's link still being looked up is dropped
         // (`playback::drop_pending_play`).
-        if matches!(str_of(&v, "type")?, "Play" | "PlayFound" | "QueueJump" | "Shuffle" | "PlayCollection" | "Radio" | "Mix") {
+        if matches!(str_of(&v, "type")?, "Play" | "PlayFound" | "QueueJump" | "Shuffle" | "PlayCollection" | "PlayFrom" | "Radio" | "Mix") {
             self.drop_link_play();
         }
         match str_of(&v, "type")? {
@@ -1953,7 +2007,7 @@ impl Content {
                 let i = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 play.with_room(|p, s| p.jam_guest_play(s, tracks, i));
             }
-            "Shuffle" | "PlayCollection" | "QueueCollection" if play.jam_guest() => toast(crate::tr!("jam-add-one")),
+            "Shuffle" | "PlayCollection" | "PlayFrom" | "QueueCollection" if play.jam_guest() => toast(crate::tr!("jam-add-one")),
             // A row: the list from it. The song playing pauses or goes on instead.
             kind @ ("Play" | "PlayFound") => {
                 let tracks: Vec<Track> = of(&v, "tracks")?;
@@ -1988,10 +2042,11 @@ impl Content {
             "PlayCollection" => {
                 let target: Target = of(&v, "target")?;
                 let shuffle = v.get("shuffle").and_then(Value::as_bool).unwrap_or(false);
+                self.play_pending_from = None;
                 match &target {
                     Target::Album(id) | Target::Playlist(id) if self.lists.get(id).is_some() => {
                         let id = id.clone();
-                        self.play_opened(&id, shuffle, play);
+                        self.play_opened(&id, shuffle, None, play);
                     }
                     _ => {
                         self.queue_pending.retain(|(p, _)| *p != target);
@@ -2002,6 +2057,24 @@ impl Content {
                             target => self.backend.request(Req::PlayCollection { target }),
                         }
                     }
+                }
+            }
+            // A song in a playlist's panel on Home: the playlist from that song. The song
+            // playing pauses or goes on instead.
+            "PlayFrom" => {
+                let id = str_of(&v, "id")?.to_owned();
+                let song = str_of(&v, "song")?.to_owned();
+                let target = Target::Playlist(id.clone());
+                if play.with(|p| p.current_id() == Some(song.as_str())) && play.source().as_ref() == Some(&target) {
+                    play.with(|p| p.toggle());
+                } else if self.lists.get(&id).is_some() {
+                    self.play_opened(&id, false, Some(&song), play);
+                } else {
+                    self.queue_pending.retain(|(p, _)| *p != target);
+                    toast(crate::tr!("status-starting-playback"));
+                    self.play_pending = Some((target, false, play.drops()));
+                    self.play_pending_from = Some(song);
+                    self.load_list(&id, false, false);
                 }
             }
             "QueueCollection" => {
@@ -2690,7 +2763,18 @@ impl Content {
                     }
                     // The account's own Listen again hides its strapline and picture.
                     let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
-                    out.push(json!({ "key": format!("{i}-{}", s.title), "title": title, "strapline": strap, "strapThumb": thumb, "cards": list }));
+                    // A panel's songs, by its playlist: none yet while they're on their way.
+                    let songs: serde_json::Map<String, Value> = match s.look {
+                        ShelfLook::Panels => list
+                            .iter()
+                            .filter_map(|c| match &c.target {
+                                Target::Playlist(id) => Some((id.clone(), rows(self.previews.get(id)?.iter().filter(|t| shows(t))))),
+                                _ => None,
+                            })
+                            .collect(),
+                        _ => Default::default(),
+                    };
+                    out.push(json!({ "key": format!("{i}-{}", s.title), "title": title, "strapline": strap, "strapThumb": thumb, "cards": list, "look": s.look, "more": s.more, "songs": songs }));
                 }
                 ShelfKind::Songs { tracks, rows: n } => {
                     out.push(json!({
@@ -2700,6 +2784,7 @@ impl Content {
                         "tracks": rows(tracks.iter().filter(|t| shows(t))),
                         "rows": n,
                         "morePicks": picks == Some(i),
+                        "more": s.more,
                     }));
                 }
             }

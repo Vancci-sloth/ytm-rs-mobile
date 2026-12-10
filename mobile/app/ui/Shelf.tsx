@@ -136,15 +136,18 @@ export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: numbe
   );
 }
 
+/** What a shelf's heading can end in: a button (Play all) or an arrow to a page of its own. */
+export type HeadingEnd = { label: string; onPress(): void };
+
 /** Cards scrolling sideways under a shelf's title (`cards_shelf`). */
-export function CardsShelf({ title, strapline, strapThumb, cards, onEnd }: { title: string; strapline?: string | null; strapThumb?: string | null; cards: CardData[]; onEnd?(): void }) {
+export function CardsShelf({ title, strapline, strapThumb, cards, onEnd, action, more }: { title: string; strapline?: string | null; strapThumb?: string | null; cards: CardData[]; onEnd?(): void; action?: HeadingEnd; more?: HeadingEnd }) {
   const w = useCardWidth();
   if (!cards.length) return null;
   return (
     <Later height={SHELF_HEAD + w + CARD_TEXT + SHELF_GAP}>
       <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} strapline={strapline} strapThumb={strapThumb} />
+          <ShelfHeader title={title} strapline={strapline} strapThumb={strapThumb} action={action} more={more} />
         </Arrive>
         <HScroll
           count={cards.length}

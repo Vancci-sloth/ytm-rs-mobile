@@ -193,6 +193,10 @@ impl Player {
 
     /// Just `t`, for its radio to follow: the radio's order is its own, so shuffle goes off.
     pub fn play_for_radio(&mut self, t: Track) {
+        // Known by its name alone (Speed dial's squares say no more): who it's by is asked for.
+        if t.artists.is_empty() {
+            self.backend.request(Req::SongDetails(t.id.clone()));
+        }
         let played = self.queue.replace(vec![t], 0, None);
         self.start_queue(played, Start::Usual);
     }
@@ -802,6 +806,12 @@ impl Player {
         } else if !self.buffering {
             self.prefetch_next();
         }
+    }
+
+    /// A song as the queue lists it came (`Req::SongDetails`): the one queued by its name
+    /// alone learns who it's by.
+    pub fn on_song_details(&mut self, t: Track) {
+        self.queue.learn(&t);
     }
 
     /// A radio couldn't come (its error is shown already).

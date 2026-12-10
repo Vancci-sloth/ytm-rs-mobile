@@ -552,6 +552,7 @@ impl Play {
         match r {
             Resp::Radio { seed, tracks, smart, ask } => self.with(|p| p.on_radio(seed, tracks, smart, ask)),
             Resp::RadioFailed { ask } => self.with(|p| p.radio_failed(ask)),
+            Resp::SongDetails(t) => self.with(|p| p.on_song_details(t)),
             Resp::PlayingAs { generation, listed, song } => self.with(|p| p.on_playing_as(generation, listed, song)),
             Resp::StagedSong { generation, listed, song } => self.with(|p| p.on_staged_song(generation, listed, song)),
             Resp::MusicVideo { song, video } => self.with(|p| {
