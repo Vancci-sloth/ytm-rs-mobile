@@ -113,7 +113,9 @@ libc = "0.2"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-strip = true
+# Debug info only: the symbols stay, UniFFI's metadata among them, which build.sh writes
+# the Kotlin bindings from.
+strip = "debuginfo"
 panic = "unwind"
 
 # No debug info in debug builds: with it the library is over half a gigabyte, too big to

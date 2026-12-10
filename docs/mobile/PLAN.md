@@ -248,3 +248,17 @@ mobile/
 sh mobile/rust/build.sh                  # core, for the emulator and phones
 cd mobile/app && npx expo run:android    # the app
 ```
+
+An APK to install on a phone, its JavaScript inside it (no Metro), signed with the debug
+key as Expo's template signs release builds until one of our own is set up:
+
+```sh
+sh mobile/rust/build.sh --release        # core, optimized, for phones and the emulator
+cd mobile/app/android && ./gradlew app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
+# → mobile/app/android/app/build/outputs/apk/release/app-release.apk
+```
+
+The release build shrinks the app's Java (R8): `modules/ytm-core/android/proguard-rules.pro`
+keeps JNA and the UniFFI bindings, which it reaches by reflection. An emulator runs the
+x86_64 half; an arm64-only APK doesn't start on one through its ARM translation (React
+Native's loader looks for its libraries under the emulator's own ABI).

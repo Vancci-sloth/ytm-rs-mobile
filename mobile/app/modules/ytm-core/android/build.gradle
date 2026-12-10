@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    // What a release app's shrinking has to keep of JNA and the bindings.
+    consumerProguardFiles 'proguard-rules.pro'
   }
   lintOptions {
     abortOnError false
