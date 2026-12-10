@@ -1,17 +1,19 @@
 // An artist's page (`pages::artist`): the banner with the name over it, the buttons, top
 // songs, releases (which load more as their shelf reaches its end), and the rest by kind.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, tr, usePlayer, useContent, type Card, type Thumb, type Track } from '../core';
-import { useTheme } from '../theme';
+import { act, tr, usePlayer, useContent, useInsets, type Card, type Thumb, type Track } from '../core';
+import { colorOf, useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
-import { Pill } from '../ui/controls';
+import { activeState } from '../ui/Card';
+import { GlyphButton, Pill, RoundButton } from '../ui/controls';
 import { I } from '../ui/icon';
 import { CardsShelf, GUTTER, ShelfHeader, useCardWidth } from '../ui/Shelf';
+import { PlayButton } from '../ui/PlayButton';
 import { SongRow } from '../ui/SongRow';
+import { setTopHero, TOP_H } from '../ui/TopBar';
 import { PageScroll, Placeholder } from './common';
-import { PlayPill } from './Collection';
 
 type ArtistData = {
   id: string;
@@ -37,28 +39,32 @@ type ArtistData = {
   description: string | null;
 };
 
-/** The banner, cover-fit by its top band, darkening towards the name (`pages.rs:1492-1525`). */
+/** How tall the banner stands: most of the screen's width, as YouTube Music's. */
+const heroHeight = (width: number, height: number) => Math.round(Math.min(width * 0.9, Math.max(240, height * 0.5)));
+
+/** The banner from edge to edge and up under the top bar, fading into the page, the
+ * name over its foot (`pages.rs:1492-1525`, as a phone has it). */
 function Hero({ a }: { a: ArtistData }) {
   const t = useTheme();
-  const { width } = useWindowDimensions();
-  const w = width - 2 * GUTTER;
-  const h = Math.min(380, Math.max(240, w * 0.34));
-  const ratio = a.banner && a.banner.height > 0 ? a.banner.width / a.banner.height : 16 / 9;
-  // The picture as wide as the hero, its top band showing.
-  const imgH = w / ratio;
-  const wash = t.tokens.preset.app?.header_gradient ?? [0, 0.85];
+  const { width, height } = useWindowDimensions();
+  const insets = useInsets();
+  const h = heroHeight(width, height);
+  const bg = colorOf(t.color.bg);
+  const wash = (x: number) => `rgba(${bg[0]},${bg[1]},${bg[2]},${x})`;
   return (
-    <View style={{ width: w, height: h, borderRadius: t.corner(14), overflow: 'hidden', backgroundColor: a.banner ? t.glassPanel(0.07) : t.color.accent + '40' }}>
-      {a.banner ? <Image source={{ uri: a.banner.url }} style={{ position: 'absolute', left: 0, top: 0, width: w, height: Math.max(h, imgH) }} resizeMode="cover" /> : null}
-      <LinearGradient
-        colors={[`rgba(0,0,0,${wash[0]})`, `rgba(0,0,0,${wash[1]})`]}
-        style={{ position: 'absolute', left: 0, right: 0, top: h / 2 - 40, bottom: 0 }}
-      />
-      <View style={{ position: 'absolute', left: 28, right: 20, bottom: 30 }}>
-        <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.5} style={[t.font('bold', 58), { color: '#ffffff' }]}>
+    <View>
+      <View style={{ marginHorizontal: -GUTTER, height: h, backgroundColor: a.banner ? t.glassPanel(0.07) : t.color.accent + '40' }}>
+        {a.banner ? <Image source={{ uri: a.banner.url }} style={{ position: 'absolute', inset: 0 }} resizeMode="cover" /> : null}
+        <LinearGradient pointerEvents="none" colors={[wash(0.62), wash(0)]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: insets.top + TOP_H + 36 }} />
+        <LinearGradient pointerEvents="none" colors={[wash(0), wash(0.72), wash(1)]} locations={[0, 0.7, 1]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: h * 0.6 }} />
+      </View>
+      {/* The wash goes on under the picture, into the page's own background. */}
+      <LinearGradient pointerEvents="none" colors={[wash(1), wash(0)]} style={{ position: 'absolute', left: -GUTTER, right: -GUTTER, top: h, height: 150 }} />
+      <View style={{ marginTop: -64 }}>
+        <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.6} style={[t.font('bold', 38), { color: t.color.text, lineHeight: 44 }]}>
           {a.name}
         </Text>
-        {a.subscribers ? <Text style={[t.font('regular', 14), { color: 'rgba(255,255,255,0.7)', marginTop: 2 }]}>{a.subscribers}</Text> : null}
+        {a.subscribers ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 4 }]}>{a.subscribers}</Text> : null}
       </View>
     </View>
   );
@@ -94,24 +100,44 @@ export function Artist({ id }: { id: string }) {
   const p = usePlayer();
   const view = useContent<ArtistData>({ kind: 'Artist', id });
   const card = useCardWidth();
+  const { width, height } = useWindowDimensions();
+  const insets = useInsets();
   const a = view.data;
+  // The top bar takes the name once the one over the banner has gone under it.
+  const name = a?.name;
+  const at = heroHeight(width, height) - insets.top - TOP_H;
+  useEffect(() => {
+    if (name != null) setTopHero({ title: name, at });
+    return () => setTopHero(null);
+  }, [name, at]);
   if (!a)
     return (
       <PageScroll>
+        <View style={{ height: insets.top + TOP_H }} />
         <Placeholder state={view.state} rows={2} card={card} />
       </PageScroll>
     );
   const first = a.header[0];
+  const active = activeState(p, { Artist: a.id });
   return (
-    <PageScroll>
-      <View style={{ height: 8 }} />
+    <PageScroll hero>
       <Hero a={a} />
-      <View style={{ height: 18 }} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        <PlayPill p={p} target={{ Artist: a.id }} tracks={a.header} />
-        <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => a.header.length && act({ type: 'Shuffle', tracks: a.header })} />
-        {first ? <Pill label={tr('ui-radio')} glyph={I.RADIO} onPress={() => act(a.mix ? { type: 'Mix', track: first, mix: a.mix } : { type: 'Radio', track: first })} /> : null}
-        {a.channel ? <Pill label={tr(a.subscribed ? 'ui-subscribed' : 'ui-subscribe')} disabled={a.subscribing} onPress={() => act({ type: 'Subscribe', on: !a.subscribed })} /> : null}
+      <View style={{ height: 16 }} />
+      {/* Subscribing and its radio at the left; shuffling and the big Play at the right. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        {a.channel ? <Pill label={tr(a.subscribed ? 'ui-subscribed' : 'ui-subscribe')} primary={!a.subscribed} disabled={a.subscribing} onPress={() => act({ type: 'Subscribe', on: !a.subscribed })} /> : null}
+        {first ? <RoundButton glyph={I.RADIO} label={tr('ui-radio')} onPress={() => act(a.mix ? { type: 'Mix', track: first, mix: a.mix } : { type: 'Radio', track: first })} /> : null}
+        <View style={{ flex: 1 }} />
+        {a.header.length ? <GlyphButton glyph={I.SHUFFLE} size={24} label={tr('ui-shuffle')} onPress={() => act({ type: 'Shuffle', tracks: a.header })} /> : null}
+        <PlayButton
+          radius={28}
+          playing={active === true}
+          buffering={false}
+          onPress={() => {
+            if (active != null) act({ type: 'TogglePlay' });
+            else if (a.header.length) act({ type: 'Play', tracks: a.header, index: 0 });
+          }}
+        />
       </View>
       {a.top.length ? (
         <ArriveGroup>

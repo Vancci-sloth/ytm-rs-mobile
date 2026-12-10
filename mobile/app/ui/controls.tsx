@@ -70,6 +70,31 @@ export function MorePill({ label, onPress }: { label: string; onPress(e: Gesture
   );
 }
 
+/** A round button with an icon alone, 44 across (a page's actions beside its big Play). */
+export function RoundButton({ glyph, label, onPress, disabled }: { glyph: string; label: string; onPress(e: GestureResponderEvent): void; disabled?: boolean }) {
+  const t = useTheme();
+  const c = t.tokens.preset.app?.controls ?? {};
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={disabled} hitSlop={4}>
+      {({ pressed }) => (
+        <View
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: t.glass((c.button_fill ?? 0.1) + (c.button_hover ?? 0.08) * (pressed ? 1 : 0)),
+            opacity: disabled ? 0.45 : 1,
+          }}
+        >
+          <Icon glyph={glyph} size={20} />
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
 /** A chip: 34 tall, semibold 13.5; picked, it's filled with the text's colour. */
 export function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
   const t = useTheme();

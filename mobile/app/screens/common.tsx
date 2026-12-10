@@ -3,17 +3,21 @@
 // while there's nothing to show, the retry when it couldn't load, and the offline page.
 import { useRef, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent } from 'react-native';
-import { act, go, tr, type PageState } from '../core';
+import { act, go, tr, useInsets, type PageState } from '../core';
 import { useTheme } from '../theme';
 import { PageScrollProvider, usePageScroll } from '../ui/arrive';
 import { Pill } from '../ui/controls';
 import { I } from '../ui/icon';
 import { GUTTER } from '../ui/Shelf';
 import { Skeleton } from '../ui/skeleton';
+import { TOP_H, topHeroScroll } from '../ui/TopBar';
 
-/** A page's scroll: `onNearEnd` when its end is less than 700 points away (Home's more). */
-export function PageScroll({ children, onNearEnd }: { children: ReactNode; onNearEnd?(): void }) {
+/** A page's scroll: `onNearEnd` when its end is less than 700 points away (Home's more).
+ * `hero`: the page starts with a picture under the top bar, which is told how far it
+ * has scrolled. */
+export function PageScroll({ children, onNearEnd, hero }: { children: ReactNode; onNearEnd?(): void; hero?: boolean }) {
   const t = useTheme();
+  const insets = useInsets();
   const { scroll, onScroll, onLayout } = usePageScroll();
   const near = (e: { nativeEvent: NativeScrollEvent }) => {
     const n = e.nativeEvent;
@@ -25,11 +29,14 @@ export function PageScroll({ children, onNearEnd }: { children: ReactNode; onNea
       onScroll={(e) => {
         onScroll(e);
         near(e);
+        if (hero) topHeroScroll(e.nativeEvent.contentOffset.y);
       }}
       onContentSizeChange={() => onNearEnd && scroll.h > 0 && onNearEnd()}
-      scrollEventThrottle={32}
+      scrollEventThrottle={hero ? 16 : 32}
       contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}
-      refreshControl={<RefreshControl refreshing={false} onRefresh={() => act({ type: 'Refresh' })} colors={[t.color.accent]} progressBackgroundColor={t.color.menuSolid} />}
+      refreshControl={
+        <RefreshControl refreshing={false} progressViewOffset={hero ? insets.top + TOP_H : 0} onRefresh={() => act({ type: 'Refresh' })} colors={[t.color.accent]} progressBackgroundColor={t.color.menuSolid} />
+      }
     >
       <PageScrollProvider scroll={scroll}>{children}</PageScrollProvider>
     </ScrollView>

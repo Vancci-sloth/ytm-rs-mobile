@@ -21,7 +21,7 @@ import { VideoFullLayer } from './ui/VideoFull';
 import { Snackbar } from './ui/Snackbar';
 import { useSwipe } from './ui/swipe';
 import { TAB_H, TabBar } from './ui/TabBar';
-import { TopBar } from './ui/TopBar';
+import { TOP_H, TopBar, underTopBar } from './ui/TopBar';
 import { TransferCard } from './ui/TransferCard';
 
 // The core first: the look and the frame come from it.
@@ -87,6 +87,7 @@ function Frame() {
   const barSwipe = useSwipe((up) => shell({ type: 'OpenNowPlaying', open: up }));
   const pageIn = usePageIn(frame.visits);
   const barRoom = track ? BAR_H : 0;
+  const under = !frame.settingsOpen && underTopBar(frame.page.kind);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.color.bg }}>
@@ -94,13 +95,17 @@ function Frame() {
       {/* Nothing drawn under Now playing once it's all the way up; the page keeps where it was. */}
       <View style={{ flex: 1, display: npUp ? 'none' : 'flex' }}>
         <Backdrop light={t.light} />
-        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: TAB_H + insets.bottom + barRoom }}>
-          <TopBar />
-          <Animated.View style={[{ flex: 1 }, pageIn]}>
+        <View style={{ flex: 1, paddingBottom: TAB_H + insets.bottom + barRoom }}>
+          {/* A page with a picture at its top (an album, an artist) starts at the top of
+              the screen, the bar over it; the rest start under the bar. */}
+          <Animated.View style={[{ flex: 1, paddingTop: under ? 0 : insets.top + TOP_H }, pageIn]}>
             <PageView key={JSON.stringify(frame.page) + frame.settingsOpen} />
           </Animated.View>
           {/* A Spotify transfer's progress, above the player while browsing. */}
           <TransferCard />
+          <View style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
+            <TopBar inset={insets.top} />
+          </View>
         </View>
         <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
           <TabBar inset={insets.bottom} />

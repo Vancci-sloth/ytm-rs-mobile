@@ -2,7 +2,8 @@
 // logo (the sidebar's), then search and the account. Forward has no
 // button: the way forward is kept, as the desktop keeps it, but a phone has no gesture
 // for it.
-import { Image, Pressable, Text, View } from 'react-native';
+import { useSyncExternalStore } from 'react';
+import { Animated, Image, Pressable, Text, View } from 'react-native';
 import { Triangle } from './shapes';
 import { go, openSettings, shell, tr, useAccount, useShell } from '../core';
 import { useTheme } from '../theme';
@@ -10,6 +11,29 @@ import { css, lerpColor, parse } from '../theme/color';
 import { I, Icon } from './icon';
 
 export const TOP_H = 56;
+
+/** A page whose picture runs up under the bar (an album, a playlist, an artist): the bar
+ * is clear over it, and fills in with the page's `title` once it's scrolled `at` points. */
+type Hero = { title: string; at: number };
+let hero: Hero | null = null;
+const heroSubs = new Set<() => void>();
+const heroY = new Animated.Value(0);
+export function setTopHero(h: Hero | null) {
+  if (h?.title === hero?.title && h?.at === hero?.at) return;
+  hero = h;
+  if (!h) heroY.setValue(0);
+  heroSubs.forEach((f) => f());
+}
+/** How far the page under the bar has scrolled. */
+export const topHeroScroll = (y: number) => heroY.setValue(y);
+const heroSubscribe = (f: () => void) => {
+  heroSubs.add(f);
+  return () => {
+    heroSubs.delete(f);
+  };
+};
+/** The pages drawn from the top of the screen, under the bar. */
+export const underTopBar = (kind: string) => kind === 'Album' || kind === 'Playlist' || kind === 'Artist';
 
 /** The tabs' pages, and what the bar calls them ('' for Home: its logo says it). */
 const ROOTS: Record<string, string | undefined> = { Home: '', Explore: 'nav-explore', Library: 'nav-library', Jam: 'nav-listen-together' };
@@ -74,9 +98,10 @@ function AccountButton() {
   );
 }
 
-export function TopBar() {
+export function TopBar({ inset }: { inset: number }) {
   const t = useTheme();
   const frame = useShell();
+  const over = useSyncExternalStore(heroSubscribe, () => hero);
   const page = frame.page;
   const logo = t.tokens.preset.app.top_bar ?? {};
   // The pages the tabs lead to have no way back shown (Android's Back still goes back):
@@ -85,26 +110,36 @@ export function TopBar() {
   const back = frame.settingsOpen || (frame.canGoBack && root == null);
   // The other pages draw their own title, as the desktop's `page_title`.
   const title = frame.settingsOpen ? frame.settingsTitle : root ? tr(root) : '';
+  // Over a page's picture: clear, then filled in with its title as the picture leaves.
+  const clear = !frame.settingsOpen && underTopBar(page.kind);
+  const filled = over && clear ? heroY.interpolate({ inputRange: [Math.max(0, over.at - 48), Math.max(1, over.at)], outputRange: [0, 1], extrapolate: 'clamp' }) : null;
   return (
-    <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
-      {back ? <Button glyph={I.CHEVRON_LEFT} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 8 }} />}
-      {page.kind === 'Home' && !frame.settingsOpen ? (
-        <Pressable onPress={() => go({ kind: 'Home' })} style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 4 }}>
-          <Logo />
-          <Text style={[t.font('bold', logo.logo_text ? 17 : 22), { color: t.color.text, marginLeft: 8 }]}>{logo.logo_text || 'Music'}</Text>
-        </Pressable>
-      ) : (
-        <Text numberOfLines={1} style={[t.font('bold', root ? 24 : 20), { color: t.color.text, marginLeft: 4, flexShrink: 1 }]}>
-          {title}
-        </Text>
-      )}
-      <View style={{ flex: 1 }} />
-      {frame.settingsOpen ? null : (
-        <>
-          <Button glyph={I.SEARCH} label={tr('nav-search-music')} onPress={() => go({ kind: 'Search', id: '' })} />
-          <AccountButton />
-        </>
-      )}
+    <View style={{ paddingTop: inset }}>
+      {clear ? <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: t.color.bg, opacity: filled ?? 0 }} /> : null}
+      <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
+        {back ? <Button glyph={I.CHEVRON_LEFT} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 8 }} />}
+        {page.kind === 'Home' && !frame.settingsOpen ? (
+          <Pressable onPress={() => go({ kind: 'Home' })} style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 4 }}>
+            <Logo />
+            <Text style={[t.font('bold', logo.logo_text ? 17 : 22), { color: t.color.text, marginLeft: 8 }]}>{logo.logo_text || 'Music'}</Text>
+          </Pressable>
+        ) : filled && over ? (
+          <Animated.Text numberOfLines={1} style={[t.font('bold', 18), { color: t.color.text, marginLeft: 4, flexShrink: 1, opacity: filled }]}>
+            {over.title}
+          </Animated.Text>
+        ) : (
+          <Text numberOfLines={1} style={[t.font('bold', root ? 24 : 20), { color: t.color.text, marginLeft: 4, flexShrink: 1 }]}>
+            {title}
+          </Text>
+        )}
+        <View style={{ flex: 1 }} />
+        {frame.settingsOpen ? null : (
+          <>
+            <Button glyph={I.SEARCH} label={tr('nav-search-music')} onPress={() => go({ kind: 'Search', id: '' })} />
+            <AccountButton />
+          </>
+        )}
+      </View>
     </View>
   );
 }
