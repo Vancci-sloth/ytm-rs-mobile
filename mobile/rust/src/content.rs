@@ -163,6 +163,9 @@ pub(crate) struct Content {
     /// The search box's suggestions (`suggest.rs`).
     suggest: suggest::State,
     link: link::State,
+    /// Playlists kept at the top of Library › Playlists and Add to playlist, last pinned
+    /// first (the desktop's `pinned`, kept in pinned.json).
+    pinned: Vec<String>,
     logged_in: bool,
     /// The sign-in page is open (`App::signing_in`).
     signing_in: Arc<AtomicBool>,
@@ -370,12 +373,14 @@ impl Content {
             backend.warm_signed_in();
         }
         let dl = downloads::Downloads::new(&backend);
+        let pinned = std::fs::read(backend_pinned(&backend)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
             dl,
             backend,
             related: related::State::default(),
             suggest: suggest::State::default(),
             link: link::State::default(),
+            pinned,
             logged_in,
             signing_in: Arc::new(AtomicBool::new(false)),
             account_name: cache.name,
@@ -616,12 +621,12 @@ impl Content {
         }
     }
 
-    /// The playlists songs can go in, the query's (`playlists_to_add_to`).
+    /// The playlists songs can go in, pinned ones first, the query's (`playlists_to_add_to`).
     fn playlists_to_add_to(&self, query: &str) -> Vec<&Card> {
-        self.library
-            .as_ref()
-            .map_or(&[][..], |l| &l.playlists[..])
-            .iter()
+        let cards = self.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
+        crate::lists::pinned_first(&self.pinned, cards, 0..cards.len())
+            .into_iter()
+            .map(|i| &cards[i])
             .filter(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL")))
             .filter(|c| query.trim().is_empty() || crate::find::has_words(&c.title, query))
             .collect()
@@ -2202,6 +2207,18 @@ impl Content {
                 self.dialog = None;
                 crate::settings::clear_cache(&self.backend);
             }
+            // Library › Playlists' card menu: pinned ones show first, last pinned first.
+            "Pin" => {
+                let id = str_of(&v, "id")?.to_owned();
+                self.pinned.retain(|p| *p != id);
+                if v.get("on").and_then(Value::as_bool).unwrap_or(false) {
+                    self.pinned.insert(0, id);
+                }
+                if let Err(e) = std::fs::write(backend_pinned(&self.backend), serde_json::to_vec(&self.pinned)?) {
+                    log::warn!("pinned playlists: {e}");
+                }
+                self.changed();
+            }
             "SaveToLibrary" if !self.logged_in => self.toast(crate::tr!("status-sign-in-save")),
             "Subscribe" if !self.logged_in => self.toast(crate::tr!("status-sign-in-subscribe")),
             "Like" => {
@@ -2499,6 +2516,14 @@ impl Content {
         {
             items.push(item(Some("LIBRARY"), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, json!({ "type": "SaveToLibrary", "target": target, "save": !saved })));
         }
+        // Pinning is offered where pinned ones show first: Library › Playlists.
+        if let Target::Playlist(id) = &card.target
+            && self.page == Page::Library(LibTab::Playlists)
+        {
+            let pinned = self.pinned.contains(id);
+            let (glyph, label) = if pinned { ("PIN_OFF", crate::tr!("widget-unpin-playlist")) } else { ("PIN", crate::tr!("widget-pin-playlist")) };
+            items.push(item(Some(glyph), label, json!({ "type": "Pin", "id": id, "on": !pinned })));
+        }
         items.push(divider());
         items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
         Value::Array(items)
@@ -2571,6 +2596,7 @@ impl Content {
                     };
                     let list = cards(list);
                     let order = self.find.cards(page, &list);
+                    let order = if *tab == LibTab::Playlists { crate::lists::pinned_first(&self.pinned, &list, order) } else { order };
                     let (sort, label, options) = self.sort_of(page, false);
                     json!({
                         "cards": order.iter().map(|&i| &list[i]).collect::<Vec<_>>(),
@@ -2767,6 +2793,11 @@ fn items(rows: &[Taken]) -> Vec<(String, String)> {
 
 fn account_cache(backend: &Backend) -> PathBuf {
     backend.data_dir().join(ACCOUNT_CACHE)
+}
+
+/// Where the pinned playlists are kept.
+fn backend_pinned(backend: &Backend) -> PathBuf {
+    backend.data_dir().join("pinned.json")
 }
 
 /// Songs for the queue, after the one playing (`next`) or at its end; nothing playing,

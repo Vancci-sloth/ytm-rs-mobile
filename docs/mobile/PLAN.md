@@ -149,8 +149,10 @@ mobile/
    Your own playlist's More menu has Edit (`mobile/rust/src/content/edit.rs`): its name,
    description and visibility, and its picture from the system's picker, made square as
    the desktop makes it; and Collaborate, its switches, invite link and collaborators.
-   Still to come: Spotify's way in, with its transfer (10); uploading; switching
-   channels; and pinning playlists)*
+   A playlist's card in Library › Playlists pins it, to the top there and in Add to
+   playlist, kept in pinned.json (`lists::pinned_first`, shared with the desktop's
+   sidebar). Spotify's way in came with its transfer (10), and switching channels with
+   Settings (9). Still to come: uploading)*
 9. **Settings** — every section.
    *(done: the core lays Settings out (`mobile/rust/src/settings.rs`) with the desktop's
    rows, strings, keys and defaults, kept as app.ron keeps them; the app draws the
@@ -180,7 +182,7 @@ mobile/
     and tabs, Check tracks with its candidates and a pick made from Search, the done
     and failed pages, and a card above the player while it runs elsewhere. With it
     came a playlist's own Delete, with its confirm and Undo; its Edit and Collaborate
-    are still to come. Downloads (`mobile/rust/src/content/downloads.rs` over the desktop's
+    came with 8. Downloads (`mobile/rust/src/content/downloads.rs` over the desktop's
     `src/downloads.rs`), saved to the phone's Music/ytm-rs (the app's own folder before
     Android 11, which gives no other by path), so other players find them: a song's
     Download and Delete from downloads folder, an album's or playlist's Download with its

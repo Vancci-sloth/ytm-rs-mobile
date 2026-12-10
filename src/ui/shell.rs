@@ -665,7 +665,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             // playlists (the ones "Add to playlist" offers) and Liked Music.
             row_drag::scroll_targets(ui, &app.row_drag);
             let mut dropped = None;
-            for i in super::collections::pinned_first(&app.pinned, playlists, 0..playlists.len()) {
+            for i in crate::lists::pinned_first(&app.pinned, playlists, 0..playlists.len()) {
                 let c = &playlists[i];
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
                 if !ui.is_rect_visible(rect) {

@@ -1771,7 +1771,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             });
             ui.add_space(14.0);
             let pinned = (tab == LibTab::Playlists).then_some(app.pinned.as_slice());
-            let order = super::collections::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));
+            let order = crate::lists::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));
             grid(ui, cards, &order, pinned, &mut app.actions);
         }
     }

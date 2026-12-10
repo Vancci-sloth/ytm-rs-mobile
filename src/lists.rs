@@ -734,6 +734,19 @@ impl SortWait {
     }
 }
 
+/// The playlist cards `order`ed (indices into `cards`), the `pinned` ones first in the
+/// order they're pinned in.
+pub fn pinned_first(pinned: &[String], cards: &[crate::model::Card], order: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    let rank = |i: usize| match &cards[i].target {
+        crate::model::Target::Playlist(id) => pinned.iter().position(|p| p == id),
+        _ => None,
+    };
+    let mut order: Vec<usize> = order.into_iter().collect();
+    // Stable: the rest keep their order.
+    order.sort_by_key(|&i| rank(i).unwrap_or(usize::MAX));
+    order
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -742,6 +755,18 @@ mod tests {
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
+    }
+
+    #[test]
+    fn pinned_playlists_come_first() {
+        use crate::model::{Card, Target};
+        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let cards = [card("a"), card("b"), card("c"), card("d")];
+        let pinned = ["d".to_owned(), "b".to_owned(), "gone".to_owned()];
+        assert_eq!(super::pinned_first(&pinned, &cards, 0..4), [3, 1, 0, 2]);
+        // Sorted some other way, the rest keep that order.
+        assert_eq!(super::pinned_first(&pinned, &cards, [2, 1, 0, 3]), [3, 1, 2, 0]);
+        assert_eq!(super::pinned_first(&[], &cards, 0..4), [0, 1, 2, 3]);
     }
 
     fn collection(id: &str, songs: &[&str]) -> Collection {

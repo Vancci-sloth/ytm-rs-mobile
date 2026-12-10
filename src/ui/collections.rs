@@ -145,7 +145,7 @@ impl App {
     /// The listener's playlists songs can be added to, pinned ones first, that `query` matches.
     pub(super) fn playlists_to_add_to(&self, query: &str) -> Vec<Card> {
         let cards = self.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
-        pinned_first(&self.pinned, cards, 0..cards.len())
+        crate::lists::pinned_first(&self.pinned, cards, 0..cards.len())
             .into_iter()
             .map(|i| &cards[i])
             .filter(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL")))
@@ -550,19 +550,6 @@ fn with_count(subtitle: &str, n: u64) -> Option<String> {
     Some(parts.join(" • "))
 }
 
-/// The playlist cards `order`ed (indices into `cards`), the `pinned` ones first in the
-/// order they're pinned in.
-pub(super) fn pinned_first(pinned: &[String], cards: &[Card], order: impl IntoIterator<Item = usize>) -> Vec<usize> {
-    let rank = |i: usize| match &cards[i].target {
-        Target::Playlist(id) => pinned.iter().position(|p| p == id),
-        _ => None,
-    };
-    let mut order: Vec<usize> = order.into_iter().collect();
-    // Stable: the rest keep their order.
-    order.sort_by_key(|&i| rank(i).unwrap_or(usize::MAX));
-    order
-}
-
 /// "1,234 tracks" -> (1234, "track").
 /// Where `row` is in your own playlist as kept in `lists`, unless that one waits to be
 /// deleted (`deleting`).
@@ -590,20 +577,9 @@ fn count_of(part: &str) -> Option<(u64, &str)> {
 mod tests {
     use super::super::lists::Lists;
     use super::super::queue::{Entry, Queue, Repeat};
-    use super::{own_row_in, pinned_first, same_rows, with_count};
+    use super::{own_row_in, same_rows, with_count};
     use crate::backend::Collection;
-    use crate::model::{Card, Target, Track};
-
-    #[test]
-    fn pinned_playlists_come_first() {
-        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
-        let cards = [card("a"), card("b"), card("c"), card("d")];
-        let pinned = ["d".to_owned(), "b".to_owned(), "gone".to_owned()];
-        assert_eq!(pinned_first(&pinned, &cards, 0..4), [3, 1, 0, 2]);
-        // Sorted some other way, the rest keep that order.
-        assert_eq!(pinned_first(&pinned, &cards, [2, 1, 0, 3]), [3, 1, 2, 0]);
-        assert_eq!(pinned_first(&[], &cards, 0..4), [0, 1, 2, 3]);
-    }
+    use crate::model::Track;
 
     #[test]
     fn a_card_counts_what_its_playlist_has() {
