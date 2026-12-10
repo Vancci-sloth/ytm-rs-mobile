@@ -2,7 +2,7 @@
 // `icon_button`): sizes, fills and the press that shrinks them, as the theme sets them.
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { useTheme } from '../theme';
-import { I, Icon } from './icon';
+import { I, Icon, MIcon } from './icon';
 
 /** Text that reads on `hex` (`theme::on_fill`). */
 function onFill(hex: string): string {
@@ -70,8 +70,9 @@ export function MorePill({ label, onPress }: { label: string; onPress(e: Gesture
   );
 }
 
-/** A round button with an icon alone, 44 across (a page's actions beside its big Play). */
-export function RoundButton({ glyph, label, onPress, disabled }: { glyph: string; label: string; onPress(e: GestureResponderEvent): void; disabled?: boolean }) {
+/** A round button with an icon alone, 48 across (a page's actions beside its big Play).
+ * `glyph` is Lucide's, or with `symbol` a Material Symbol (`M`). */
+export function RoundButton({ glyph, symbol, label, onPress, disabled }: { glyph: string; symbol?: boolean; label: string; onPress(e: GestureResponderEvent): void; disabled?: boolean }) {
   const t = useTheme();
   const c = t.tokens.preset.app?.controls ?? {};
   return (
@@ -79,28 +80,28 @@ export function RoundButton({ glyph, label, onPress, disabled }: { glyph: string
       {({ pressed }) => (
         <View
           style={{
-            width: 44,
-            height: 44,
-            borderRadius: 22,
+            width: 48,
+            height: 48,
+            borderRadius: 24,
             alignItems: 'center',
             justifyContent: 'center',
             backgroundColor: t.glass((c.button_fill ?? 0.1) + (c.button_hover ?? 0.08) * (pressed ? 1 : 0)),
             opacity: disabled ? 0.45 : 1,
           }}
         >
-          <Icon glyph={glyph} size={20} />
+          {symbol ? <MIcon glyph={glyph} size={24} /> : <Icon glyph={glyph} size={21} />}
         </View>
       )}
     </Pressable>
   );
 }
 
-/** A chip: 34 tall, semibold 13.5; picked, it's filled with the text's colour. */
+/** A chip, as YouTube Music's: 32 tall with small corners; picked, it's filled with the text's colour. */
 export function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
   const t = useTheme();
   const look = t.tokens.preset.app?.chip_look ?? {};
-  const height = look.height ?? 34;
-  const radius = Math.min(17, Math.max(4, t.tokens.radius.widget * 0.55));
+  const height = 32;
+  const radius = t.tokens.preset.app?.chip_radius ?? Math.min(16, Math.max(4, t.tokens.radius.widget * 0.55));
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={label} onPress={onPress}>
       {({ pressed }) => (
@@ -108,12 +109,12 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
           style={{
             height,
             borderRadius: radius,
-            paddingHorizontal: 14,
+            paddingHorizontal: 12,
             justifyContent: 'center',
-            backgroundColor: selected ? t.color.text : t.glass(0.09 + 0.06 * (pressed ? 1 : 0)),
+            backgroundColor: selected ? t.color.text : t.glass((look.fill ?? 0.1) + 0.06 * (pressed ? 1 : 0)),
           }}
         >
-          <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: selected ? t.color.onText : t.color.text }]}>
+          <Text numberOfLines={1} style={[t.font(look.weight ?? 'regular', 14), { color: selected ? t.color.onText : t.color.text }]}>
             {label}
           </Text>
         </View>

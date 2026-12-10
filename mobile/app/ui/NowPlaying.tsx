@@ -1,32 +1,31 @@
 // Now playing (§3), as a phone shows it: the whole screen, sliding up over the player
-// bar, always dark. Laid out as YouTube Music's own app has it: the artwork big, the
-// title and who it's by under it at the left with the heart, a row of the song's
-// actions, the seek line with its times, the transport, and at the bottom the tabs of
-// its panel (Up next, Lyrics, Related, Comments). A tab picked brings the panel up from
-// below as the cover glides up and shrinks beside its title; the one showing, picked
-// again, takes it back down. Swiping down does too, and then closes Now playing.
-// A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core,
-// with the Song/Video switch in the header.
+// bar, always dark. Laid out as YouTube Music's own app has it, to its measures: the
+// header (close, Song/Video, where it plays, the menu), the artwork big, the title and
+// who it's by under it at the left, a row of the song's actions (like and dislike, the
+// lyrics, comments, save, share, download, radio), the seek line with its times, the
+// transport, and at the bottom the handle of its queue. The queue, the lyrics, related or
+// the comments come up from below as a panel while the artwork grows to the screen's
+// width behind the title; a swipe down takes the panel back down, then closes Now playing.
+// A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
-import { ForceDark, useTheme } from '../theme';
+import { colorOf, css, ForceDark, lerpColor, useTheme } from '../theme';
 import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
 import { useHeldSeek } from './Bar';
 import { CommentsPanel } from './Comments';
 import { Fullbleed } from './Fullbleed';
-import { GlyphButton, IconButton } from './controls';
+import { IconButton } from './controls';
 import { Cover } from './Cover';
-import { glyphOf, I, Icon } from './icon';
+import { I, Icon, M, MIcon } from './icon';
 import { openItems, openMenu } from './Menu';
-import { PlayButton } from './PlayButton';
 import { openPlayOn } from './PlayOn';
-import { DislikeButton, Heart, RED } from './Rating';
 import { RelatedPanel } from './Related';
 import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
+import { Equalizer } from './SongRow';
 import { ROOMY, SeekLine } from './SeekLine';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
@@ -34,18 +33,18 @@ import { tap, useSwipe } from './swipe';
 import { fmtEnd, fmtTime } from './time';
 
 /** Room at the sheet's sides, and at a video's: it's wider than the cover. */
-const PADX = 24;
+const PADX = 20;
 const VIDEO_PADX = 12;
 const HEADER = 48;
-/** The cover's side beside its title, over a panel. */
-const SMALL = 56;
 /** Under the cover: the actions' row, the seek line with its times, the transport and
- * the panel's tabs with their handle. */
+ * the queue's handle with its name. */
 const ACTIONS_H = 36;
 const TIMES_H = 18;
 const TRANSPORT_H = 72;
-const HANDLE_H = 14;
-export const TABS_H = 54;
+const HANDLE_H = 24;
+export const TABS_H = 84;
+/** A row of the queue. */
+const QUEUE_ROW = 64;
 /** How far the panel's content rises as it fades in, points. */
 const SLIDE = 24;
 
@@ -64,43 +63,55 @@ type Places = {
   panelH: number;
 };
 
-function places(width: number, height: number, insets: Insets, look: any, video: boolean): Places {
+function places(width: number, height: number, insets: Insets, look: any, video: boolean, line: number): Places {
   const np = look.now_playing ?? {};
   const titlePx = np.title_px ?? 24;
   const artistPx = np.artist_px ?? 16;
-  const textH = Math.round(titlePx * 1.3 + artistPx * 1.35);
+  // The title's line and the artist's, as the face sets them (`Theme.font`).
+  const textH = Math.round(titlePx * line) + Math.round(artistPx * line);
   const w = width - 2 * PADX;
-  const y0 = insets.top + 6 + HEADER + 10;
+  const y0 = insets.top + HEADER;
   const bottom = height - insets.bottom;
-  const seekH = 2 * ROOMY + 4 + TIMES_H;
-  const controlsH = seekH + 4 + TRANSPORT_H;
-  // Alone: what's under the cover takes its room first, and the cover the rest.
-  const under = 18 + textH + 16 + ACTIONS_H + 12 + controlsH + 10 + TABS_H;
+  // The seek line takes ROOMY above and below it for a finger; its times, then the transport.
+  const seekH = 2 * ROOMY + 2 + TIMES_H - 4;
+  const controlsH = seekH + TRANSPORT_H;
+  // Alone, as YouTube Music spaces them: the cover 35 under the header, the title 43
+  // under it, the actions 24 on, the seek line 33 on, and 24 over the queue's handle.
+  // What's under the cover takes its room first, and the cover the rest.
+  const under = 43 + textH + 24 + ACTIONS_H + 21 + controlsH + 24 + TABS_H;
   const room = bottom - y0 - under;
-  const side = Math.max(120, Math.min(w, room, look.cover?.max_px ?? Infinity));
-  const top = y0 + Math.max(0, room - side) * 0.4;
-  const aTitle = top + side + 18;
-  const aActions = aTitle + textH + 16;
-  const aControls = aActions + ACTIONS_H + 12;
+  const side = Math.max(120, Math.min(w, room - 12, look.cover?.max_px ?? Infinity));
+  const top = y0 + Math.min(35, Math.max(12, room - side)) + Math.max(0, room - side - 35) * 0.4;
+  const aTitle = top + side + 43;
+  const aActions = aTitle + textH + 24;
+  const aControls = aActions + ACTIONS_H + 21;
   // A video: 16:9 in the middle of the cover's square, and at the top over a panel.
   const vw = width - 2 * VIDEO_PADX;
   const vh = (vw * 9) / 16;
-  // Over a panel: the cover small beside its title; a video keeps its size, the title under it.
-  const bTitle: [number, number] = video ? [PADX, y0 + vh + 14] : [PADX + SMALL + 14, y0 + (SMALL - textH) / 2];
-  const bControls = video ? bTitle[1] + textH + 8 : y0 + SMALL + 10;
-  const bTabs = bControls + controlsH + 6;
+  // Over a panel the cover grows to the screen's width from its very top, the title over
+  // its foot; a video keeps its size, the title under it.
+  const bTitle: [number, number] = video ? [PADX, y0 + 10 + vh + 14] : [PADX, width - 75];
+  const bControls = bTitle[1] + textH + (video ? 8 : 17);
+  const bTabs = bControls + controlsH + 15;
   return {
     textH,
     side,
-    cover: { a: [PADX + (w - side) / 2, top], b: [PADX, y0], scale: SMALL / side },
-    video: { x: VIDEO_PADX, w: vw, h: vh, a: top + (side - vh) / 2, b: y0 },
-    // The heart keeps its place at the title's right, so the title is as wide either way.
-    title: { w: w - (video ? 52 : SMALL + 14), a: [PADX, aTitle], b: bTitle },
+    cover: { a: [PADX + (w - side) / 2, top], b: [0, 0], scale: width / side },
+    video: { x: VIDEO_PADX, w: vw, h: vh, a: top + (side - vh) / 2, b: y0 + 10 },
+    title: { w, a: [PADX, aTitle], b: bTitle },
     actions: [aActions, bTitle[1] + textH + 16],
     controls: [aControls, bControls],
     tabs: [bottom - TABS_H, bTabs],
     panelH: height - bTabs,
   };
+}
+
+/** Now playing's flat colours, as YouTube Music tints it: the cover's colour, darkened,
+ * darker still at the bottom. */
+function tintOf(accent: string | undefined): [string, string] {
+  const c = colorOf(accent || '#3a3a3a');
+  const black = [0, 0, 0, 255] as const;
+  return [css(lerpColor(c, black, 0.62)), css(lerpColor(c, black, 0.84))];
 }
 
 /** `widgets::default_chip`: the same in every theme. */
@@ -126,98 +137,167 @@ function Chip({ label, on, disabled, onPress }: { label: string; on: boolean; di
   );
 }
 
-/** A round button of the header's. */
-function HeaderButton({ glyph, size, label, color, onPress }: { glyph: string; size: number; label: string; color?: string; onPress(x: number, y: number): void }) {
+/** A button of the header's: 48 points square, a Material icon. */
+function HeaderButton({ glyph, size, label, color, filled = true, onPress }: { glyph: string; size: number; label: string; color?: string; filled?: boolean; onPress(x: number, y: number): void }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}
-      hitSlop={6}
-      style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? 'rgba(255,255,255,0.12)' : 'transparent' })}
+      style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? 'rgba(255,255,255,0.12)' : 'transparent' })}
     >
-      <Icon glyph={glyph} size={size} color={color} />
+      <MIcon glyph={glyph} size={size} color={color ?? '#ffffff'} filled={filled} />
     </Pressable>
   );
 }
 
-/** "Play on" (the player bar's button on the desktop): the speakers' kind, its name saying
- * which, lit while the music goes (or is on its way) to them. Opens the menu under it. */
+/** "Play on" (the player bar's button on the desktop), lit while the music goes (or is on
+ * its way) to other speakers. Opens the menu under it. */
 function PlayOnButton({ on }: { on: { glyph: string; lit: boolean; label: string } }) {
   const t = useTheme();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const open = () => ref.current?.measureInWindow((x, y, w, h) => openPlayOn(x, y, w, h));
   return (
     <View ref={ref} collapsable={false}>
-      <HeaderButton glyph={on.glyph} size={21} label={on.label} color={on.lit ? t.color.accent : undefined} onPress={open} />
+      <HeaderButton glyph={on.lit ? M.CAST_CONNECTED : M.CAST} size={24} filled={on.lit} label={on.label} color={on.lit ? t.color.accent : undefined} onPress={open} />
     </View>
   );
 }
 
-/** Song or Video in the header's middle, as YouTube Music's own apps have it: one
- * switch of two halves. The choice is this play's only. */
+/** Song or Video in the header's middle, as YouTube Music's own app has it: one switch
+ * of two halves, headphones and a screen. The choice is this play's only. */
 function SongVideoSwitch({ picked }: { picked: boolean }) {
-  const t = useTheme();
   const pick = (video: boolean) => video !== picked && player({ type: 'SongVideo', video });
-  const half = (label: string, video: boolean) => (
+  const half = (glyph: string, label: string, video: boolean) => (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ selected: video === picked }}
       onPress={() => pick(video)}
-      style={{ height: 30, paddingHorizontal: 14, borderRadius: 15, justifyContent: 'center', backgroundColor: video === picked ? '#f2f0f5' : 'transparent' }}
+      // Drawn anew as it's filled: a view that was clear and then gets a fill shows it without its corners.
+      key={`${video}${video === picked}`}
+      style={{ width: 44, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: video === picked ? 'rgba(255,255,255,0.2)' : 'transparent' }}
     >
-      <Text style={[t.font('semibold', 13), { color: video === picked ? '#0f0f0f' : '#f2f0f5' }]}>{label}</Text>
+      <MIcon glyph={glyph} size={20} color="#ffffff" filled={video === picked} />
     </Pressable>
   );
   return (
-    <View style={{ flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.1)' }}>
-      {half(tr('ui-song'), false)}
-      {half(tr('ui-video'), true)}
+    <View style={{ flexDirection: 'row', width: 96, height: 36, padding: 2, justifyContent: 'space-between', borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.3)' }}>
+      {half(M.HEADPHONES, tr('ui-song'), false)}
+      {half(M.VIDEO, tr('ui-video'), true)}
     </View>
   );
 }
 
-/** What the song's actions row shows of its menu, in this order (the rest is under ⋮). */
-const ACTIONS = ['AddToPlaylist', 'SaveToLibrary', 'Download', 'DeleteDownload', 'Radio', 'Share'];
+/** What the song's actions row shows of its menu, in this order (the rest is under ⋮),
+ * and the icon each has there. */
+const ACTIONS: [string, string][] = [
+  ['AddToPlaylist', M.PLAYLIST_ADD],
+  ['Share', M.SHARE],
+  ['Download', M.DOWNLOAD],
+  ['DeleteDownload', M.DOWNLOAD_DONE],
+  ['Radio', M.RADIO],
+  ['SaveToLibrary', M.LIBRARY_ADD],
+];
 
-function ActionPill({ glyph, label, children, onPress }: { glyph?: string | null; label: string; children?: ReactNode; onPress(): void }) {
+/** One of the actions: 36 tall and round, an icon and its name. */
+function ActionPill({ glyph, label, on, disabled, onPress }: { glyph: string; label: string; on?: boolean; disabled?: boolean; onPress(): void }) {
   const t = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ selected: !!on, disabled: !!disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => ({ height: ACTIONS_H, borderRadius: ACTIONS_H / 2, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', backgroundColor: `rgba(255,255,255,${pressed ? 0.18 : 0.1})` })}
+      style={({ pressed }) => ({ height: ACTIONS_H, borderRadius: ACTIONS_H / 2, paddingLeft: 13, paddingRight: 15, flexDirection: 'row', alignItems: 'center', backgroundColor: `rgba(255,255,255,${pressed ? 0.2 : 0.1})`, opacity: disabled ? 0.4 : 1 })}
     >
-      {children ?? <Icon glyph={glyph ?? I.LINK} size={16} color="#f2f0f5" />}
-      <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: '#f2f0f5', marginLeft: 8 }]}>
+      <MIcon glyph={glyph} size={24} color="#ffffff" filled={!!on} />
+      <Text numberOfLines={1} style={[t.font('medium', 14), { color: '#ffffff', marginLeft: 6 }]}>
         {label}
       </Text>
     </Pressable>
   );
 }
 
-/** The song's actions under its title, as YouTube Music's row of them: what its menu
- * would do, a tap away. They scroll sideways. */
-function Actions({ track, onScroll }: { track: Track; onScroll(): void }) {
+/** Like and dislike in one pill, a line between them: the thumb filled once it's given.
+ * With Safe likes on, a like is taken away by holding it. */
+function Thumbs({ track }: { track: Track }) {
   const ratings = useRatings();
+  const heard = ratings?.heard;
+  const liked = !!heard?.liked;
+  const guarded = liked && !!ratings?.confirm;
+  const rate = (like: boolean) => act({ type: 'Like', track: heard?.track ?? track, like });
+  const dislikes = !!ratings?.player && ratings.signedIn && !!heard;
+  const side = { height: ACTIONS_H, alignItems: 'center' as const, justifyContent: 'center' as const };
+  return (
+    <View style={{ height: ACTIONS_H, borderRadius: ACTIONS_H / 2, flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.1)' }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={tr(liked ? 'ui-unlike' : 'ui-like')}
+        accessibilityState={{ selected: liked }}
+        onPress={() => !guarded && rate(!liked)}
+        onLongPress={() => guarded && rate(false)}
+        delayLongPress={ratings?.holdMs ?? 600}
+        style={({ pressed }) => [side, { paddingLeft: 16, paddingRight: dislikes ? 14 : 16, opacity: pressed ? 0.6 : 1 }]}
+      >
+        <MIcon glyph={M.THUMB_UP} size={24} color="#ffffff" filled={liked} />
+      </Pressable>
+      {dislikes && heard ? (
+        <>
+          <View style={{ width: 1, height: 20, backgroundColor: 'rgba(255,255,255,0.2)' }} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={tr(heard.disliked ? 'ui-remove-dislike' : 'ui-dislike-song')}
+            accessibilityState={{ selected: heard.disliked }}
+            onPress={() => act(heard.disliked ? { type: 'RemoveDislike', id: heard.track.id } : { type: 'Dislike', track: heard.track })}
+            style={({ pressed }) => [side, { paddingLeft: 14, paddingRight: 16, opacity: pressed ? 0.6 : 1 }]}
+          >
+            <MIcon glyph={M.THUMB_DOWN} size={24} color="#ffffff" filled={heard.disliked} />
+          </Pressable>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/** The song's actions under its title, as YouTube Music's row of them: its rating, the
+ * panels (lyrics, comments, related) and what its menu would do, a tap away. They
+ * scroll sideways. */
+function Actions({ track, lyrics, comments, pick, onScroll }: { track: Track; lyrics: boolean; comments: boolean; pick(tab: NpTab): void; onScroll(): void }) {
   const items = useMenu({ track }, track.id);
   const byType = new Map<string, MenuItem & { act: { type?: string } }>();
   for (const it of items) if (!it.divider) byType.set((it.act as { type?: string }).type ?? '', it as MenuItem & { act: { type?: string } });
-  const heard = ratings?.heard?.track.id === track.id ? ratings.heard : null;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} onScrollBeginDrag={onScroll} contentContainerStyle={{ paddingHorizontal: PADX, gap: 8 }}>
-      {ACTIONS.map((type) => {
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} overScrollMode="never" onScrollBeginDrag={onScroll} contentContainerStyle={{ paddingHorizontal: PADX, gap: 8 }}>
+      <Thumbs track={track} />
+      <ActionPill glyph={M.LYRICS} label={tr('settings-lyrics')} disabled={!lyrics} onPress={() => pick('Lyrics')} />
+      {/* Only with Settings › Content › Show comments on. */}
+      {comments ? <ActionPill glyph={M.COMMENT} label={tr('player-comments')} onPress={() => pick('Comments')} /> : null}
+      {ACTIONS.map(([type, glyph]) => {
         const it = byType.get(type);
-        return it && !it.divider ? <ActionPill key={type} glyph={glyphOf(it.glyph)} label={it.label} onPress={() => act(it.act)} /> : null;
+        return it && !it.divider ? <ActionPill key={type} glyph={glyph} label={it.label} on={type === 'DeleteDownload'} onPress={() => act(it.act)} /> : null;
       })}
-      {/* Disliking it, with the player's button on (Settings › Ratings). */}
-      {ratings?.player && ratings.signedIn && heard ? (
-        <View style={{ width: ACTIONS_H, height: ACTIONS_H, borderRadius: ACTIONS_H / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' }}>
-          <DislikeButton disliked={heard.disliked} size={17} hit={ACTIONS_H} onPress={() => act(heard.disliked ? { type: 'RemoveDislike', id: track.id } : { type: 'Dislike', track })} />
-        </View>
-      ) : null}
+      <ActionPill glyph={M.QUEUE_MUSIC} label={tr('player-related')} onPress={() => pick('Related')} />
     </ScrollView>
+  );
+}
+
+/** A button of the transport's: a Material icon in a 56-point square; `dot`: the
+ * accent's dot under one that's on. */
+function Transport({ glyph, size, label, dot, onPress }: { glyph: string; size: number; label: string; dot?: boolean; onPress(): void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={dot == null ? undefined : { selected: dot }}
+      onPress={onPress}
+      style={({ pressed }) => ({ width: 56, height: 56, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+    >
+      <MIcon glyph={glyph} size={size} color="#ffffff" filled />
+      {dot ? <View style={{ position: 'absolute', bottom: 6, width: 4, height: 4, borderRadius: 2, backgroundColor: t.color.accent }} /> : null}
+    </Pressable>
   );
 }
 
@@ -234,12 +314,12 @@ function Controls({ onTake }: { onTake(): void }) {
     hold(secs);
     player({ type: 'Seek', ms: Math.round(secs * 1000) });
   };
-  const timeStyle = [t.font(chrome.time_weight ?? 'regular', 12.5), { color: t.color.textDim, opacity: chrome.time_alpha ?? 1 }];
+  const timeStyle = [t.font(chrome.time_weight ?? 'regular', 12), { color: t.color.textDim, opacity: chrome.time_alpha ?? 1 }];
   const toggleLeft = () => shell({ type: 'ToggleTimeLeft' });
   return (
     <View>
       <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} />
-      <View style={{ height: TIMES_H, marginTop: -6, flexDirection: 'row', justifyContent: 'space-between' }}>
+      <View style={{ height: TIMES_H, marginTop: -4, flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={timeStyle} onPress={toggleLeft}>
           {fmtTime(shownPos)}
         </Text>
@@ -247,27 +327,27 @@ function Controls({ onTake }: { onTake(): void }) {
           {fmtEnd(shownPos, p.total, frame.timeLeft)}
         </Text>
       </View>
-      <View style={{ height: TRANSPORT_H, marginTop: 10, marginHorizontal: -8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <GlyphButton glyph={I.SHUFFLE} size={22} label={tr('ui-shuffle')} dot={!!state?.shuffled} onPress={() => player({ type: 'ToggleShuffle' })} />
-        <GlyphButton glyph={I.SKIP_BACK} size={30} label={tr('ui-previous')} onPress={() => player({ type: 'Prev' })} />
-        <PlayButton radius={TRANSPORT_H / 2} playing={!!state?.playing} buffering={!!state?.buffering} onPress={() => player({ type: 'Toggle' })} />
-        <GlyphButton glyph={I.SKIP_FORWARD} size={30} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />
-        <GlyphButton glyph={state?.repeat === 'one' ? I.REPEAT_1 : I.REPEAT} size={22} label={tr('ui-repeat')} dot={!!state && state.repeat !== 'off'} onPress={() => player({ type: 'Repeat' })} />
+      {/* As YouTube Music places them: shuffle and repeat at the edges, previous and next
+          nearer the play disc than to them. */}
+      <View style={{ height: TRANSPORT_H, marginHorizontal: 4 - PADX, flexDirection: 'row', alignItems: 'center' }}>
+        <Transport glyph={M.SHUFFLE} size={24} label={tr('ui-shuffle')} dot={!!state?.shuffled} onPress={() => player({ type: 'ToggleShuffle' })} />
+        <View style={{ flex: 26 }} />
+        <Transport glyph={M.PREVIOUS} size={48} label={tr('ui-previous')} onPress={() => player({ type: 'Prev' })} />
+        <View style={{ flex: 38 }} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')}
+          onPress={() => player({ type: 'Toggle' })}
+          style={({ pressed }) => ({ width: TRANSPORT_H, height: TRANSPORT_H, borderRadius: TRANSPORT_H / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff', transform: [{ scale: pressed ? 0.94 : 1 }] })}
+        >
+          {state?.buffering ? <ActivityIndicator size={30} color="#0f0f0f" /> : <MIcon glyph={state?.playing ? M.PAUSE : M.PLAY} size={state?.playing ? 44 : 52} color="#0f0f0f" filled />}
+        </Pressable>
+        <View style={{ flex: 38 }} />
+        <Transport glyph={M.NEXT} size={48} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />
+        <View style={{ flex: 26 }} />
+        <Transport glyph={state?.repeat === 'one' ? M.REPEAT_ONE : M.REPEAT} size={24} label={tr('ui-repeat')} dot={!!state && state.repeat !== 'off'} onPress={() => player({ type: 'Repeat' })} />
       </View>
     </View>
-  );
-}
-
-/** One of the panel's tabs: its name, lit with a line under it while it's the one up. */
-function Tab({ label, on, disabled, onPress }: { label: string; on: boolean; disabled?: boolean; onPress(): void }) {
-  const t = useTheme();
-  return (
-    <Pressable accessibilityRole="tab" accessibilityState={{ selected: on, disabled }} disabled={disabled} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }} style={{ height: TABS_H - HANDLE_H, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1 }}>
-      <Text numberOfLines={1} style={[t.font('semibold', 14), { color: on ? '#ffffff' : t.color.textDim }]}>
-        {label}
-      </Text>
-      <View style={{ position: 'absolute', bottom: 4, width: 20, height: 3, borderRadius: 1.5, backgroundColor: on ? '#ffffff' : 'transparent' }} />
-    </Pressable>
   );
 }
 
@@ -275,6 +355,7 @@ const Row = memo(function Row({
   track,
   index,
   current,
+  playing,
   added,
   grip,
   lifted,
@@ -283,6 +364,7 @@ const Row = memo(function Row({
   track: Track;
   index: number;
   current: boolean;
+  playing: boolean;
   added?: string | null;
   /** Its grip, to drag it to another place in the queue (not the song playing). */
   grip?: ReactNode;
@@ -301,25 +383,30 @@ const Row = memo(function Row({
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
-        height: 56,
-        paddingHorizontal: 8,
-        paddingLeft: grip ? 0 : 8,
-        borderRadius: 8,
-        backgroundColor: pressed || current ? t.glass(0.07) : 'transparent',
+        height: QUEUE_ROW,
+        paddingLeft: 16,
+        paddingRight: grip ? 0 : 16,
+        backgroundColor: pressed ? t.glass(0.07) : 'transparent',
       })}
     >
-      {grip}
-      <Cover thumbs={track.thumbs} side={40} radius={t.tokens.radius.thumb} />
-      <View style={{ flex: 1, marginLeft: 12 }}>
-        <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: current ? t.color.accent : t.color.text }]}>
+      <View>
+        <Cover thumbs={track.thumbs} side={48} radius={t.tokens.radius.thumb} />
+        {current ? (
+          <View style={{ position: 'absolute', inset: 0, borderRadius: t.tokens.radius.thumb, backgroundColor: t.shade(0.5), alignItems: 'center', justifyContent: 'center' }}>
+            <Equalizer side={22} playing={playing} color="#ffffff" />
+          </View>
+        ) : null}
+      </View>
+      <View style={{ flex: 1, marginLeft: 16 }}>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
           {track.title}
         </Text>
-        <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim }]}>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
           {/* Who added it first: in a narrow queue the end of the line is cut off. */}
-          {added ? (artists ? `${added} • ${artists}` : added) : artists}
+          {[added, artists, track.duration ? fmtTime(track.duration) : null].filter(Boolean).join(' • ')}
         </Text>
       </View>
-      {track.duration ? <Text style={[t.font('regular', 13), { color: t.color.textDim, marginLeft: 8 }]}>{fmtTime(track.duration)}</Text> : null}
+      {grip}
     </Pressable>
     {line ? <DropLine edge={line} /> : null}
     </View>
@@ -339,7 +426,7 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   const drag = useRowDrag(
     { list, box },
     queue.length,
-    56,
+    QUEUE_ROW,
     (from, gap) => {
       if (queue[from]) act({ type: 'QueueMove', from, gap, id: queue[from].id });
     },
@@ -357,12 +444,12 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       {/* Above the list, so they stay in sight however far it's scrolled. Beside what
           it's playing from, the desktop's header buttons: signed in, all of it into a
           playlist; with more than the song playing, the queue cleared. */}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 8, minHeight: 48 }}>
         <View style={{ flex: 1 }}>
           <PlayingFromLine />
         </View>
-        {account.signedIn ? <IconButton glyph={I.LIST_PLUS} size={17} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
-        {state.queue.length > (index != null ? 1 : 0) ? <IconButton glyph={I.TRASH_2} size={17} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
+        {account.signedIn ? <IconButton glyph={I.LIST_PLUS} size={20} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
+        {state.queue.length > (index != null ? 1 : 0) ? <IconButton glyph={I.TRASH_2} size={20} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
       </View>
       <AutoplayCheck on={state.settings?.autoplay ?? true} />
       {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
@@ -372,7 +459,7 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       data={state.queue}
       extraData={drag.at}
       keyExtractor={(tr, i) => `${i}:${tr.id}`}
-      getItemLayout={(_, i) => ({ length: 56, offset: 56 * i, index: i })}
+      getItemLayout={(_, i) => ({ length: QUEUE_ROW, offset: QUEUE_ROW * i, index: i })}
       initialScrollIndex={index ?? 0}
       onScrollBeginDrag={onScroll}
       scrollEnabled={drag.scrollEnabled}
@@ -383,14 +470,15 @@ function UpNext({ onScroll }: { onScroll(): void }) {
           track={item}
           index={i}
           current={i === index}
+          playing={state.playing}
           added={state.added?.[i]}
-          grip={movable && i !== index ? <Grip drag={drag} row={i} height={56} /> : movable ? <View style={{ width: 32 }} /> : undefined}
+          grip={movable && i !== index ? <Grip drag={drag} row={i} height={QUEUE_ROW} /> : movable ? <View style={{ width: 56 }} /> : undefined}
           lifted={drag.at?.from === i}
           line={lineAt(drag.at, i, state.queue.length)}
         />
       )}
       />
-      <Carried drag={drag} track={drag.at ? state.queue[drag.at.from] : undefined} height={56} />
+      <Carried drag={drag} track={drag.at ? state.queue[drag.at.from] : undefined} height={QUEUE_ROW} />
       </View>
     </View>
   );
@@ -408,9 +496,9 @@ function PlayingFromLine() {
     else act({ type: 'Open', target: from.target });
   };
   return (
-    <View style={{ paddingHorizontal: 8, marginBottom: 8 }}>
-      <Text style={[t.font('regular', 12.5), { color: t.color.textDim }]}>{from.label}</Text>
-      <Text numberOfLines={1} accessibilityRole="link" onPress={open} style={[t.font('semibold', 15), { color: t.color.text, marginTop: 2 }]}>
+    <View style={{ marginBottom: 4 }}>
+      <Text style={[t.font('regular', 13), { color: t.color.textDim }]}>{from.label}</Text>
+      <Text numberOfLines={1} accessibilityRole="link" onPress={open} style={[t.font('bold', 18), { color: t.color.text }]}>
         {from.name}
       </Text>
     </View>
@@ -426,7 +514,7 @@ function AutoplayCheck({ on }: { on: boolean }) {
       accessibilityState={{ checked: on }}
       accessibilityLabel={tr('ui-auto-similar')}
       onPress={() => setSetting('autoplay', !on)}
-      style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 6, marginBottom: 6 }}
+      style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 6, marginBottom: 6 }}
     >
       {/* `widgets::checkbox`: a ring, or the accent with a tick (dark on a pale accent). */}
       <View
@@ -451,7 +539,7 @@ function AutoplayCheck({ on }: { on: boolean }) {
 /** Hosting a jam, above the queue (`jam::order_row`): how it's kept in order, and Shuffle once. */
 function JamOrder({ order }: { order: 'added' | 'listener' }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingBottom: 6 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingBottom: 6 }}>
       <Chip label={tr('jam-order-added')} on={order === 'added'} onPress={() => player({ type: 'JamOrder', order: 'added' })} />
       <Chip label={tr('jam-order-by-listener')} on={order === 'listener'} onPress={() => player({ type: 'JamOrder', order: 'listener' })} />
       <IconButton glyph={I.SHUFFLE} size={14} label={tr('jam-shuffle-once')} onPress={() => player({ type: 'JamShuffleOnce' })} />
@@ -526,11 +614,17 @@ function Sheet() {
   const frame = useShell();
   const track = useCurrent();
   const state = usePlayer();
-  const ratings = useRatings();
   const { width, height } = useWindowDimensions();
   const insets = useInsets();
   const look = t.tokens.preset;
   const np = look.now_playing ?? {};
+
+  const from = usePlayingFromName();
+  // Where the cover fades to over a panel: the page's own colour there.
+  const fade = useMemo(() => {
+    const c = colorOf(tintOf(state?.cover?.accent)[0]);
+    return [css([c[0], c[1], c[2], 0]), css(c)] as const;
+  }, [state?.cover?.accent]);
 
   const tab: NpTab = frame.npTab;
   const video = state?.video;
@@ -565,7 +659,8 @@ function Sheet() {
     [p, want],
   );
 
-  const pl = useMemo(() => places(width, height, insets, look, videoMode), [width, height, insets, look, videoMode]);
+  const line = t.tokens.font.ui.lineHeight;
+  const pl = useMemo(() => places(width, height, insets, look, videoMode, line), [width, height, insets, look, videoMode, line]);
   const g = useMemo(() => {
     const to = (ab: [number, number]) => glide.interpolate({ inputRange: [0, 1], outputRange: ab });
     return {
@@ -605,31 +700,18 @@ function Sheet() {
   const titlePx = np.title_px ?? 24;
   const artistPx = np.artist_px ?? 16;
   const radius = Math.min(pl.side / 2, look.cover?.radius ?? 3);
-  const top = insets.top + 6;
-  const heard = ratings?.heard;
+  const top = insets.top;
   const artists = track.artists.filter((a) => a.name);
+  const album = track.album?.id;
 
   return (
     <View style={{ flex: 1, overflow: 'hidden' }} {...swipe.handlers}>
-      {/* The header: close at the left, where it plays and the song's menu at the right. */}
-      <View style={{ position: 'absolute', top, left: PADX - 12, right: PADX - 12, height: HEADER, flexDirection: 'row', alignItems: 'center' }}>
-        <HeaderButton glyph={I.CHEVRON_DOWN} size={24} label={tr('ui-close-now-playing')} onPress={close} />
-        <View style={{ flex: 1 }} />
-        {state?.playOn ? <PlayOnButton on={state.playOn} /> : null}
-        <HeaderButton glyph={I.ELLIPSIS_VERTICAL} size={20} label={tr('ui-more-options')} onPress={(x, y) => openMenu({ track }, x, y)} />
-      </View>
-      {video?.switch ? (
-        <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, height: HEADER, alignItems: 'center', justifyContent: 'center' }}>
-          <SongVideoSwitch picked={video.picked} />
-        </View>
-      ) : null}
-
       {videoMode ? (
         <Animated.View style={{ position: 'absolute', left: pl.video.x, top: 0, transform: [{ translateY: g.videoY }] }}>
           <VideoStage track={track} w={pl.video.w} h={pl.video.h} playing={!!state?.playing} onTap={tapCover} tapped={tapped} />
         </Animated.View>
       ) : (
-        // Drawn at its full side and shrunk from its top left corner, beside the title.
+        // Drawn at its full side and grown from its top left corner to the screen's width.
         <Animated.View
           style={{
             position: 'absolute',
@@ -641,7 +723,7 @@ function Sheet() {
             transform: [{ translateX: g.coverX }, { translateY: g.coverY }, { scale: g.coverScale }],
           }}
         >
-          <Pressable {...tap(tapCover)} accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')} style={{ borderRadius: radius, elevation: 18, backgroundColor: '#000' }}>
+          <Pressable {...tap(tapCover)} accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')} style={{ borderRadius: radius, backgroundColor: '#000' }}>
             <Cover thumbs={track.thumbs} side={pl.side} radius={radius} />
             {/* Settings › Music videos › Animated covers: the clip over the still cover,
                 faded in by the core once it's moving. */}
@@ -652,17 +734,40 @@ function Sheet() {
             ) : null}
             <TapDisc playing={!!state?.playing} tapped={tapped} />
           </Pressable>
+          {/* Over a panel it's the page's top: darker under the header, and fading into
+              the page's colour under the title. */}
+          <Animated.View pointerEvents="none" style={{ position: 'absolute', left: -1, right: -1, top: -1, bottom: -1, opacity: glide }}>
+            <LinearGradient colors={['rgba(0,0,0,0.55)', 'rgba(0,0,0,0)']} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: '30%' }} />
+            <LinearGradient colors={[fade[0], fade[1]]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '62%' }} />
+          </Animated.View>
         </Animated.View>
       )}
 
-      {/* The title and who it's by, at the left as YouTube Music has them. */}
+      {/* The header: close at the left, where it plays and the song's menu at the right. */}
+      <View style={{ position: 'absolute', top, left: 8, right: 8, height: HEADER, flexDirection: 'row', alignItems: 'center' }}>
+        <HeaderButton glyph={M.DOWN} size={30} label={tr('ui-close-now-playing')} onPress={close} />
+        <View style={{ flex: 1 }} />
+        {state?.playOn ? <PlayOnButton on={state.playOn} /> : null}
+        <HeaderButton glyph={M.MORE_VERT} size={24} label={tr('ui-more-options')} onPress={(x, y) => openMenu({ track }, x, y)} />
+      </View>
+      {video?.switch ? (
+        <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, height: HEADER, alignItems: 'center', justifyContent: 'center' }}>
+          <SongVideoSwitch picked={video.picked} />
+        </View>
+      ) : null}
+
+      {/* The title and who it's by, at the left as YouTube Music has them; the title
+          opens the song's album. */}
       <Animated.View style={{ position: 'absolute', left: 0, top: 0, width: pl.title.w, height: pl.textH, transform: [{ translateX: g.titleX }, { translateY: g.titleY }] }}>
         {(np.show_title ?? true) ? (
           <>
-            <Text numberOfLines={1} style={[t.font('bold', titlePx), { color: '#ffffff', lineHeight: titlePx * 1.3, opacity: np.title_alpha ?? 1 }]}>
-              {track.title}
-            </Text>
-            <Text numberOfLines={1} style={[t.font('regular', artistPx), { color: t.color.textDim, lineHeight: artistPx * 1.35, opacity: np.artist_alpha ?? 1 }]}>
+            <Pressable disabled={!album} onPress={() => album && (close(), go({ kind: 'Album', id: album }))} style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text numberOfLines={1} style={[t.font('bold', titlePx), { color: '#ffffff', opacity: np.title_alpha ?? 1, flexShrink: 1 }]}>
+                {track.title}
+              </Text>
+              {album ? <MIcon glyph={M.RIGHT} size={24} color="rgba(255,255,255,0.8)" filled style={{ marginLeft: 6 }} /> : null}
+            </Pressable>
+            <Text numberOfLines={1} style={[t.font('regular', artistPx), { color: t.color.textDim, opacity: np.artist_alpha ?? 1 }]}>
               {artists.map((a, i) => (
                 <Text key={i} onPress={a.id ? () => go({ kind: 'Artist', id: a.id! }) : undefined}>
                   {a.name}
@@ -673,54 +778,45 @@ function Sheet() {
           </>
         ) : null}
       </Animated.View>
-      {/* Liking the song heard, at the title's right; over a panel the cover's there
-          with the title, and only a video's title has the room. */}
-      <Animated.View pointerEvents={want && !videoMode ? 'none' : 'auto'} style={{ position: 'absolute', right: PADX - 8, top: (pl.textH - 44) / 2, opacity: videoMode ? 1 : g.leaving, transform: [{ translateY: g.titleY }] }}>
-        <Heart
-          liked={!!heard?.liked}
-          confirm={!!ratings?.confirm}
-          holdMs={ratings?.holdMs ?? 600}
-          size={24}
-          hit={44}
-          color={RED}
-          fill={RED}
-          label={tr(heard?.liked ? 'ui-unlike' : 'ui-like')}
-          onRate={(like) => act({ type: 'Like', track: heard?.track ?? track, like })}
-        />
-      </Animated.View>
 
       <Animated.View pointerEvents={want ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: ACTIONS_H, opacity: g.leaving, transform: [{ translateY: g.actionsY }] }}>
-        <Actions track={track} onScroll={swipe.take} />
+        <Actions track={track} lyrics={!videoMode && !noLyrics} comments={!!frame.showComments} pick={pick} onScroll={swipe.take} />
       </Animated.View>
 
       <Animated.View style={{ position: 'absolute', left: PADX, right: PADX, top: 0, transform: [{ translateY: g.controlsY }] }}>
         <Controls onTake={swipe.take} />
       </Animated.View>
 
-      {/* The panel: its handle and tabs stand at the bottom with the cover alone, and
-          come up with what a tab shows under them. */}
+      {/* The panel: its handle and what's playing from stand at the bottom with the
+          cover alone, and come up with what's picked under the handle. */}
       <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: pl.panelH, transform: [{ translateY: g.tabsY }] }}>
-        <View pointerEvents="none" style={{ position: 'absolute', inset: 0, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: 'rgba(255,255,255,0.07)' }} />
-        <Pressable accessibilityLabel={tr('ui-up-next')} onPress={() => pick(want ? tab : 'UpNext')} style={{ height: HANDLE_H, alignItems: 'center', justifyContent: 'flex-end' }}>
-          <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' }} />
+        <Pressable accessibilityLabel={tr('ui-up-next')} onPress={() => pick(want ? tab : 'UpNext')} style={{ height: HANDLE_H, alignItems: 'center', paddingTop: 8 }}>
+          <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' }} />
         </Pressable>
-        <View accessibilityRole="tablist" style={{ height: TABS_H - HANDLE_H, flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: PADX - 14 }}>
-          <Tab label={tr('ui-up-next')} on={want && tab === 'UpNext'} onPress={() => pick('UpNext')} />
-          <Tab label={tr('settings-lyrics')} on={want && tab === 'Lyrics'} disabled={videoMode || noLyrics} onPress={() => pick('Lyrics')} />
-          <Tab label={tr('player-related')} on={want && tab === 'Related'} onPress={() => pick('Related')} />
-          {/* Only with Settings › Content › Show comments on. */}
-          {frame.showComments ? <Tab label={tr('player-comments')} on={want && tab === 'Comments'} onPress={() => pick('Comments')} /> : null}
-        </View>
+        {/* The queue's name under the handle, as YouTube Music's sheet at rest. */}
+        <Animated.View pointerEvents={want ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, top: HANDLE_H, height: TABS_H - HANDLE_H, opacity: g.leaving }}>
+          <Pressable accessibilityRole="button" onPress={() => pick('UpNext')} style={{ flex: 1, alignItems: 'center', paddingTop: 6, paddingHorizontal: PADX }}>
+            <Text numberOfLines={1} style={[t.font('regular', 14), { color: '#ffffff' }]}>
+              {from ?? tr('ui-up-next')}
+            </Text>
+          </Pressable>
+        </Animated.View>
         <Animated.View
           pointerEvents={want ? 'auto' : 'none'}
-          style={{ flex: 1, paddingHorizontal: PADX - 8, paddingBottom: insets.bottom, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}
+          style={{ flex: 1, paddingBottom: insets.bottom, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}
         >
           {panel === 'Lyrics' ? (
-            <LyricsPanel swipeTake={swipe.take} />
+            <View style={{ flex: 1, paddingHorizontal: PADX - 8 }}>
+              <LyricsPanel swipeTake={swipe.take} />
+            </View>
           ) : panel === 'Comments' ? (
-            <CommentsPanel onScroll={swipe.take} />
+            <View style={{ flex: 1, paddingHorizontal: PADX - 8 }}>
+              <CommentsPanel onScroll={swipe.take} />
+            </View>
           ) : panel === 'Related' ? (
-            <RelatedPanel onScroll={swipe.take} />
+            <View style={{ flex: 1, paddingHorizontal: PADX - 4 }}>
+              <RelatedPanel onScroll={swipe.take} />
+            </View>
           ) : panel === 'UpNext' ? (
             <UpNext onScroll={swipe.take} />
           ) : null}
@@ -728,6 +824,21 @@ function Sheet() {
       </Animated.View>
     </View>
   );
+}
+
+/** The name of what's playing (a playlist, an album, a radio), for the sheet's handle. */
+function usePlayingFromName(): string | null {
+  return usePlayingFrom()?.name ?? null;
+}
+
+/** A theme whose Now playing is flat (a colour, or the cover's as a soft gradient) has
+ * it as YouTube Music does: the cover's colour, dark, down the whole sheet. */
+function Tint() {
+  const t = useTheme();
+  const accent = usePlayer()?.cover?.accent;
+  const mode = t.tokens.preset.background?.mode;
+  if (mode !== 'accent_gradient' && mode !== 'solid') return null;
+  return <LinearGradient pointerEvents="none" colors={tintOf(accent)} style={{ position: 'absolute', inset: 0 }} />;
 }
 
 /** The sheet, `t` (eased) of the way up. It takes touches once it's all the way up. */
@@ -758,6 +869,7 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
       {shown || open ? (
         <ForceDark>
           <Backdrop nowPlaying />
+          <Tint />
           {fullbleed ? (
             <>
               <Fullbleed />

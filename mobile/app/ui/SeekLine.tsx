@@ -36,7 +36,7 @@ export function SeekLine({
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
   const h = useAnimBool(drag != null, t.dur(0.15));
-  const px = roomy ? Math.max(chrome.progress_px ?? 3, 4) : (chrome.progress_px ?? 3);
+  const px = chrome.progress_px ?? 3;
   const lip = roomy ? ROOMY : LIP;
   const below = roomy ? ROOMY : BELOW;
   const shown = drag ?? pos;

@@ -2,11 +2,11 @@
 // title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
 // a long press opens the menu, as a right click does on the desktop.
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
+import { Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
 import { act, tr, usePlayer, useRatings, useRowShown, type Track } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Cover } from './Cover';
-import { I, Icon } from './icon';
+import { I, Icon, M, MIcon } from './icon';
 import { openMenu } from './Menu';
 import { DropLine } from './rowDrag';
 import { Heart, Shape } from './Rating';
@@ -45,7 +45,7 @@ export function Equalizer({ side, playing, color }: { side: number; playing: boo
 }
 
 /** Artists' names, each with a page opening it (`widgets::linked_text`). */
-export function Linked({ text, links, style, color, lines = 1 }: { text: string; links: { name: string; id?: string | null }[]; style: object; color: string; lines?: number }) {
+export function Linked({ text, links, style, color, linkColor, lines = 1 }: { text: string; links: { name: string; id?: string | null }[]; style: StyleProp<TextStyle>; color: string; linkColor?: string; lines?: number }) {
   // The names in the text, in order, each found once.
   const parts: { s: string; id?: string }[] = [];
   let rest = text;
@@ -61,7 +61,7 @@ export function Linked({ text, links, style, color, lines = 1 }: { text: string;
     <Text numberOfLines={lines} style={[style, { color }]}>
       {parts.map((p, i) =>
         p.id ? (
-          <Text key={i} suppressHighlighting onPress={() => act({ type: 'Open', target: { Artist: p.id } })}>
+          <Text key={i} suppressHighlighting style={linkColor ? { color: linkColor } : undefined} onPress={() => act({ type: 'Open', target: { Artist: p.id } })}>
             {p.s}
           </Text>
         ) : (
@@ -100,6 +100,8 @@ export type RowProps = {
   lifted?: boolean;
   /** A row carried would land above it or below it. */
   line?: 'top' | 'bottom' | null;
+  /** A shelf's row, as YouTube Music's Home has them: 72 tall with a 56-point cover, no length. */
+  big?: boolean;
 };
 
 /** A downloaded song's mark (`widgets::download_mark`): a down arrow in an accent dot. */
@@ -134,18 +136,21 @@ function PickMark({ on }: { on: boolean }) {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line }: RowProps) {
+export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line, big }: RowProps) {
   const t = useTheme();
   const p = usePlayer();
   const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
   const playing = !!p?.playing;
   const look = t.tokens.preset.app?.row_look ?? {};
-  const height = look.height ?? 56;
-  const thumb = look.thumb_px ?? 40;
-  const pad = look.pad ?? 10;
+  const height = big ? 72 : 64;
+  const thumb = big ? 56 : 48;
+  const pad = 0;
   const c = t.color;
   const artists = track.albumArtists ? '' : track.artists.map((a) => a.name).join(', ');
-  const sub = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
+  const by = track.playsText ? (artists ? `${artists} • ${track.playsText}` : track.playsText) : artists;
+  // A list's row says how long the song is after who it's by, as YouTube Music's does.
+  const timed = track.duration && !big ? fmtTime(track.duration) : '';
+  const sub = timed ? (by ? `${by} • ${timed}` : timed) : by;
   const menu = (e: GestureResponderEvent) => openMenu({ track, album, row }, e.nativeEvent.pageX, e.nativeEvent.pageY);
   const titleColor = current ? c.accent : c.text;
   // Its rating (`ratings::row`): what's rated is the video a song version stands in for.
@@ -157,14 +162,17 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
   // A disliked song's row dims (Settings › Song ratings › Dim disliked).
   const opacity = ratings?.dim && rating === 'dislike' ? 0.58 : 1;
   return (
-    <View style={{ height, marginBottom: 6, flexDirection: 'row', alignItems: 'center', opacity: lifted ? 0.35 : 1 }}>
+    <View style={{ height, flexDirection: 'row', alignItems: 'center', opacity: lifted ? 0.35 : 1 }}>
       <Pressable
         onPress={onPress}
         onLongPress={menu}
         delayLongPress={400}
         style={({ pressed }) => ({
           position: 'absolute',
-          inset: 0,
+          top: 0,
+          bottom: 0,
+          left: -8,
+          right: -8,
           borderRadius: look.radius ?? 8,
           backgroundColor: picked
             ? css(withAlpha(colorOf(c.accent), 0.14 + 0.06 * (pressed ? 1 : 0)))
@@ -175,19 +183,18 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
                 : 'transparent',
         })}
       />
-      <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: grip ? 2 : pad, height }}>
-        {grip}
+      <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingLeft: pad, height }}>
         {picked != null ? (
           <View pointerEvents="none">
             <PickMark on={picked} />
           </View>
         ) : null}
         {numbered ? (
-          <View pointerEvents="none" style={{ width: 24, height: 24, marginLeft: 12, alignItems: 'center', justifyContent: 'center' }}>
-            {current ? <Equalizer side={16} playing={playing} color={c.accent} /> : <Text style={[t.font('regular', 14), { color: c.textDim }]}>{track.number}</Text>}
+          <View pointerEvents="none" style={{ width: 34, height: 24, marginRight: 16, alignItems: 'center', justifyContent: 'center' }}>
+            {current ? <Equalizer side={16} playing={playing} color={c.accent} /> : <Text style={[t.font('bold', 16), { color: c.text }]}>{track.number}</Text>}
           </View>
         ) : (
-          <View pointerEvents="none" style={{ width: thumb, height: thumb, marginRight: 14, opacity }}>
+          <View pointerEvents="none" style={{ width: thumb, height: thumb, marginRight: 16, opacity }}>
             <Cover thumbs={track.thumbs} side={thumb} radius={t.tokens.radius.thumb} />
             {current ? (
               <View style={{ position: 'absolute', inset: 0, borderRadius: t.tokens.radius.thumb, backgroundColor: t.shade(0.45), alignItems: 'center', justifyContent: 'center' }}>
@@ -199,16 +206,16 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
         <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', opacity }}>
           <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center' }}>
             {track.dl && !sub ? <DownloadMark /> : null}
-            <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: titleColor, flexShrink: 1 }]}>
+            <Text numberOfLines={1} style={[t.font(big ? 'medium' : 'regular', 14), { color: titleColor, flexShrink: 1 }]}>
               {track.title}
             </Text>
-            {track.explicit ? <Explicit size={14.5} /> : null}
+            {track.explicit ? <Explicit size={16} /> : null}
           </View>
           {sub ? (
             <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center' }}>
               {track.dl ? <DownloadMark /> : null}
               <View pointerEvents="box-none" style={{ flex: 1 }}>
-                <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 13)} color={c.textDim} />
+                <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 14)} color={c.textDim} />
               </View>
             </View>
           ) : null}
@@ -232,19 +239,17 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
             </Pressable>
           )
         ) : null}
-        {track.duration ? (
-          <Text pointerEvents="none" style={[t.font('regular', 13), { color: c.textDim, marginLeft: 8, minWidth: 40, textAlign: 'right' }]}>
-            {fmtTime(track.duration)}
-          </Text>
-        ) : null}
+        {/* Its grip, where the rows can be put in another order, before the menu. */}
+        {grip}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={track.title}
           onPress={menu}
           hitSlop={6}
-          style={({ pressed }) => ({ width: 30, height: 30, marginLeft: 6, marginRight: 5, borderRadius: t.corner(7), alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.16) : 'transparent' })}
+          // YouTube Music's: 25 points in from the screen's edge in a list, 18 from its column's in a shelf.
+          style={({ pressed }) => ({ width: big ? 37 : 50, height: big ? 56 : 40, marginRight: big ? 0 : -16, paddingLeft: big ? 6 : 0, borderRadius: 20, alignItems: big ? 'flex-start' : 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
         >
-          <Icon glyph={I.ELLIPSIS_VERTICAL} size={18} color={c.textDim} />
+          <MIcon glyph={M.MORE_VERT} size={24} filled color={c.text} />
         </Pressable>
       </View>
       {line ? <DropLine edge={line} /> : null}

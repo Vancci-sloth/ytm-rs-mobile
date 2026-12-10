@@ -2,28 +2,30 @@
 // title with its strapline, and cards or columns of songs scrolling sideways a page of
 // whole items at a time. A finger swipes where the desktop has arrows; reaching the last
 // page is the right arrow reaching the end (Quick picks, an artist's releases load more).
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { act, type Card as CardData, type Track } from '../core';
+import { useRef, useState, type ReactNode } from 'react';
+import { Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { act, tr, type Card as CardData, type Track } from '../core';
 import { useTheme } from '../theme';
+import { M, MIcon } from './icon';
 import { Arrive, ArriveGroup, Later } from './arrive';
 import { Card } from './Card';
 import { SongRow } from './SongRow';
 
 /** The page's side margin on a phone. */
 export const GUTTER = 16;
-const CARD_GAP = 18;
-/** About how tall a shelf's heading is, a card's text under its picture, and a song's row:
- * the room a shelf keeps till it's drawn. */
-const SHELF_HEAD = 67;
-const CARD_TEXT = 66;
-const ROW = 68;
+const CARD_GAP = 16;
+/** About how tall a shelf's heading is, a card's text under its picture, a song's row and
+ * the gap under a shelf: the room a shelf keeps till it's drawn. */
+const SHELF_HEAD = 48;
+const CARD_TEXT = 46;
+const ROW = 72;
+const SHELF_GAP = 24;
 
-/** A card's width on a phone: two whole cards and a bit across (ui-spec §2.1.3). */
+/** A card's width on a phone, as YouTube Music's: two whole cards and the edge of a third
+ * (184 points on a 432-point screen). */
 export function useCardWidth(): number {
   const { width } = useWindowDimensions();
-  const room = width - 2 * GUTTER;
-  return Math.floor((room + CARD_GAP) / 2.2 - CARD_GAP);
+  return Math.round((width - 4 * GUTTER) / 2);
 }
 
 /** The width the page's content has. */
@@ -31,12 +33,13 @@ export function useRoom(): number {
   return useWindowDimensions().width - 2 * GUTTER;
 }
 
-export function ShelfHeader({ title, strapline, strapThumb }: { title: string; strapline?: string | null; strapThumb?: string | null }) {
+/** A shelf's heading; `action`: an outlined button at its end (Play all). */
+export function ShelfHeader({ title, strapline, strapThumb, action, more }: { title: string; strapline?: string | null; strapThumb?: string | null; action?: { label: string; onPress(): void }; more?: { label: string; onPress(): void } }) {
   const t = useTheme();
   const app = t.tokens.preset.app ?? {};
   const px = app.heading_px ?? 24;
   return (
-    <View style={{ paddingTop: 26, paddingBottom: 12, flexDirection: 'row', alignItems: 'center' }}>
+    <View style={{ paddingTop: 16, paddingBottom: 8, flexDirection: 'row', alignItems: 'center' }}>
       {strapThumb ? <StrapThumb url={strapThumb} /> : null}
       <View style={{ flex: 1 }}>
         {strapline ? (
@@ -48,6 +51,23 @@ export function ShelfHeader({ title, strapline, strapThumb }: { title: string; s
           {title}
         </Text>
       </View>
+      {action ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={action.onPress} hitSlop={10}>
+          {({ pressed }) => (
+            <View style={{ height: 24, borderRadius: 12, paddingHorizontal: 9, marginLeft: 12, justifyContent: 'center', borderWidth: 1, borderColor: t.glass(0.3), backgroundColor: pressed ? t.glass(0.12) : 'transparent' }}>
+              <Text numberOfLines={1} style={[t.font('medium', 12), { color: t.color.text, lineHeight: 16 }]}>
+                {action.label}
+              </Text>
+            </View>
+          )}
+        </Pressable>
+      ) : null}
+      {/* The whole of it, on a page of its own: an arrow past the gutter's edge. */}
+      {more ? (
+        <Pressable accessibilityRole="button" accessibilityLabel={more.label} onPress={more.onPress} hitSlop={10} style={({ pressed }) => ({ marginLeft: 12, marginRight: -6, opacity: pressed ? 0.6 : 1 })}>
+          <MIcon glyph={M.RIGHT} size={24} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -61,48 +81,37 @@ function StrapThumb({ url }: { url: string }) {
   );
 }
 
-/** Items `itemW` wide, `gap` apart, a page of whole items at a time; `onEnd` when the
- * last page is reached. Only the first page's are built till it's moved. */
-export function HScroll({ count, itemW, gap, onEnd, item }: { count: number; itemW: number; gap: number; onEnd?(): void; item(i: number): ReactNode }) {
-  const full = useRoom();
+/** Items `itemW` wide, `gap` apart, scrolling sideways from edge to edge of the screen,
+ * the next one's edge showing; `snap`: it stops on whole items. `onEnd` when the end is
+ * reached. Only what shows at first is built till it's moved. */
+export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: number; itemW: number; gap: number; onEnd?(): void; item(i: number): ReactNode; snap?: boolean }) {
+  const { width } = useWindowDimensions();
   const step = itemW + gap;
-  // Only whole items show: the view is as wide as they are.
-  const visible = Math.max(1, Math.floor((full + gap) / step));
-  const viewport = visible * step - gap;
-  const content = count * step - gap;
-  const max = Math.max(0, content - viewport);
-  // Pages start at whole multiples of what shows; the last one ends at the end.
-  const offsets = useMemo(() => {
-    const o: number[] = [];
-    for (let x = 0; x < max; x += visible * step) o.push(x);
-    o.push(max);
-    return o;
-  }, [max, visible, step]);
+  const content = count * step - gap + 2 * GUTTER;
+  const max = Math.max(0, content - width);
   const ended = useRef(false);
   const [moved, setMoved] = useState(false);
-  const built = moved ? count : Math.min(count, visible + 1);
+  const built = moved ? count : Math.min(count, Math.ceil(width / step) + 1);
   const items: ReactNode[] = [];
   for (let i = 0; i < built; i++) items.push(item(i));
   return (
-    <View style={{ width: viewport, overflow: 'hidden' }}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        snapToOffsets={offsets}
-        decelerationRate="fast"
-        disableIntervalMomentum
-        onScrollBeginDrag={() => setMoved(true)}
-        onMomentumScrollEnd={(e) => {
-          const at = e.nativeEvent.contentOffset.x >= max - 1;
-          if (at && !ended.current) onEnd?.();
-          ended.current = at;
-        }}
-        contentContainerStyle={{ flexDirection: 'row', width: Math.max(content, 0) }}
-        style={{ overflow: 'visible' }}
-      >
-        {items}
-      </ScrollView>
-    </View>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      overScrollMode="never"
+      snapToInterval={snap ? step : undefined}
+      decelerationRate={snap ? 'fast' : 'normal'}
+      onScrollBeginDrag={() => setMoved(true)}
+      onMomentumScrollEnd={(e) => {
+        const at = e.nativeEvent.contentOffset.x >= max - 1;
+        if (at && !ended.current) onEnd?.();
+        ended.current = at;
+      }}
+      style={{ marginHorizontal: -GUTTER, flexGrow: 0 }}
+      contentContainerStyle={{ flexDirection: 'row', width: Math.max(content, 0), paddingHorizontal: GUTTER }}
+    >
+      {items}
+    </ScrollView>
   );
 }
 
@@ -111,8 +120,8 @@ export function CardsShelf({ title, strapline, strapThumb, cards, onEnd }: { tit
   const w = useCardWidth();
   if (!cards.length) return null;
   return (
-    <Later height={SHELF_HEAD + w + CARD_TEXT}>
-      <ArriveGroup>
+    <Later height={SHELF_HEAD + w + CARD_TEXT + SHELF_GAP}>
+      <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
           <ShelfHeader title={title} strapline={strapline} strapThumb={strapThumb} />
         </Arrive>
@@ -132,21 +141,22 @@ export function CardsShelf({ title, strapline, strapThumb, cards, onEnd }: { tit
   );
 }
 
-/** Songs in columns of `rows` (Quick picks, Top songs: `song_grid`); a row starts its radio. */
-export function SongGrid({ title, strapline, tracks, rows, onEnd }: { title: string; strapline?: string | null; tracks: Track[]; rows: number; onEnd?(): void }) {
+/** Songs in columns of `rows` (Quick picks, Top songs: `song_grid`), a column a page with
+ * the next one's covers at the edge; a row starts its radio, Play all the lot in order. */
+export function SongGrid({ title, strapline, tracks, rows, onEnd, onPlayAll, onPick, more }: { title: string; strapline?: string | null; tracks: Track[]; rows: number; onEnd?(): void; onPlayAll?(): void; onPick?(i: number): void; more?: { label: string; onPress(): void } }) {
   const avail = useRoom();
   if (!tracks.length) return null;
-  const cols = Math.max(1, Math.round((avail + 16) / (360 + 16)));
-  const colW = (avail + 16) / cols - 16;
+  const colW = avail - 16;
   const columns: Track[][] = [];
   for (let i = 0; i < tracks.length; i += rows) columns.push(tracks.slice(i, i + rows));
   return (
-    <Later height={SHELF_HEAD + Math.min(rows, tracks.length) * ROW}>
-      <ArriveGroup>
+    <Later height={SHELF_HEAD + Math.min(rows, tracks.length) * ROW + SHELF_GAP}>
+      <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} strapline={strapline} />
+          <ShelfHeader title={title} strapline={strapline} action={{ label: tr('ui-play-all'), onPress: onPlayAll ?? (() => act({ type: 'Play', tracks, index: 0 })) }} more={more} />
         </Arrive>
         <HScroll
+          snap
           count={columns.length}
           itemW={colW}
           gap={16}
@@ -155,7 +165,7 @@ export function SongGrid({ title, strapline, tracks, rows, onEnd }: { title: str
             <View key={c} style={{ width: colW, marginRight: c + 1 < columns.length ? 16 : 0 }}>
               {columns[c].map((track, r) => (
                 <Arrive key={track.id} seq={1 + c * rows + r} rise={10}>
-                  <SongRow track={track} onPress={() => act({ type: 'Open', target: { Song: track } })} />
+                  <SongRow big track={track} onPress={() => (onPick ? onPick(c * rows + r) : act({ type: 'Open', target: { Song: track } }))} />
                 </Arrive>
               ))}
             </View>

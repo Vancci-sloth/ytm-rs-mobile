@@ -7,7 +7,6 @@ import { act, usePlayer, type Card as CardData, type PlayerState, type Target } 
 import { useTheme } from '../theme';
 import { useAnimBool } from './anim';
 import { Cover } from './Cover';
-import { I, Icon } from './icon';
 import { openMenu } from './Menu';
 import { PauseBars, Triangle } from './shapes';
 import { Linked } from './SongRow';
@@ -67,24 +66,12 @@ export function Card({ card, width }: { card: CardData; width: number }) {
           </Animated.View>
           {!card.round ? <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: '#000', opacity: s.dim }} /> : null}
         </View>
-        <Text numberOfLines={2} style={[t.font(look.title_weight ?? 'semibold', look.title_px ?? 14.5), { color: t.color.text, marginTop: 10 }]}>
+        <Text numberOfLines={2} style={[t.font(look.title_weight ?? 'semibold', 14), { color: t.color.text, marginTop: 8, textAlign: card.round ? 'center' : 'left' }]}>
           {card.title}
         </Text>
       </Pressable>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: 4 }}>
-        <View style={{ flex: 1, marginRight: 6 }}>
-          <Linked text={card.subtitle} links={card.links} style={t.font('regular', 13)} color={t.color.textDim} />
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={card.title}
-          onPress={menu}
-          hitSlop={6}
-          style={({ pressed: down }) => ({ width: 30, height: 30, marginTop: -6, marginRight: 1, borderRadius: t.corner(7), alignItems: 'center', justifyContent: 'center', backgroundColor: down ? t.glass(0.16) : 'transparent' })}
-        >
-          <Icon glyph={I.ELLIPSIS_VERTICAL} size={18} color={t.color.textDim} />
-        </Pressable>
-      </View>
+      {/* No menu button, as YouTube Music's cards: a long press opens it. */}
+      <Linked text={card.subtitle} links={card.links} style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]} color={t.color.textDim} lines={2} />
       {/* The play button: 44 across, 30 in from the cover's corner, rising 8 into place. */}
       <Animated.View
         pointerEvents={showPlay || pressed ? 'auto' : 'none'}

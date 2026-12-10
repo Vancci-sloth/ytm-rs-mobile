@@ -139,7 +139,7 @@ export function Grip({ drag, row, height }: { drag: RowDrag; row: number; height
     [start, move, end, row],
   );
   return (
-    <View {...responder.panHandlers} accessibilityRole="adjustable" style={{ width: 28, height, alignItems: 'center', justifyContent: 'center', marginRight: 4 }}>
+    <View {...responder.panHandlers} accessibilityRole="adjustable" style={{ width: 28, height, alignItems: 'center', justifyContent: 'center', marginLeft: 4 }}>
       <Dots color={t.color.textDim} />
     </View>
   );

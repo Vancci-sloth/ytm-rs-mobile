@@ -6,13 +6,14 @@
 // Each row does its act and closes the menu; a tap outside or Back closes it.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Animated, BackHandler, Easing, PanResponder, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { act, menuOf, tr, useInsets, useRatings, type MenuItem, type MenuOf, type Thumb } from '../core';
+import { act, menuOf, tr, useInsets, useRatings, type MenuItem, type MenuOf } from '../core';
 import { useTheme } from '../theme';
-import { Cover } from './Cover';
-import { glyphOf, I, Icon } from './icon';
-import { Heart } from './Rating';
+import { fmtTime } from './time';
+import { glyphOf, I, Icon, M, MIcon, symbolFor } from './icon';
 
-type Open = { items: MenuItem[]; of?: MenuOf; x: number; y: number; at: number };
+/** Whose menu it is, at the top of its sheet. */
+type Head = { title: string; sub: string };
+type Open = { items: MenuItem[]; of?: MenuOf; head?: Head; x: number; y: number; at: number };
 type Row = Exclude<MenuItem, { divider: true }>;
 
 let open: Open | null = null;
@@ -27,9 +28,10 @@ export function openMenu(of: MenuOf, x: number, y: number) {
   set({ items: menuOf(of), of, x, y, at: Date.now() });
 }
 
-/** Pop up rows made here (a page's ⋮, a sort's choices) at the point pressed. */
-export function openItems(items: MenuItem[], x: number, y: number) {
-  set({ items, x, y, at: Date.now() });
+/** Pop up rows made here (a sort's choices) at the point pressed; with a `head` (a page's
+ * ⋮) they come up as a sheet under it. */
+export function openItems(items: MenuItem[], x: number, y: number, head?: Head) {
+  set({ items, head, x, y, at: Date.now() });
 }
 
 export const closeMenu = () => set(null);
@@ -54,15 +56,46 @@ export function MenuLayer() {
     return () => sub.remove();
   }, [shown]);
   if (!shown) return null;
-  return shown.of ? <Sheet key={shown.at} items={shown.items} of={shown.of} /> : <Popup key={shown.at} shown={shown} />;
+  return shown.of || shown.head ? <Sheet key={shown.at} items={shown.items} of={shown.of} head={shown.head} /> : <Popup key={shown.at} shown={shown} />;
 }
 
 /** A row's glyph: the core's, or the arrow of a row that leads somewhere. */
 function RowGlyph({ it, size, color }: { it: Row; size: number; color: string }) {
   const t = useTheme();
   const glyph = glyphOf(it.glyph) ?? (typeOf(it) === 'Share' ? I.LINK : null);
-  if (glyph) return <Icon glyph={glyph} size={size} color={color} />;
+  const symbol = t.tokens.preset.app?.icon_set === 'material' ? (symbolOf(it) ?? symbolFor(glyph)) : null;
+  if (symbol) return <MIcon glyph={symbol} size={size} color={color} />;
+  // Lucide's glyphs fill more of their box.
+  if (glyph) return <Icon glyph={glyph} size={size > 20 ? size - 2 : size} color={color} />;
   return it.choice ? null : <Text style={[t.font('semibold', size + 1), { color }]}>↗</Text>;
+}
+
+/** YouTube Music's icon for what a row does, where Lucide's glyph says something else. */
+function symbolOf(it: Row): string | null {
+  const a = it.act as { type?: string; next?: boolean; target?: Record<string, unknown> | null };
+  switch (a.type) {
+    case 'PlayNext':
+    case 'QueueNext':
+      return M.PLAYLIST_PLAY;
+    case 'QueueCollection':
+      return a.next ? M.PLAYLIST_PLAY : M.QUEUE_MUSIC;
+    case 'Enqueue':
+      return M.QUEUE_MUSIC;
+    case 'SaveToLibrary':
+      return M.BOOKMARK;
+    case 'Share':
+      return M.SHARE;
+    case 'SongInfo':
+      return M.CREDITS;
+    case 'EditPlaylist':
+      return M.EDIT;
+    case 'Collaborate':
+      return M.PERSON_ADD;
+    case 'Open':
+      return a.target && 'Artist' in a.target ? M.ARTIST : a.target && 'Album' in a.target ? M.ALBUM : M.OPEN_IN_NEW;
+    default:
+      return null;
+  }
 }
 
 function Popup({ shown }: { shown: Open }) {
@@ -143,10 +176,13 @@ const TILES: ((it: Row) => boolean)[] = [
   (it) => typeOf(it) === 'Share',
 ];
 
-const ROW_H = 52;
-const PAD = 20;
+const ROW_H = 48;
+/** The sheet stands this far in from the screen's sides and its foot, and its content
+ * this far in from its own. */
+const EDGE = 8;
+const PAD = 16;
 
-function Sheet({ items, of }: { items: MenuItem[]; of: MenuOf }) {
+function Sheet({ items, of, head: given }: { items: MenuItem[]; of?: MenuOf; head?: Head }) {
   const t = useTheme();
   const { height } = useWindowDimensions();
   const insets = useInsets();
@@ -181,91 +217,94 @@ function Sheet({ items, of }: { items: MenuItem[]; of: MenuOf }) {
   );
 
   const rows = items.filter((it): it is Row => !it.divider);
-  // The like is the heart at the top, for a song.
-  const like = 'track' in of ? rows.find((it) => typeOf(it) === 'Like') : undefined;
+  // The like is the thumb at the top, for a song.
+  const like = of && 'track' in of ? rows.find((it) => typeOf(it) === 'Like') : undefined;
   const [liked, setLiked] = useState(() => (like ? (like.act as { like: boolean }).like === false : false));
   const tiles = TILES.map((is) => rows.find(is)).filter((it): it is Row => !!it);
-  const big = tiles.length >= 2 ? tiles : [];
+  const big = of && tiles.length >= 2 ? tiles : [];
   const list = rows.filter((it) => it !== like && !big.includes(it));
 
-  const head: { title: string; sub: string; thumbs: Thumb[]; round: boolean } =
-    'track' in of
-      ? { title: of.track.title, sub: of.track.artists.map((a) => a.name).filter(Boolean).join(', '), thumbs: of.track.thumbs, round: false }
-      : { title: of.card.title, sub: of.card.subtitle, thumbs: of.card.thumbs, round: of.card.round };
+  const head: Head =
+    given ??
+    (of && 'track' in of
+      ? { title: of.track.title, sub: [of.track.artists.map((a) => a.name).filter(Boolean).join(', '), of.track.duration ? fmtTime(of.track.duration) : ''].filter(Boolean).join(' • ') }
+      : of
+        ? { title: of.card.title, sub: of.card.subtitle }
+        : { title: '', sub: '' });
+  // Safe likes: a like is taken away by holding the thumb.
+  const guarded = liked && !!ratings?.confirm;
+  const rate = (on: boolean) => {
+    if (!like) return;
+    setLiked(on);
+    act({ ...like.act, like: on });
+  };
 
   const run = (it: Row) => leave(() => act(it.act));
-  const maxH = height - insets.top - 48;
+  const maxH = height - insets.top - 48 - insets.bottom - EDGE;
   return (
     <View style={{ position: 'absolute', inset: 0, justifyContent: 'flex-end' }}>
-      <Animated.View style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.55)', opacity: up }}>
+      <Animated.View style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', opacity: up }}>
         <Pressable accessibilityLabel={tr('ui-close')} style={{ flex: 1 }} onPress={() => leave()} />
       </Animated.View>
       <Animated.View
         style={{
           maxHeight: maxH,
-          borderTopLeftRadius: 18,
-          borderTopRightRadius: 18,
-          backgroundColor: t.color.menuSolid,
-          paddingBottom: insets.bottom + 8,
+          marginHorizontal: EDGE,
+          marginBottom: insets.bottom + EDGE,
+          borderRadius: 12,
+          overflow: 'hidden',
+          backgroundColor: t.tokens.preset.chrome?.bar_color || t.color.menuSolid,
           elevation: 16,
-          transform: [{ translateY: Animated.add(up.interpolate({ inputRange: [0, 1], outputRange: [maxH, 0] }), drag) }],
+          transform: [{ translateY: Animated.add(up.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }), drag) }],
         }}
       >
         <View {...pull.panHandlers}>
-          <View style={{ height: 18, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: t.glass(0.28) }} />
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: PAD, paddingRight: PAD - 10, paddingBottom: 12 }}>
-            <Cover thumbs={head.thumbs} side={48} radius={head.round ? 24 : 4} />
-            <View style={{ flex: 1, marginLeft: 14, marginRight: 6 }}>
-              <Text numberOfLines={1} style={[t.font('semibold', 16), { color: t.color.text }]}>
+          <View style={{ height: 64, flexDirection: 'row', alignItems: 'center', paddingLeft: PAD, paddingRight: 6 }}>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text numberOfLines={1} style={[t.font('bold', 18), { color: t.color.text }]}>
                 {head.title}
               </Text>
               {head.sub ? (
-                <Text numberOfLines={1} style={[t.font('regular', 13.5), { color: t.color.textDim, marginTop: 2 }]}>
+                <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim }]}>
                   {head.sub}
                 </Text>
               ) : null}
             </View>
             {like ? (
-              <Heart
-                liked={liked}
-                confirm={!!ratings?.confirm}
-                holdMs={ratings?.holdMs ?? 600}
-                size={22}
-                hit={44}
-                color="#ff3048"
-                fill="#ff3048"
-                label={tr(liked ? 'ui-unlike' : 'ui-like')}
-                onRate={(on) => {
-                  setLiked(on);
-                  act({ ...like.act, like: on });
-                }}
-              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tr(liked ? 'ui-unlike' : 'ui-like')}
+                accessibilityState={{ selected: liked }}
+                onPress={() => !guarded && rate(!liked)}
+                onLongPress={() => guarded && rate(false)}
+                delayLongPress={ratings?.holdMs ?? 600}
+                style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+              >
+                <MIcon glyph={M.THUMB_UP} size={24} filled={liked} />
+              </Pressable>
             ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={tr('ui-close')}
               onPress={() => leave()}
-              hitSlop={4}
-              style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}
+              style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
             >
-              <Icon glyph={I.X} size={22} color={t.color.text} />
+              <MIcon glyph={M.CLOSE} size={24} />
             </Pressable>
           </View>
-          <View style={{ height: 1, backgroundColor: t.glass(0.1) }} />
+          <View style={{ height: 1, backgroundColor: t.glass(0.2) }} />
         </View>
-        <ScrollView bounces={false} overScrollMode="never" contentContainerStyle={{ paddingTop: 16, paddingBottom: 4 }}>
+        <ScrollView bounces={false} overScrollMode="never" contentContainerStyle={{ paddingTop: big.length ? 16 : 0 }}>
           {big.length ? (
-            <View style={{ flexDirection: 'row', paddingHorizontal: PAD - 6, marginBottom: 10 }}>
+            <View style={{ flexDirection: 'row', paddingHorizontal: PAD - 8, marginBottom: 16 }}>
               {big.map((it, i) => (
-                <Pressable key={i} accessibilityRole="menuitem" accessibilityLabel={it.label} onPress={() => run(it)} style={{ flex: 1, marginHorizontal: 6, alignItems: 'center' }}>
+                <Pressable key={i} accessibilityRole="menuitem" accessibilityLabel={it.label} onPress={() => run(it)} style={{ flex: 1, marginHorizontal: 8, alignItems: 'center' }}>
                   {({ pressed }) => (
                     <>
-                      <View style={{ alignSelf: 'stretch', height: 60, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: t.glass(pressed ? 0.2 : 0.1) }}>
+                      <View style={{ alignSelf: 'stretch', height: 64, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: t.glass(pressed ? 0.2 : 0.1) }}>
                         <RowGlyph it={it} size={24} color={t.color.text} />
                       </View>
-                      <Text numberOfLines={2} style={[t.font('regular', 13), { color: t.color.text, textAlign: 'center', marginTop: 8, lineHeight: 17 }]}>
+                      <Text numberOfLines={2} style={[t.font('regular', 14), { color: t.color.text, textAlign: 'center', marginTop: 8, lineHeight: 17 }]}>
                         {it.label}
                       </Text>
                     </>
@@ -282,10 +321,10 @@ function Sheet({ items, of }: { items: MenuItem[]; of: MenuOf }) {
               onPress={() => run(it)}
               style={({ pressed }) => ({ height: ROW_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD, backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}
             >
-              <View style={{ width: 26, alignItems: 'center' }}>
-                <RowGlyph it={it} size={22} color={t.color.text} />
+              <View style={{ width: 24, alignItems: 'center' }}>
+                <RowGlyph it={it} size={24} color={t.color.text} />
               </View>
-              <Text numberOfLines={1} style={[t.font('regular', 15.5), { color: t.color.text, marginLeft: 18, flex: 1 }]}>
+              <Text numberOfLines={1} style={[t.font('regular', 16), { color: t.color.text, marginLeft: 24, flex: 1 }]}>
                 {it.label}
               </Text>
             </Pressable>

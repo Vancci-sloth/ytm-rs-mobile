@@ -3,81 +3,113 @@
 // this bar would be). Forward has no
 // button: the way forward is kept, as the desktop keeps it, but a phone has no gesture
 // for it.
-import { useSyncExternalStore } from 'react';
-import { Animated, Image, Pressable, Text, View } from 'react-native';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Animated, Image, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { Triangle } from './shapes';
-import { go, openSettings, shell, tr, useAccount, useShell } from '../core';
+import { go, shell, tr, useAccount, useShell } from '../core';
+import { openAccount } from './Account';
 import { useTheme } from '../theme';
 import { css, lerpColor, parse } from '../theme/color';
-import { I, Icon } from './icon';
+import { I, Icon, M, MIcon } from './icon';
 
-export const TOP_H = 56;
+export const TOP_H = 48;
 
 /** A page whose picture runs up under the bar (an album, a playlist, an artist): the bar
- * is clear over it, and fills in with the page's `title` once it's scrolled `at` points. */
-type Hero = { title: string; at: number };
+ * is clear over it, and fills in with the page's `title` once it's scrolled `at` points.
+ * `more`: the page's ⋮, at the bar's end where the account would be. */
+type Hero = { title: string; at: number; more?(x: number, y: number): void };
 let hero: Hero | null = null;
 const heroSubs = new Set<() => void>();
 const heroY = new Animated.Value(0);
 export function setTopHero(h: Hero | null) {
-  if (h?.title === hero?.title && h?.at === hero?.at) return;
+  if (h?.title === hero?.title && h?.at === hero?.at && !h?.more === !hero?.more) {
+    // The same page: its ⋮ may list something else now.
+    if (hero && h) hero.more = h.more;
+    return;
+  }
   hero = h;
   if (!h) heroY.setValue(0);
   heroSubs.forEach((f) => f());
 }
 /** How far the page under the bar has scrolled. */
 export const topHeroScroll = (y: number) => heroY.setValue(y);
+/** Whether the page under the bar has scrolled past `y`: its big Play has left the screen,
+ * and one floats in its place. */
+export function useScrolledPast(y: number) {
+  // How far it had scrolled when last told, kept with the mark it's held against.
+  const [seen, setSeen] = useState(0);
+  useEffect(() => {
+    const id = heroY.addListener(({ value }) => setSeen(value > y ? y + 1 : 0));
+    return () => heroY.removeListener(id);
+  }, [y]);
+  return seen > y;
+}
 const heroSubscribe = (f: () => void) => {
   heroSubs.add(f);
   return () => {
     heroSubs.delete(f);
   };
 };
+/** What a page further in is called, beside the way back (YouTube Music's toolbar title). */
+let named = '';
+const setTopTitle = (s: string) => {
+  if (s === named) return;
+  named = s;
+  heroSubs.forEach((f) => f());
+};
+/** The page drawing names itself in the bar while it's shown. */
+export function useTopTitle(title: string) {
+  useEffect(() => {
+    setTopTitle(title);
+    return () => setTopTitle('');
+  }, [title]);
+}
 /** The search page has its box where the bar would be. */
 export const ownTopBar = (kind: string) => kind === 'Search';
 /** The pages drawn from the top of the screen, under the bar. */
 export const underTopBar = (kind: string) => kind === 'Album' || kind === 'Playlist' || kind === 'Artist';
 
 /** The tabs' pages, and what the bar calls them ('' for Home: its logo says it). */
-const ROOTS: Record<string, string | undefined> = { Home: '', Explore: 'nav-explore', Library: 'nav-library', Jam: 'nav-listen-together' };
+const ROOTS: Record<string, string | undefined> = { Home: '', Library: 'nav-library', Jam: 'nav-listen-together' };
 
 /** The sidebar's logo mark: a red disc with a white ring and play triangle (`shell.rs:599`). */
 function Logo() {
+  // 26 points across, as YouTube Music's: the sidebar's 32-point mark, scaled.
+  const k = 26 / 32;
   return (
-    <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgb(255,48,72)' }}>
-      <View style={{ position: 'absolute', left: 16 - 9.5 - 0.8, top: 16 - 9.5 - 0.8, width: 2 * 10.3, height: 2 * 10.3, borderRadius: 10.3, borderWidth: 1.6, borderColor: '#ffffff' }} />
-      <View style={{ position: 'absolute', left: 0.5, top: 0, width: 32, height: 32 }}>
-        <Triangle r={4.6} color="#ffffff" box={32} />
+    <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgb(255,0,51)' }}>
+      <View style={{ position: 'absolute', left: 13 - 10.3 * k, top: 13 - 10.3 * k, width: 20.6 * k, height: 20.6 * k, borderRadius: 10.3 * k, borderWidth: 1.4, borderColor: '#ffffff' }} />
+      <View style={{ position: 'absolute', left: 0.4, top: 0, width: 26, height: 26 }}>
+        <Triangle r={4.6 * k} color="#ffffff" box={26} />
       </View>
     </View>
   );
 }
 
-function Button({ glyph, label, onPress }: { glyph: string; label: string; onPress(): void }) {
-  const t = useTheme();
+/** One of the bar's icons: 24 points in a 48-point square (Back's is 56 wide). */
+function Button({ glyph, label, onPress, wide }: { glyph: string; label: string; onPress(e: GestureResponderEvent): void; wide?: boolean }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      hitSlop={4}
-      style={({ pressed }) => ({ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.08) : 'transparent' })}
+      style={({ pressed }) => ({ width: wide ? 56 : 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
     >
-      <Icon glyph={glyph} size={glyph === I.CIRCLE_USER ? 24 : 20} />
+      <MIcon glyph={glyph} size={24} />
     </Pressable>
   );
 }
 
 /** The account button (`shell::account_button`): signed in, the account's picture on a
  * disc of the accent darkened, or its name's first letter; signed out, a person on glass.
- * It opens Settings › Account. */
+ * It opens the account's page (./Account). */
 function AccountButton() {
   const t = useTheme();
   const a = useAccount();
-  const r = 18;
+  const r = 16;
   const initial = a.name ? [...a.name][0] : '?';
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={tr('settings-account')} onPress={() => openSettings('Account')} hitSlop={4} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={tr('settings-account')} onPress={openAccount} hitSlop={4} style={{ width: 52, height: 48, paddingRight: 4, alignItems: 'center', justifyContent: 'center' }}>
       <View
         style={{
           width: 2 * r,
@@ -90,11 +122,11 @@ function AccountButton() {
         }}
       >
         {!a.signedIn ? (
-          <Icon glyph={I.USER} size={18} color={t.color.textDim} />
+          <Icon glyph={I.USER} size={16} color={t.color.textDim} />
         ) : a.avatar ? (
           <Image source={{ uri: a.avatar }} style={{ width: 2 * r, height: 2 * r }} />
         ) : (
-          <Text style={[t.font('bold', 16), { color: '#ffffff' }]}>{initial}</Text>
+          <Text style={[t.font('bold', 14), { color: '#ffffff' }]}>{initial}</Text>
         )}
       </View>
     </Pressable>
@@ -105,39 +137,59 @@ export function TopBar({ inset }: { inset: number }) {
   const t = useTheme();
   const frame = useShell();
   const over = useSyncExternalStore(heroSubscribe, () => hero);
+  const name = useSyncExternalStore(heroSubscribe, () => named);
   const page = frame.page;
   const logo = t.tokens.preset.app.top_bar ?? {};
   // The pages the tabs lead to have no way back shown (Android's Back still goes back):
   // they say what they are instead, Home with the logo.
   const root = !frame.settingsOpen && ROOTS[page.kind];
   const back = frame.settingsOpen || (frame.canGoBack && root == null);
-  // The other pages draw their own title, as the desktop's `page_title`.
-  const title = frame.settingsOpen ? frame.settingsTitle : root ? tr(root) : '';
+  // The other pages name themselves (`useTopTitle`), or draw their own title.
+  const title = frame.settingsOpen ? frame.settingsTitle : root ? tr(root) : name;
   // Over a page's picture: clear, then filled in with its title as the picture leaves.
   const clear = !frame.settingsOpen && underTopBar(page.kind);
   const filled = over && clear ? heroY.interpolate({ inputRange: [Math.max(0, over.at - 48), Math.max(1, over.at)], outputRange: [0, 1], extrapolate: 'clamp' }) : null;
   return (
     <View style={{ paddingTop: inset }}>
       {clear ? <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: t.color.bg, opacity: filled ?? 0 }} /> : null}
-      <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 }}>
-        {back ? <Button glyph={I.CHEVRON_LEFT} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 8 }} />}
+      <View style={{ height: TOP_H, flexDirection: 'row', alignItems: 'center' }}>
+        {back ? <Button wide glyph={M.BACK} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} /> : <View style={{ width: 16 }} />}
         {page.kind === 'Home' && !frame.settingsOpen ? (
-          <Pressable onPress={() => go({ kind: 'Home' })} style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 4 }}>
+          <Pressable onPress={() => go({ kind: 'Home' })} style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Logo />
-            <Text style={[t.font('bold', logo.logo_text ? 17 : 22), { color: t.color.text, marginLeft: 8 }]}>{logo.logo_text || 'Music'}</Text>
+            {/* The wordmark: bold and narrow, close against the mark. */}
+            <Text allowFontScaling={false} style={[t.font('bold', logo.logo_text ? 17 : 21), { color: t.color.text, marginLeft: 3, letterSpacing: -0.8, lineHeight: 26, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' }]}>
+              {logo.logo_text || 'Music'}
+            </Text>
           </Pressable>
         ) : filled && over ? (
-          <Animated.Text numberOfLines={1} style={[t.font('bold', 18), { color: t.color.text, marginLeft: 4, flexShrink: 1, opacity: filled }]}>
+          <Animated.Text numberOfLines={1} style={[t.font('regular', 20), { color: t.color.text, flexShrink: 1, opacity: filled }]}>
             {over.title}
           </Animated.Text>
         ) : (
-          <Text numberOfLines={1} style={[t.font('bold', root ? 24 : 20), { color: t.color.text, marginLeft: 4, flexShrink: 1 }]}>
+          // A tab's page says its name big, bold and narrow; a page further in, plainly.
+          <Text numberOfLines={1} style={[t.font(root ? 'bold' : 'regular', root ? 24 : 20), { color: t.color.text, flexShrink: 1 }, root ? { letterSpacing: -0.6, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' } : { marginLeft: frame.settingsOpen ? 16 : 0 }]}>
             {title}
           </Text>
         )}
         <View style={{ flex: 1 }} />
-        {frame.settingsOpen ? null : (
-<AccountButton />
+        {frame.settingsOpen ? null : clear ? (
+          over?.more ? (
+            <View style={{ marginRight: 4 }}>
+              <Button glyph={M.MORE_VERT} label={tr('ui-more-options')} onPress={(e) => over.more?.(e.nativeEvent.pageX, e.nativeEvent.pageY)} />
+            </View>
+          ) : null
+        ) : (
+          <>
+            {/* Library has what was played and searching beside the account, as YouTube Music's. */}
+            {page.kind === 'Library' ? (
+              <>
+                <Button glyph={M.HISTORY} label={tr('nav-history')} onPress={() => shell({ type: 'Swap', page: { kind: 'Library', id: 'History' } })} />
+                <Button glyph={M.SEARCH} label={tr('settings-search')} onPress={() => go({ kind: 'Search', id: '' })} />
+              </>
+            ) : null}
+            <AccountButton />
+          </>
         )}
       </View>
     </View>

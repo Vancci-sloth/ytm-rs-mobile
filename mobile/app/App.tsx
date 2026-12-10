@@ -12,6 +12,7 @@ import { ThemeProvider, useTheme } from './theme';
 import { curve, easeBack, easeOut, useLinear } from './ui/anim';
 import { Backdrop } from './ui/Backdrop';
 import { Bar, BAR_H } from './ui/Bar';
+import { AccountLayer } from './ui/Account';
 import { DialogLayer } from './ui/Dialogs';
 import { MenuLayer } from './ui/Menu';
 import { NowPlaying, TABS_H } from './ui/NowPlaying';
@@ -132,6 +133,8 @@ function Frame() {
       </Animated.View>
       {/* Recognize song's card, above the player bar wherever it is. */}
       <RecognizeCardLayer bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
+      {/* The account's page, from the top bar's picture: over the page, the bar and the tabs. */}
+      <AccountLayer />
       {/* Add to playlist, New playlist: over the page and the bar. */}
       <DialogLayer />
       {/* The music video in full screen or in picture in picture, over everything. */}

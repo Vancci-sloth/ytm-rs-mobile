@@ -3,22 +3,22 @@
 // the find box and sort, then the songs. What's kept, loaded, found and sorted is the
 // core's (mobile/rust/src/content.rs, over the desktop's lists.rs and find.rs).
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { BackHandler, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { BackHandler, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { act, tr, usePlayer, useContent, useInsets, useRatings, type Link, type Page, type PlayerState, type Target, type Thumb, type Track } from '../core';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colorOf, useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState } from '../ui/Card';
 import { Cover } from '../ui/Cover';
-import { GlyphButton, IconButton, Pill, RoundButton } from '../ui/controls';
-import { I, Icon } from '../ui/icon';
+import { IconButton, Pill, RoundButton } from '../ui/controls';
+import { I, Icon, M, MIcon } from '../ui/icon';
 import { openItems } from '../ui/Menu';
 import { PlayButton } from '../ui/PlayButton';
 import { Heart } from '../ui/Rating';
 import { Carried, Grip, lineAt, useRowDrag } from '../ui/rowDrag';
 import { GUTTER } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
-import { setTopHero, TOP_H, topHeroScroll } from '../ui/TopBar';
+import { setTopHero, TOP_H, topHeroScroll, useScrolledPast } from '../ui/TopBar';
 import { Linked, SongRow } from '../ui/SongRow';
 import { Note, Placeholder } from './common';
 
@@ -79,43 +79,62 @@ export function PlayPill({ p, target, tracks, sorted }: { p: PlayerState | null;
   );
 }
 
-/** Find in this list (`ListFind::show`): 38 tall, the count of what it found at its end. */
+/** One of a list's tools, as a chip of YouTube Music's: 32 tall with small corners. */
+function Tool({ label, on, drop, onPress }: { label: string; on?: boolean; drop?: boolean; onPress(e: GestureResponderEvent): void }) {
+  const t = useTheme();
+  const fg = on ? t.color.onText : t.color.text;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!on }} onPress={onPress}>
+      {({ pressed }) => (
+        <View style={{ height: 32, borderRadius: t.tokens.preset.app?.chip_radius ?? 8, paddingLeft: 10, paddingRight: drop ? 6 : 10, flexDirection: 'row', alignItems: 'center', backgroundColor: on ? t.color.text : t.glass(pressed ? 0.16 : 0.1) }}>
+          <Text numberOfLines={1} style={[t.font('regular', 14), { color: fg }]}>
+            {label}
+          </Text>
+          {drop ? <MIcon glyph={M.DOWN} size={20} color={fg} /> : null}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+/** Find in this list (`ListFind::show`): a chip's height, taking the rest of the line,
+ * the count of what it found at its end. */
 function FindBox({ find }: { find: NonNullable<ListData['find']> }) {
   const t = useTheme();
-  const { width } = useWindowDimensions();
   const [text, setText] = useState(find.query);
   const set = (q: string) => {
     setText(q);
     act({ type: 'Find', query: q });
   };
   return (
-    <View style={{ width: Math.min(width - 2 * GUTTER, 260), height: 38, borderRadius: 19, backgroundColor: t.glass(0.09), flexDirection: 'row', alignItems: 'center' }}>
-      <Icon glyph={I.SEARCH} size={15} color={t.color.textDim} style={{ marginLeft: 18 - 7.5, width: 15 }} />
+    <View style={{ flex: 1, minWidth: 120, height: 32, borderRadius: t.tokens.preset.app?.chip_radius ?? 8, backgroundColor: t.glass(0.1), flexDirection: 'row', alignItems: 'center', paddingLeft: 8 }}>
+      <MIcon glyph={M.SEARCH} size={18} color={t.color.textDim} />
       <TextInput
         value={text}
         onChangeText={set}
         placeholder={tr('ui-find-list')}
-        placeholderTextColor={t.color.textFaint}
+        placeholderTextColor={t.color.textDim}
         selectionColor={t.color.accent}
-        style={[t.font('regular', 14), { flex: 1, color: t.color.text, marginLeft: 34 - 18 - 7.5, paddingVertical: 0 }]}
+        style={[t.font('regular', 14), { flex: 1, color: t.color.text, marginLeft: 6, paddingVertical: 0 }]}
       />
-      {find.count ? <Text style={[t.font('regular', 12.5), { color: t.color.textFaint, marginHorizontal: 4 }]}>{find.count}</Text> : null}
+      {find.count ? <Text style={[t.font('regular', 12), { color: t.color.textDim, marginHorizontal: 4 }]}>{find.count}</Text> : null}
       {text ? (
-        <Pressable accessibilityLabel={tr('settings-clear')} onPress={() => set('')} hitSlop={6} style={({ pressed }) => ({ width: 26, height: 26, borderRadius: 13, marginRight: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}>
-          <Icon glyph={I.X} size={14} color={t.color.textDim} />
+        <Pressable accessibilityLabel={tr('settings-clear')} onPress={() => set('')} hitSlop={6} style={({ pressed }) => ({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+          <MIcon glyph={M.CLOSE} size={18} color={t.color.textDim} />
         </Pressable>
       ) : (
-        <View style={{ width: 12 }} />
+        <View style={{ width: 8 }} />
       )}
     </View>
   );
 }
 
-/** The sort pill and its choices, a tick on the one in use (`sort_pill`). */
+/** The sort and its choices, a tick on the one in use (`sort_pill`). */
 function SortPill({ sort }: { sort: ListData['sort'] }) {
   if (!sort.options.length) return null;
   return (
-    <Pill
+    <Tool
+      drop
       label={sort.label}
       onPress={(e) =>
         openItems(
@@ -130,14 +149,14 @@ function SortPill({ sort }: { sort: ListData['sort'] }) {
 
 /** Select, and Done while selecting (`select_pill`). */
 function SelectPill({ select }: { select: Select }) {
-  return <Pill label={tr(select.on ? 'ui-done' : 'ui-select')} glyph={I.LIST_CHECKS} onPress={() => act({ type: 'Select', on: !select.on })} />;
+  return <Tool on={select.on} label={tr(select.on ? 'ui-done' : 'ui-select')} onPress={() => act({ type: 'Select', on: !select.on })} />;
 }
 
-/** Find, sort and select, on a line of their own on a phone: the sort, Select, then the box. */
+/** Find, sort and select, on one line of chips: the sort, Select, then the box. */
 export function FindTools({ d }: { d: Pick<ListData, 'find' | 'sort' | 'select'> }) {
   if (!d.find && !d.sort.options.length && !d.select) return null;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 16 }}>
       <SortPill sort={d.sort} />
       {d.select ? <SelectPill select={d.select} /> : null}
       {d.find ? <FindBox find={d.find} /> : null}
@@ -210,18 +229,13 @@ function SelectionBar({ s }: { s: Extract<Select, { on: true }> }) {
 /** A long description: two lines, and More opens all of it (`Action::Description`). */
 function Description({ title, text }: { title: string; text: string }) {
   const t = useTheme();
-  const [cut, setCut] = useState(false);
   const [open, setOpen] = useState(false);
   return (
-    <View style={{ marginTop: 10, alignItems: 'center' }}>
-      <Text numberOfLines={2} onTextLayout={(e) => setCut(e.nativeEvent.lines.length > 2 || e.nativeEvent.lines.some((l, i) => i === 1 && l.text.endsWith('…')))} style={[t.font('regular', 13.5), { color: t.color.textDim, textAlign: 'center' }]}>
+    <View style={{ marginTop: 9, alignItems: 'center' }}>
+      {/* Two lines, as YouTube Music cuts it: a tap opens all of it. */}
+      <Text numberOfLines={2} onPress={() => setOpen(true)} style={[t.font('regular', 12), { color: t.color.textDim, textAlign: 'center' }]}>
         {text}
       </Text>
-      {cut ? (
-        <Text onPress={() => setOpen(true)} style={[t.font('semibold', 13.5), { color: t.color.text, marginTop: 2 }]}>
-          {tr('player-more')}
-        </Text>
-      ) : null}
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={{ flex: 1, backgroundColor: t.shade(0.55), justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
           <Pressable style={{ maxHeight: '80%', borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, padding: 24 }}>
@@ -238,14 +252,10 @@ function Description({ title, text }: { title: string; text: string }) {
   );
 }
 
-function Header({ d }: { d: ListData }) {
-  const t = useTheme();
-  const p = usePlayer();
-  const { width, height } = useWindowDimensions();
-  const insets = useInsets();
-  const app = t.tokens.preset.app ?? {};
+/** The list's ⋮, at the top bar's end: what YouTube Music keeps there, and our radio. */
+function moreOf(d: ListData) {
   const first = d.tracks[0];
-  const more = (x: number, y: number) =>
+  return (x: number, y: number) =>
     openItems(
       [
         ...(d.tracks.length
@@ -254,6 +264,7 @@ function Header({ d }: { d: ListData }) {
               { glyph: 'LIST_MUSIC', label: tr('ui-add-queue'), act: { type: 'QueueCollection', target: d.target, next: false } },
             ]
           : []),
+        ...(first ? [{ glyph: 'RADIO', label: tr('ui-radio'), act: d.mix ? { type: 'Mix', track: first, mix: d.mix } : { type: 'Radio', track: first } }] : []),
         { glyph: 'LINK', label: tr('ui-share'), act: { type: 'Share', target: d.target } },
         ...(d.keep ? [d.keep] : []),
         // Only your own playlists can be edited or deleted (`pages.rs`, `own`).
@@ -267,10 +278,43 @@ function Header({ d }: { d: ListData }) {
       ],
       x,
       y,
+      { title: d.title, sub: d.byline },
     );
-  // The cover from edge to edge and up under the top bar, fading into the page; then
-  // the title in the middle, and round buttons with the big Play at their right, as
-  // YouTube Music lays a list out.
+}
+
+/** Play, afloat over the songs' corner once the header's own has scrolled away (YouTube
+ * Music's). */
+function FloatingPlay({ d, from }: { d: ListData; from: number }) {
+  const p = usePlayer();
+  const past = useScrolledPast(from);
+  const active = activeState(p, d.target);
+  if (!past || !d.tracks.length) return null;
+  return (
+    <View style={{ position: 'absolute', right: GUTTER, bottom: 16, borderRadius: 28, elevation: 6 }}>
+      <PlayButton
+        radius={28}
+        playing={active === true}
+        buffering={false}
+        onPress={() => {
+          if (active != null) act({ type: 'TogglePlay' });
+          else if (d.sorted) act({ type: 'PlayFound', tracks: d.sorted.map((i) => d.tracks[i]), index: 0 });
+          else act({ type: 'Play', tracks: d.tracks, index: 0 });
+        }}
+      />
+    </View>
+  );
+}
+
+function Header({ d }: { d: ListData }) {
+  const t = useTheme();
+  const p = usePlayer();
+  const { width, height } = useWindowDimensions();
+  const insets = useInsets();
+  const app = t.tokens.preset.app ?? {};
+  const first = d.tracks[0];
+  // The cover from edge to edge and up under the top bar, fading into the page; the
+  // title in the middle over its foot, who it's by under it, then round buttons with
+  // the big Play at their right: YouTube Music's list, to the point.
   const side = Math.min(width, Math.max(240, height * 0.55));
   const bg = colorOf(t.color.bg);
   const wash = (a: number) => `rgba(${bg[0]},${bg[1]},${bg[2]},${a})`;
@@ -288,35 +332,39 @@ function Header({ d }: { d: ListData }) {
     <View>
       <View style={{ marginHorizontal: -GUTTER, height: side, alignItems: 'center' }}>
         <Cover thumbs={d.thumbs} side={side} radius={0} />
-        <LinearGradient pointerEvents="none" colors={[wash(0.62), wash(0)]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: insets.top + TOP_H + 36 }} />
-        <LinearGradient pointerEvents="none" colors={[wash(0), wash(0.72), wash(1)]} locations={[0, 0.7, 1]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: side * 0.5 }} />
+        <LinearGradient pointerEvents="none" colors={[wash(0.5), wash(0)]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: insets.top + TOP_H + 36 }} />
+        <LinearGradient pointerEvents="none" colors={[wash(0), wash(0.6), wash(1)]} locations={[0, 0.72, 1]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: side * 0.38 }} />
       </View>
-      {/* The wash goes on under the picture, into the page's own background. */}
-      <LinearGradient pointerEvents="none" colors={[wash(1), wash(0)]} style={{ position: 'absolute', left: -GUTTER, right: -GUTTER, top: side, height: 150 }} />
-      <View style={{ marginTop: -titlePx * 1.5, alignItems: 'center' }}>
-        <Text numberOfLines={2} style={[t.font(app.header_title_weight ?? 'bold', titlePx), { color: t.color.text, textAlign: 'center', lineHeight: titlePx * 1.2 }]}>
+      <View style={{ marginTop: -16, alignItems: 'center' }}>
+        <Text numberOfLines={2} style={[t.font(app.header_title_weight ?? 'bold', titlePx), { color: t.color.text, textAlign: 'center' }]}>
           {d.title}
         </Text>
-        <View style={{ height: 8 }} />
-        <Linked text={d.byline} links={d.artists} style={{ ...t.font('semibold', 14.5), textAlign: 'center' }} color={t.color.text} lines={2} />
-        <Text numberOfLines={1} style={[t.font('regular', 13.5), { color: t.color.textDim, textAlign: 'center', marginTop: 3 }]}>
-          {about}
-        </Text>
+        {d.description ? <Description title={d.title} text={d.description} /> : null}
+        <View style={{ minHeight: 26, marginTop: 8, justifyContent: 'center' }}>
+          <Linked text={about ? `${d.byline} • ${about}` : d.byline} links={d.artists} style={{ ...t.font('regular', 14), textAlign: 'center' }} color={t.color.textDim} linkColor={t.color.text} lines={2} />
+        </View>
       </View>
-      {d.description ? <Description title={d.title} text={d.description} /> : null}
-      <View style={{ height: 18 }} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ height: 16 }} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {d.download ? <RoundButton glyph={(I as Record<string, string>)[d.download.glyph] ?? I.DOWNLOAD} label={d.download.label} onPress={() => d.download?.act && act(d.download.act)} /> : null}
-        {first ? <RoundButton glyph={I.RADIO} label={tr('ui-radio')} onPress={() => act(d.mix ? { type: 'Mix', track: first, mix: d.mix } : { type: 'Radio', track: first })} /> : null}
-        <RoundButton glyph={I.ELLIPSIS_VERTICAL} label={tr('ui-more-options')} onPress={(e) => more(e.nativeEvent.pageX, e.nativeEvent.pageY)} />
+        {d.own ? (
+          <RoundButton symbol glyph={M.EDIT} label={tr('ui-edit')} onPress={() => act({ type: 'EditPlaylist' })} />
+        ) : first ? (
+          <RoundButton glyph={I.RADIO} label={tr('ui-radio')} onPress={() => act(d.mix ? { type: 'Mix', track: first, mix: d.mix } : { type: 'Radio', track: first })} />
+        ) : null}
+        <RoundButton symbol glyph={M.SHARE} label={tr('ui-share')} onPress={() => act({ type: 'Share', target: d.target })} />
         <View style={{ flex: 1 }} />
-        {d.tracks.length ? <GlyphButton glyph={I.SHUFFLE} size={24} label={tr('ui-shuffle')} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} /> : null}
+        {d.tracks.length && !d.isAlbum ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={tr('ui-shuffle')} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+            <Icon glyph={I.SHUFFLE} size={22} />
+          </Pressable>
+        ) : null}
         <PlayButton radius={28} playing={active === true} buffering={false} onPress={play} />
       </View>
       {/* A download under way says how far it is. */}
-      {d.download && d.download.glyph !== 'DOWNLOAD' ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: 8 }]}>{d.download.label}</Text> : null}
+      {d.download && d.download.glyph !== 'DOWNLOAD' ? <Text style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 8 }]}>{d.download.label}</Text> : null}
       <FindTools d={d} />
-      <View style={{ height: 22 }} />
+      <View style={{ height: 16 }} />
     </View>
   );
 }
@@ -331,13 +379,14 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
   const shown = d.shown ?? d.tracks.map((_, i) => i);
   const sel = d.select?.on ? d.select : null;
   const picked = sel ? new Set(sel.rows) : null;
-  const rowH = t.tokens.preset.app?.row_look?.height ?? 56;
+  // A row is 64 tall with nothing between it and the next (SongRow).
+  const rowH = 64;
   const insets = useInsets();
   // Your own playlist's rows, by their grips, as shown (`list`, `movable`); a gap past the
   // last row on show is the end of the whole list.
   const list = useRef<FlatList<number>>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
-  const drag = useRowDrag({ list, box }, shown.length, rowH + 6, (from, gap) => {
+  const drag = useRowDrag({ list, box }, shown.length, rowH, (from, gap) => {
     const i = shown[from];
     if (d.tracks[i]) act({ type: 'PlaylistMove', from: i, gap: shown[gap] ?? d.tracks.length, id: d.tracks[i].id });
   });
@@ -400,17 +449,22 @@ export function Collection({ page }: { page: Page }) {
   const insets = useInsets();
   const d = view.data;
   // The top bar takes the title once the one under the cover has gone under it.
-  const title = d?.title;
   const at = Math.min(width, Math.max(240, height * 0.55)) - insets.top - TOP_H;
   useEffect(() => {
-    if (title != null) setTopHero({ title, at });
+    if (d) setTopHero({ title: d.title, at, more: moreOf(d) });
     return () => setTopHero(null);
-  }, [title, at]);
+    // The ⋮ lists what the list is now.
+  }, [d, at]);
   if (!d)
     return (
       <View style={{ paddingHorizontal: GUTTER, paddingTop: insets.top + TOP_H }}>
         <Placeholder state={view.state} rows={1} card={232} />
       </View>
     );
-  return <TrackList hero d={d} header={<Header d={d} />} footer={d.complete && !d.tracks.length ? <Note text={tr('nav-empty')} top={20} /> : null} />;
+  return (
+    <View style={{ flex: 1 }}>
+      <TrackList hero d={d} header={<Header d={d} />} footer={d.complete && !d.tracks.length ? <Note text={tr('nav-empty')} top={20} /> : null} />
+      <FloatingPlay d={d} from={at + 190} />
+    </View>
+  );
 }
