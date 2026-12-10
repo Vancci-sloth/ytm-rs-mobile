@@ -28,6 +28,9 @@ declare class YtmCoreModule extends NativeModule<Events> {
   related(): string;
   /** The Related panel's Try again. */
   relatedRetry(): void;
+  /** Up next's "Playing from …", as JSON `{ label, name, target, liked }` or null
+   * (mobile/rust/src/content/queue.rs). */
+  playingFrom(): string;
   /** The search box's text changed, or it was focused: its suggestions are asked for. */
   suggest(text: string): void;
   /** The search box's suggestions for `text`, as JSON `{ terms: [{text, bold, forget}],

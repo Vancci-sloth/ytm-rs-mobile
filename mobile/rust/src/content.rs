@@ -25,6 +25,7 @@ use crate::player::queue::{Entry, QueueFill};
 use crate::ytm::{HomePage, MoodPage, Scope};
 
 mod downloads;
+mod queue;
 mod related;
 mod suggest;
 
@@ -61,6 +62,8 @@ enum Undo {
     Removal { id: String, rows: Vec<Taken> },
     /// A playlist deleted, and its card in the library with its place.
     Delete { id: String, card: Option<Box<(usize, Card)>> },
+    /// The queue as it was before a song came out of it, or it was cleared.
+    Queue(crate::player::queue::Saved),
 }
 
 /// Which playlists the Add to playlist dialog ticks (`dialogs::Ticks`): the ones the songs
@@ -610,6 +613,7 @@ impl Content {
 
     fn take_undo_request(&mut self) -> Option<Req> {
         Some(match self.undo.take()? {
+            Undo::Queue(_) => return None,
             Undo::Unlike { send, .. } => *send,
             Undo::Removal { id, rows } => Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id },
             Undo::Delete { id, .. } => Req::DeletePlaylist(id),
@@ -627,10 +631,11 @@ impl Content {
     }
 
     /// The toast's Undo: what it took away comes back as it was.
-    fn undo(&mut self) {
+    fn undo(&mut self, play: &Play) {
         let Some(u) = self.undo.take() else { return };
         emit(Event::Player { json: json!({ "type": "ToastGone" }).to_string() });
         match u {
+            Undo::Queue(saved) => self.queue_back(saved, play),
             Undo::Unlike { liked, was, .. } => {
                 self.liked.extend(liked);
                 self.lists.unlike_undone(was);
@@ -1974,7 +1979,7 @@ impl Content {
                         // Ticked again while its untick can be undone: that's the Undo.
                         let pending = tracks.len() == 1 && matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if *p == id && rows.iter().any(|r| r.track.id == tracks[0].id));
                         if pending {
-                            self.undo();
+                            self.undo(play);
                         } else {
                             self.add_to_playlist(id.clone(), &tracks);
                         }
@@ -2059,7 +2064,7 @@ impl Content {
                 if v.get("like").and_then(Value::as_bool).unwrap_or(true) {
                     // Liked again while its unlike waits: that unlike just doesn't go.
                     if self.unliking_soon(&t.id) {
-                        self.undo();
+                        self.undo(play);
                     } else {
                         self.set_liked(std::slice::from_ref(&t), true);
                         self.backend.request(Req::Like { video_id: t.id, like: true });
@@ -2104,7 +2109,11 @@ impl Content {
                     self.backend.request(Req::Subscribe { channel_id, on });
                 }
             }
-            "Undo" => self.undo(),
+            "Undo" => self.undo(play),
+            // Up next: a queued song to play next or out, or all of it but the one playing.
+            "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
+            "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
+            "QueueClear" => self.queue_clear(play),
             // The toast went: what its Undo could take back stands, and one that waited shows.
             "ToastGone" => {
                 self.settle();
@@ -2223,7 +2232,9 @@ impl Content {
 
     /// A song's menu (`widgets::song_menu`): `album`, a song card's album when the song
     /// doesn't name one.
-    pub(crate) fn song_menu(&self, t: &Track, album: Option<&str>) -> Value {
+    /// `queued`: the song's place in the queue, for Up next's rows: Play next moves it
+    /// there, and Remove from queue stands for Add to queue.
+    pub(crate) fn song_menu(&self, t: &Track, album: Option<&str>, queued: Option<usize>) -> Value {
         let target = json!({ "Song": t });
         let mut items = vec![
             {
@@ -2239,8 +2250,16 @@ impl Content {
         items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
         items.extend(self.download_items(t));
         items.push(divider());
-        items.push(item(Some("SKIP_FORWARD"), crate::tr!("player-play-next"), json!({ "type": "PlayNext", "track": t })));
-        items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "Enqueue", "track": t })));
+        match queued {
+            Some(i) => {
+                items.push(item(Some("SKIP_FORWARD"), crate::tr!("player-play-next"), json!({ "type": "QueueNext", "index": i })));
+                items.push(item(Some("LIST_MINUS"), crate::tr!("ui-remove-queue"), json!({ "type": "QueueRemove", "index": i })));
+            }
+            None => {
+                items.push(item(Some("SKIP_FORWARD"), crate::tr!("player-play-next"), json!({ "type": "PlayNext", "track": t })));
+                items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "Enqueue", "track": t })));
+            }
+        }
         items.push(item(Some("RADIO"), crate::tr!("player-start-radio"), json!({ "type": "Radio", "track": t })));
         let album = t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| album.map(str::to_owned));
         if album.is_some() || t.first_artist_id().is_some() {
@@ -2261,7 +2280,7 @@ impl Content {
     /// A card's menu (`widgets::card_menu_contents`); a song card's is the song's.
     pub(crate) fn card_menu(&self, card: &Card) -> Value {
         if let Target::Song(t) = &card.target {
-            return self.song_menu(t, card.album.as_deref());
+            return self.song_menu(t, card.album.as_deref(), None);
         }
         let target = serde_json::to_value(&card.target).unwrap_or(Value::Null);
         let list = matches!(card.target, Target::Album(_) | Target::Playlist(_));

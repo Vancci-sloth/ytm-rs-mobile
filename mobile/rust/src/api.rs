@@ -581,6 +581,15 @@ pub fn related() -> Result<String, CoreError> {
     Ok(core.content.lock().unwrap().related(&video, hide).to_string())
 }
 
+/// Up next's "Playing from playlist" and its name, as JSON `{label, name, target, liked}`
+/// (`content::playing_from`): null when the queue isn't from one. Read again on
+/// `Event::Content` and as the player changes.
+#[uniffi::export]
+pub fn playing_from() -> Result<String, CoreError> {
+    let core = core()?;
+    Ok(core.content.lock().unwrap().playing_from(&core.play).to_string())
+}
+
 /// The search box's text changed, or it was focused: its suggestions are asked for
 /// (`content::suggest`).
 #[uniffi::export]
@@ -690,7 +699,8 @@ pub fn menu(json: String) -> Result<String, CoreError> {
         content.card_menu(&card)
     } else {
         let t: crate::model::Track = serde_json::from_value(v.get("track").cloned().unwrap_or_default()).map_err(anyhow::Error::from)?;
-        content.song_menu(&t, v.get("album").and_then(|a| a.as_str()))
+        let queued = v.get("queued").and_then(|q| q.as_u64()).map(|q| q as usize);
+        content.song_menu(&t, v.get("album").and_then(|a| a.as_str()), queued)
     };
     Ok(items.to_string())
 }

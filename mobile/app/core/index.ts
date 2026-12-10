@@ -53,6 +53,8 @@ export type PlayerState = {
   cover: { id?: string; accent: string; brightness: number } | null;
   /** The album, playlist or artist playing, while the song playing is one of it. */
   source: Target | null;
+  /** The player's settings: Up next's "Play similar songs automatically" is `autoplay`. */
+  settings?: { autoplay: boolean };
   /** The music video on show (its id), and Now playing's Song/Video switch: whether it
    * shows and which side it has picked; the height it plays at and the one asked for;
    * whether the cover gets its animated clip. */
@@ -299,7 +301,9 @@ export function onLyricMenu(f: (items: MenuItem[]) => void) {
 export type MenuItem = { divider: true } | { glyph: string | null; label: string; act: object; choice?: boolean; divider?: undefined };
 
 /** A song's or a card's menu, as the core lists it. */
-export const menuOf = (of: { track: Track; album?: string | null } | { card: Card }): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+export const menuOf = (of: MenuOf): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+/** Whose menu: a song's (`queued`, its place in Up next), or a card's. */
+export type MenuOf = { track: Track; album?: string | null; queued?: number } | { card: Card };
 
 /** Now playing's Comments panel (mobile/rust/src/comments_view.rs). */
 export type CommentRow =
@@ -370,6 +374,18 @@ function readRelated(): Related | null {
 /** The Related panel, asked for as the song changes and read again as the pages change. */
 export const useRelated = () => useSyncExternalStore(subscribeComments, readRelated);
 export const relatedRetry = () => YtmCore.relatedRetry();
+
+/** Up next's "Playing from playlist" and its name, which opens it (`App::playing_from`). */
+export type PlayingFrom = { label: string; name: string; target: Target; liked: boolean };
+let playingFromView: { key: string; view: PlayingFrom | null } | null = null;
+function readPlayingFrom(): PlayingFrom | null {
+  const p = players.get();
+  const key = `${revisions.get()}/${p?.generation ?? ''}/${p?.index ?? ''}/${JSON.stringify(p?.source ?? null)}`;
+  if (playingFromView?.key !== key) playingFromView = { key, view: JSON.parse(YtmCore.playingFrom()) };
+  return playingFromView.view;
+}
+/** What the queue plays from, read again as the pages and the player change. */
+export const usePlayingFrom = () => useSyncExternalStore(subscribeComments, readPlayingFrom);
 
 /** The search box's suggestions (`shell::suggestions`): search terms, a past search with
  * the token that removes it from the account's history, `bold` the typed part that starts

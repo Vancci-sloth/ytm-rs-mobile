@@ -8,7 +8,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { go, onLyricMenu, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
+import { act, go, onLyricMenu, player, setSetting, shell, tr, useCurrent, useInsets, usePlayer, usePlayingFrom, useShell, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
 import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
@@ -19,7 +19,7 @@ import { Fullbleed } from './Fullbleed';
 import { IconButton } from './controls';
 import { Cover } from './Cover';
 import { I, Icon } from './icon';
-import { openItems } from './Menu';
+import { openItems, openMenu } from './Menu';
 import { openPlayOn } from './PlayOn';
 import { RelatedPanel } from './Related';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
@@ -133,7 +133,10 @@ const Row = memo(function Row({ track, index, current, added }: { track: Track; 
   const artists = track.artists.map((a) => a.name).join(', ');
   return (
     <Pressable
-      onPress={() => player({ type: 'QueueJump', index })}
+      // The playing row pauses or goes on instead of starting again.
+      onPress={() => player(current ? { type: 'Toggle' } : { type: 'QueueJump', index })}
+      // Its menu: Play next moves it up, and Remove from queue takes it out (not the one playing).
+      onLongPress={(e) => openMenu({ track, queued: current ? undefined : index }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
@@ -171,6 +174,9 @@ function UpNext({ onScroll }: { onScroll(): void }) {
     return <Text style={[t.font('regular', 14), { color: t.color.textDim, textAlign: 'center', marginTop: 24 }]}>{tr('ui-empty-queue')}</Text>;
   return (
     <View style={{ flex: 1 }}>
+      {/* Above the list, so they stay in sight however far it's scrolled. */}
+      <PlayingFromLine />
+      <AutoplayCheck on={state.settings?.autoplay ?? true} />
       {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
       <FlatList
       ref={list}
@@ -182,6 +188,58 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       renderItem={({ item, index: i }) => <Row track={item} index={i} current={i === index} added={state.added?.[i]} />}
       />
     </View>
+  );
+}
+
+/** "Playing from playlist", and its name, which opens it (`shell::playing_from`). */
+function PlayingFromLine() {
+  const t = useTheme();
+  const from = usePlayingFrom();
+  if (!from) return null;
+  const open = () => {
+    shell({ type: 'OpenNowPlaying', open: false });
+    // Liked Music is Library › Songs, where it was played from.
+    if (from.liked) go({ kind: 'Library', id: 'Songs' });
+    else act({ type: 'Open', target: from.target });
+  };
+  return (
+    <View style={{ paddingHorizontal: 8, marginBottom: 8 }}>
+      <Text style={[t.font('regular', 12.5), { color: t.color.textDim }]}>{from.label}</Text>
+      <Text numberOfLines={1} accessibilityRole="link" onPress={open} style={[t.font('semibold', 15), { color: t.color.text, marginTop: 2 }]}>
+        {from.name}
+      </Text>
+    </View>
+  );
+}
+
+/** "Play similar songs automatically" (`shell::autoplay_toggle`): Settings › Playback's Autoplay. */
+function AutoplayCheck({ on }: { on: boolean }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      accessibilityLabel={tr('ui-auto-similar')}
+      onPress={() => setSetting('autoplay', !on)}
+      style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 6, marginBottom: 6 }}
+    >
+      {/* `widgets::checkbox`: a ring, or the accent with a tick (dark on a pale accent). */}
+      <View
+        style={{
+          width: 20,
+          height: 20,
+          borderRadius: 10,
+          borderWidth: on ? 0 : 1.5,
+          borderColor: t.color.textDim,
+          backgroundColor: on ? t.color.accent : 'transparent',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {on ? <Icon glyph={I.CHECK} size={12} color={t.color.onAccent} /> : null}
+      </View>
+      <Text style={[t.font('regular', 14), { color: t.color.textDim, marginLeft: 10, flex: 1 }]}>{tr('ui-auto-similar')}</Text>
+    </Pressable>
   );
 }
 

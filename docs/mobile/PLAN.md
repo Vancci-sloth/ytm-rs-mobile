@@ -103,7 +103,9 @@ mobile/
    while signed in, each asked for once picked; the search box's suggestions
    (`mobile/rust/src/content/suggest.rs`), the account's past searches first, each with
    its trash button, then the songs, artists and albums the words likely mean; and a
-   song menu's Song info, with its credits. Now playing's Related
+   song menu's Song info, with its credits. Up next as the desktop's queue
+   (`mobile/rust/src/content/queue.rs`): Playing from, the Autoplay check, and a queued
+   song's menu with Play next and Remove from queue, its Undo putting it back. Now playing's Related
    panel came later (`mobile/rust/src/content/related.rs`, `mobile/app/ui/Related.tsx`):
    the song's similar songs as rows, its playlists and artists as cards)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.

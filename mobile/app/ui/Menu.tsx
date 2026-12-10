@@ -3,7 +3,7 @@
 // ⋮ its button. Each row does its act and closes the menu; a tap outside or Back closes it.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Animated, BackHandler, Pressable, Text, View, useWindowDimensions } from 'react-native';
-import { act, menuOf, useInsets, type Card, type MenuItem, type Track } from '../core';
+import { act, menuOf, useInsets, type MenuItem, type MenuOf } from '../core';
 import { useTheme } from '../theme';
 import { glyphOf, Icon } from './icon';
 
@@ -17,7 +17,7 @@ const set = (o: Open | null) => {
 };
 
 /** Pop up `of`'s menu at the point pressed (page coordinates). */
-export function openMenu(of: { track: Track; album?: string | null } | { card: Card }, x: number, y: number) {
+export function openMenu(of: MenuOf, x: number, y: number) {
   set({ items: menuOf(of), x, y, at: Date.now() });
 }
 

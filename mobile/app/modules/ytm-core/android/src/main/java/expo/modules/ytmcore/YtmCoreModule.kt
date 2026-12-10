@@ -93,6 +93,10 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.relatedRetry()
     }
 
+    Function("playingFrom") {
+      uniffi.ytm_mobile.playingFrom()
+    }
+
     Function("suggest") { text: String ->
       uniffi.ytm_mobile.suggest(text)
     }
