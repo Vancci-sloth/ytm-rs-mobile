@@ -12,8 +12,8 @@ import { ColorSwatch } from '../ui/colorPick';
 import { useTheme } from '../theme';
 import { SpotifyBadge } from '../ui/SpotifyBadge';
 import { Pill } from '../ui/controls';
-import { I, Icon, glyphOf } from '../ui/icon';
-import { Dropdown, EqBands, PathIcon, SourceRow, StepSlider, Toggle } from '../ui/settingControls';
+import { I, Icon, M, MIcon, glyphOf } from '../ui/icon';
+import { Dropdown, EqBands, SourceRow, StepSlider, Toggle } from '../ui/settingControls';
 import { openPlayOn } from '../ui/PlayOn';
 import { GUTTER } from '../ui/Shelf';
 
@@ -370,47 +370,43 @@ function Sections({ sections, hold }: { sections: SettingSection[]; hold(held: b
   );
 }
 
-/** Settings' search box (`settings_search`): 34 tall on glass, the query's clear button. */
+/** Settings' search box (`settings_search`): the search page's pill, the query's clear
+ * button at its end. */
 function SearchBox({ query, setQuery }: { query: string; setQuery(q: string): void }) {
   const t = useTheme();
   return (
-    <View style={{ height: 34, borderRadius: t.corner(9), backgroundColor: t.glass(0.07), flexDirection: 'row', alignItems: 'center', marginTop: 12, marginBottom: 6 }}>
-      <Icon glyph={I.SEARCH} size={14} color={t.color.textDim} style={{ marginLeft: 16 - 7, width: 14 }} />
+    <View style={{ height: 48, borderRadius: 24, backgroundColor: t.glass(0.1), flexDirection: 'row', alignItems: 'center', marginTop: 8, marginBottom: 8 }}>
+      <View style={{ width: 48, alignItems: 'center' }}>
+        <MIcon glyph={M.SEARCH} size={24} />
+      </View>
       <TextInput
         value={query}
         onChangeText={setQuery}
         placeholder={tr('settings-search-box')}
-        placeholderTextColor={t.color.textFaint}
+        placeholderTextColor={t.color.textDim}
         selectionColor={t.color.accent}
-        style={[t.font('regular', 13.5), { flex: 1, color: t.color.text, marginLeft: 8, paddingVertical: 0 }]}
+        style={[t.font('regular', 16), { flex: 1, color: t.color.text, paddingVertical: 0, paddingLeft: 0, lineHeight: undefined }]}
       />
       {query ? (
-        <Pressable accessibilityLabel={tr('settings-clear')} onPress={() => setQuery('')} hitSlop={6} style={({ pressed }) => ({ width: 24, height: 24, borderRadius: 12, marginRight: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}>
-          <Icon glyph={I.X} size={13} color={t.color.textDim} />
+        <Pressable accessibilityLabel={tr('settings-clear')} onPress={() => setQuery('')} style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+          <MIcon glyph={M.CLOSE} size={24} />
         </Pressable>
-      ) : null}
+      ) : (
+        <View style={{ width: 16 }} />
+      )}
     </View>
   );
 }
 
-/** A category's row (`settings_nav_row`, with its chevron): 44 tall, its icon and name. */
+/** A category's row (`settings_nav_row`), as YouTube Music lists its own: its name alone,
+ * 24 points in, the rows 54 apart. */
 function TabRow({ tab }: { tab: SettingsTabRow }) {
   const t = useTheme();
-  const icon = 'glyph' in tab.icon ? glyphOf(tab.icon.glyph) : null;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={tab.label}
-      onPress={() => openSettings(tab.id)}
-      style={({ pressed }) => ({ height: 44, marginBottom: 2, borderRadius: t.corner(8), backgroundColor: pressed ? t.glass(0.05) : 'transparent', justifyContent: 'center' })}
-    >
-      <View style={{ position: 'absolute', left: 20 - 8, width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
-        {icon ? <Icon glyph={icon} size={16} color={t.color.textDim} /> : 'path' in tab.icon ? <PathIcon d={tab.icon.path} size={16} color={t.color.textDim} /> : null}
-      </View>
-      <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: t.color.text, marginLeft: 40, marginRight: 32 }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={tab.label} onPress={() => openSettings(tab.id)} android_ripple={{ color: t.glass(0.1) }} style={{ marginHorizontal: -GUTTER, paddingHorizontal: 24, paddingVertical: 16 }}>
+      <Text numberOfLines={1} style={[t.font('regular', 16), { color: t.color.text }]}>
         {tab.label}
       </Text>
-      <Icon glyph={I.CHEVRON_RIGHT} size={15} color={t.color.textFaint} style={{ position: 'absolute', right: 16 - 7.5, width: 15 }} />
     </Pressable>
   );
 }
@@ -448,9 +444,8 @@ export function Settings() {
       {view.kind === 'list'
         ? view.groups.map((g, i) => (
             <View key={g.title}>
-              <View style={{ height: i === 0 ? 24 : 34, justifyContent: 'flex-end', paddingBottom: 7 }}>
-                <Text style={[t.font('semibold', 12), { color: t.color.textFaint, marginLeft: 10 }]}>{g.title}</Text>
-              </View>
+              {/* A line between the groups: YouTube Music's list has no headings. */}
+              {i ? <View style={{ height: 1, marginHorizontal: -GUTTER, marginVertical: 8, backgroundColor: t.glass(0.12) }} /> : null}
               {g.tabs.map((tab) => (
                 <TabRow key={tab.id} tab={tab} />
               ))}
