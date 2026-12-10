@@ -88,7 +88,10 @@ function Frame() {
 
   const barSwipe = useSwipe((up) => shell({ type: 'OpenNowPlaying', open: up }));
   const pageIn = usePageIn(frame.visits);
-  const barRoom = track ? BAR_H : 0;
+  // Settings has the whole screen, as YouTube Music's: no player bar and no tabs under it.
+  const bare = frame.settingsOpen;
+  const barRoom = track && !bare ? BAR_H : 0;
+  const tabRoom = bare ? 0 : TAB_H;
   const under = !frame.settingsOpen && underTopBar(frame.page.kind);
   const own = !frame.settingsOpen && ownTopBar(frame.page.kind);
 
@@ -100,7 +103,7 @@ function Frame() {
         <Backdrop light={t.light} />
         {/* Home glows in the playing song's colour at its top. */}
         {frame.page.kind === 'Home' && !frame.settingsOpen ? <PageGlow /> : null}
-        <View style={{ flex: 1, paddingBottom: TAB_H + insets.bottom + barRoom }}>
+        <View style={{ flex: 1, paddingBottom: tabRoom + insets.bottom + barRoom }}>
           {/* A page with a picture at its top (an album, an artist) starts at the top of
               the screen, the bar over it; searching has its box for a bar; the rest start
               under the bar. */}
@@ -115,27 +118,30 @@ function Frame() {
             </View>
           )}
         </View>
-        <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
-          <TabBar inset={insets.bottom} />
-        </View>
+        {bare ? null : (
+          <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+            <TabBar inset={insets.bottom} />
+          </View>
+        )}
       </View>
       <NowPlaying t={np} open={open} />
       {/* The bar over Now playing, gone by the time it's half way up: the transport is
           Now playing's own. */}
       <Animated.View
-        pointerEvents={open ? 'none' : 'auto'}
+        pointerEvents={open || bare ? 'none' : 'auto'}
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
           bottom: TAB_H + insets.bottom,
+          display: bare && !open ? 'none' : 'flex',
           opacity: np.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] }),
         }}
       >
         <Bar swipe={barSwipe} />
       </Animated.View>
       {/* Recognize song's card, above the player bar wherever it is. */}
-      <RecognizeCardLayer bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
+      <RecognizeCardLayer bottom={insets.bottom + barRoom + (open ? 0 : tabRoom)} />
       {/* The account's page, from the top bar's picture: over the page, the bar and the tabs. */}
       <AccountLayer />
       {/* A sheet of choices (New, in Library). */}
@@ -149,7 +155,7 @@ function Frame() {
       {/* "Play on", from Settings › Sound or Now playing. */}
       <PlayOnLayer />
       {/* Over everything, 18 points above the bar wherever it is. */}
-      <Snackbar bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
+      <Snackbar bottom={insets.bottom + barRoom + (open ? 0 : tabRoom)} />
     </View>
   );
 }
