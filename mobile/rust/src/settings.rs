@@ -47,7 +47,7 @@ pub(crate) fn flag(key: &str, default: bool) -> bool {
     get(key).map_or(default, |v| v == "1")
 }
 
-fn put(key: &str, value: impl Into<String>) {
+pub(crate) fn put(key: &str, value: impl Into<String>) {
     kept(|m| {
         m.insert(key.to_owned(), value.into());
         match serde_json::to_string(m) {
@@ -81,7 +81,7 @@ impl eframe::Storage for Kept {
     fn flush(&mut self) {}
 }
 
-fn put_flag(key: &str, on: bool) {
+pub(crate) fn put_flag(key: &str, on: bool) {
     put(key, if on { "1" } else { "0" });
 }
 
@@ -238,12 +238,13 @@ pub(crate) enum Tab {
     Account,
     Connections,
     General,
+    Downloads,
     Advanced,
     About,
 }
 
 impl Tab {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Playback,
         Self::Sound,
         Self::Equalizer,
@@ -256,6 +257,7 @@ impl Tab {
         Self::Account,
         Self::Connections,
         Self::General,
+        Self::Downloads,
         Self::Advanced,
         Self::About,
     ];
@@ -266,7 +268,7 @@ impl Tab {
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections]),
-            (tr!("settings-group-app"), &[General, Advanced, About]),
+            (tr!("settings-group-app"), &[General, Downloads, Advanced, About]),
         ]
     }
 
@@ -284,6 +286,7 @@ impl Tab {
             Self::Account => "Account",
             Self::Connections => "Connections",
             Self::General => "General",
+            Self::Downloads => "Downloads",
             Self::Advanced => "Advanced",
             Self::About => "About",
         }
@@ -307,6 +310,7 @@ impl Tab {
             Self::Account => tr!("settings-account"),
             Self::Connections => tr!("settings-connections"),
             Self::General => tr!("settings-general"),
+            Self::Downloads => tr!("settings-downloads"),
             Self::Advanced => tr!("settings-advanced"),
             Self::About => tr!("settings-about"),
         }
@@ -328,6 +332,7 @@ impl Tab {
             Self::Account => json!({ "glyph": "CIRCLE_USER" }),
             Self::Connections => json!({ "glyph": "LINK" }),
             Self::General => json!({ "glyph": "SETTINGS" }),
+            Self::Downloads => json!({ "glyph": "DOWNLOAD" }),
             Self::Advanced => json!({ "path": lucide::WRENCH }),
             Self::About => json!({ "path": lucide::INFO }),
         }
@@ -444,6 +449,7 @@ fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
         Tab::Account => vec![account(s)],
         Tab::Connections => vec![connections(), import(s.backend)],
         Tab::General => general(),
+        Tab::Downloads => vec![downloads(s)],
         Tab::Advanced => advanced(s),
         Tab::About => vec![about(), sign_off()],
     }
@@ -1007,6 +1013,45 @@ fn import(backend: &crate::backend::Backend) -> Section {
     Section { below, ..section(tr!("transfer-import"), rows) }
 }
 
+/// Settings › Downloads (`settings_downloads`). The folder is the phone's Music folder:
+/// Android gives an app no other by its path, so it has no Change.
+fn downloads(s: &Sources) -> Section {
+    use crate::downloads::{FileFormat, FileLyrics};
+    let folder = crate::downloads::folder().display().to_string();
+    let lyric = |m: FileLyrics| match m {
+        FileLyrics::Synced => tr!("settings-file-lyrics-synced"),
+        FileLyrics::Plain => tr!("settings-file-lyrics-plain"),
+        FileLyrics::Off => tr!("settings-file-lyrics-off"),
+    };
+    let format = |f: FileFormat| match f {
+        FileFormat::Aac => tr!("settings-file-format-aac"),
+        FileFormat::Opus => tr!("settings-file-format-opus"),
+    };
+    let mut rows = vec![
+        row("download_dir", tr!("settings-download-folder"), Some(&folder), none()),
+        row("download_liked", tr!("settings-download-liked"), Some(tr!("settings-download-liked-desc")), toggle(s.content.download_liked())),
+        row("download_folder_per_list", tr!("settings-folder-per-list"), Some(tr!("settings-folder-per-list-desc")), toggle(crate::downloads::per_list())),
+        row(
+            "download_lyrics",
+            tr!("settings-file-lyrics"),
+            Some(tr!("settings-file-lyrics-desc")),
+            choice(crate::downloads::file_lyrics().key(), FileLyrics::ALL.iter().map(|m| (m.key().to_owned(), lyric(*m).to_owned())).collect(), 160),
+        ),
+        row(
+            "download_format",
+            tr!("settings-file-format"),
+            Some(tr!("settings-file-format-desc")),
+            choice(crate::downloads::format().key(), FileFormat::ALL.iter().map(|f| (f.key().to_owned(), format(*f).to_owned())).collect(), 160),
+        ),
+    ];
+    if crate::downloads::format() == FileFormat::Opus {
+        let only = if crate::downloads::opus_only() { "1" } else { "0" };
+        let options = vec![("0".to_owned(), tr!("settings-no-opus-aac").to_owned()), ("1".to_owned(), tr!("settings-no-opus-skip").to_owned())];
+        rows.push(row("download_opus_only", tr!("settings-no-opus"), Some(tr!("settings-no-opus-desc")), choice(only, options, 160)));
+    }
+    Section { note: Some(tr!("settings-downloads-note").to_owned()), ..section(tr!("settings-downloads"), rows) }
+}
+
 /// Where Settings › General › Open on leads (`start_page_label`).
 fn start_page_label(page: &Page) -> String {
     match page {
@@ -1305,6 +1350,25 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
             put_flag(key, on);
             // The frame says whether Now playing has the Comments tab.
             emit(Event::Player { json: json!({ "type": "Frame" }).to_string() });
+        }
+        "download_liked" => s.content.keep_downloaded(crate::lists::LIKED_MUSIC, on),
+        "download_folder_per_list" => {
+            put_flag(key, on);
+            crate::downloads::set_per_list(on);
+        }
+        "download_lyrics" => {
+            let m = crate::downloads::FileLyrics::from_key(text);
+            put(key, m.key());
+            crate::downloads::set_file_lyrics(m);
+        }
+        "download_format" => {
+            let f = crate::downloads::FileFormat::from_key(text);
+            put(key, f.key());
+            crate::downloads::set_format(f);
+        }
+        "download_opus_only" => {
+            put_flag(key, text == "1");
+            crate::downloads::set_opus_only(text == "1");
         }
         "resume_on_open" | "hide_search_videos" | "ratings_skip_disliked" | "ratings_dislike_notices" | "ratings_unlike_notices" | "ratings_player_button" | "ratings_list_icons" | "ratings_dim_disliked" | "ratings_confirm_unlike" => put_flag(key, on),
         "ratings_unlike_hold_ms" => put(key, ((value.as_f64().unwrap_or(600.0) / 50.0).round() * 50.0).clamp(200.0, 3000.0).to_string()),

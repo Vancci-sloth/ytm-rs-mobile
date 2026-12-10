@@ -2,7 +2,9 @@ package expo.modules.ytmcore
 
 import android.content.ComponentName
 import android.content.Context
+import java.io.File
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -76,7 +78,14 @@ object CoreHost {
       started = true
     }
     // Safe to repeat: the core starts once and takes the listener again.
-    uniffi.ytm_mobile.start(app.filesDir.absolutePath, language, listener)
+    // Downloads go to the phone's Music folder, where other players find them. Before
+    // Android 11 an app can't write there by path, so they go to the app's own.
+    val music = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+    } else {
+      app.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: File(app.filesDir, "Music")
+    }
+    uniffi.ytm_mobile.start(app.filesDir.absolutePath, music.absolutePath, language, listener)
     readSystemAccent(app)
     // A controller keeps the playback service (and its session) up while the app runs;
     // the service keeps itself in the foreground while music plays.

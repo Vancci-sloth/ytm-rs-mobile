@@ -58,4 +58,6 @@ nav-upload-drop = También puedes arrastrar archivos de audio a la ventana. MP3,
 nav-no-uploads = Aún no hay subidas
 nav-open-folder = Abrir carpeta
 nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = Canciones guardadas en este teléfono. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
 nav-no-downloads = Aún no hay descargas. Descarga una canción desde su menú ⋮, o un álbum o lista completos desde su página.

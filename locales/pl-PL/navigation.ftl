@@ -58,4 +58,6 @@ nav-upload-drop = Możesz też przeciągnąć pliki audio do okna. Obsługiwane 
 nav-no-uploads = Brak przesłanych utworów
 nav-open-folder = Otwórz folder
 nav-offline-downloads = Utwory zapisane na tym komputerze. Można odtwarzać pliki offline i bez logowania.
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = Utwory zapisane na tym telefonie. Można odtwarzać pliki offline i bez logowania.
 nav-no-downloads = Brak pobranych plików. Pobierz utwór z menu ⋮ albo cały album lub playlistę z ich strony.

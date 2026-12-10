@@ -66,4 +66,6 @@ nav-kept-playlists = 保留下載的播放清單
 nav-all-downloads = 所有下載內容
 nav-offline-track-missing = 檔案已無法使用
 nav-offline-downloads = 儲存在這部電腦上的歌曲，直接從檔案播放，離線也能聽，不用登入。
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = 儲存在這支手機上的歌曲，直接從檔案播放，離線也能聽，不用登入。
 nav-no-downloads = 還沒有下載。從歌曲的 ⋮ 選單下載單首，或從專輯、播放清單頁面下載整張。

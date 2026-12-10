@@ -77,7 +77,7 @@ static CORE: OnceLock<Core> = OnceLock::new();
 /// Start the core: `data_dir` is the app's private files folder, `language` the
 /// interface language (`es-ES`…), or empty for the system's.
 #[uniffi::export]
-pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) -> Result<(), CoreError> {
+pub fn start(data_dir: String, music_dir: String, language: String, listener: Arc<dyn Listener>) -> Result<(), CoreError> {
     *LISTENER.lock().unwrap() = Some(listener);
     if CORE.get().is_some() {
         return Ok(());
@@ -96,6 +96,15 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
     crate::proxy::init(&data_dir);
     crate::lastfm::init(&data_dir);
     crate::listenbrainz::init(&data_dir);
+    // Downloads go in the Music folder as the desktop's (Music/ytm-rs), with its settings.
+    crate::downloads::init(
+        &data_dir,
+        &PathBuf::from(music_dir).join("ytm-rs").to_string_lossy(),
+        crate::settings::flag("download_folder_per_list", false),
+        crate::downloads::FileLyrics::from_key(&crate::settings::get("download_lyrics").unwrap_or_default()),
+        crate::downloads::FileFormat::from_key(&crate::settings::get("download_format").unwrap_or_default()),
+        crate::settings::flag("download_opus_only", false),
+    );
     // Settings › General › Language, else the phone's.
     crate::i18n::init(crate::settings::language().as_deref().or((!language.is_empty()).then_some(language.as_str())));
 
@@ -121,6 +130,8 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
         content.page_loaded(first);
         // Liked songs, for the hearts.
         content.request_liked(false);
+        // The playlists kept downloaded, for the songs that joined them elsewhere.
+        content.load_kept_downloaded();
     }
 
     // The desktop window's loop, without the window: answers and audio events reach the
@@ -172,6 +183,7 @@ pub fn start(data_dir: String, language: String, listener: Arc<dyn Listener>) ->
                         content.transfer_done();
                     }
                     content.tick();
+                    content.tick_downloads(&core.play);
                     content.sync_ratings(&core.play);
                 }
             }

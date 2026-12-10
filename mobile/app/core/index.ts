@@ -32,6 +32,8 @@ export type Track = {
   number?: number;
   /** An album's row by the album's own artists: no byline. */
   albumArtists?: boolean;
+  /** Downloaded: the row's mark (`download_mark`). */
+  dl?: boolean;
 };
 
 export type PlayerState = {
@@ -445,7 +447,7 @@ export type Dialog =
   | null
   | { kind: 'NewPlaylist' }
   | { kind: 'PickPlaylist'; rows: PickRow[]; empty: boolean }
-  | { kind: 'Confirm'; title: string; body: string; ok: string; name: string; act: object };
+  | { kind: 'Confirm'; title: string; body: string; ok: string; name: string; act: object; danger?: boolean };
 
 let dialogView: { revision: number; query: string; view: Dialog } | null = null;
 function readDialog(query: string): Dialog {

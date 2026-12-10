@@ -58,4 +58,6 @@ nav-upload-drop = Veya ses dosyalarını pencerenin herhangi bir yerine bırakı
 nav-no-uploads = Henüz yükleme yok
 nav-open-folder = Klasörü aç
 nav-offline-downloads = Bu bilgisayarda kayıtlı şarkılar. Dosyalarından oynuyorlar, böylece çevrimdışı ve oturum açmadan çalışıyorlar.
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = Bu telefonda kayıtlı şarkılar. Dosyalarından çalınır, bu yüzden çevrimdışı ve oturum açmadan da çalışır.
 nav-no-downloads = Henüz indirme yok. ⋮ menüsünden bir şarkı veya sayfasından bir albümün veya çalma listesinin tamamını indirin.

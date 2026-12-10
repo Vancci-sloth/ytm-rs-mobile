@@ -194,6 +194,19 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
     });
 }
 
+/// Where a file is written before it takes `path`'s place: "Song.m4a.lyrics.part" for
+/// `what` "lyrics". On Android the shared Music folder only takes files whose name reads
+/// as audio, so there it's "Song.lyrics.part.m4a".
+fn part_path(path: &Path, what: &str) -> PathBuf {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    match (cfg!(target_os = "android"), what) {
+        (true, "") => path.with_extension(format!("part.{ext}")),
+        (true, what) => path.with_extension(format!("{what}.part.{ext}")),
+        (false, "") => path.with_extension(format!("{ext}.part")),
+        (false, what) => path.with_extension(format!("{ext}.{what}.part")),
+    }
+}
+
 /// One write to a downloaded file at a time: a lyrics retag, a save replacing it, or its
 /// layout fixed.
 static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -208,7 +221,7 @@ fn unfragment_all(paths: Vec<PathBuf>) {
         if !crate::m4a::is_fragmented(path).unwrap_or(false) {
             continue;
         }
-        let part = path.with_extension("m4a.plain.part");
+        let part = part_path(path, "plain");
         let done = (|| -> anyhow::Result<Option<&str>> {
             let was = |m: std::fs::Metadata| anyhow::Ok((m.len(), m.modified()?));
             let before = was(std::fs::metadata(path)?)?;
@@ -939,8 +952,7 @@ fn tag_lyrics(audio: &Path, video_id: &str, set: &LyricsSet) {
 /// something else. Written to a copy that then takes the file's place, as a download
 /// is: a write cut short (the app quit, the disk full) leaves the song as it was.
 fn write_lyrics(audio: &Path, want: Option<&str>) -> anyhow::Result<()> {
-    let ext = audio.extension().and_then(|e| e.to_str()).unwrap_or_default();
-    let part = audio.with_extension(format!("{ext}.lyrics.part"));
+    let part = part_path(audio, "lyrics");
     let written = (|| -> anyhow::Result<()> {
         if is_opus(audio) {
             use lofty::prelude::*;
@@ -1031,7 +1043,7 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         path = folder.join(format!("{stem} ({n}).{ext}"));
         n += 1;
     }
-    let part = path.with_extension(format!("{ext}.part"));
+    let part = part_path(&path, "");
     let audio = match ogg {
         Some(ogg) => ogg,
         None if mp4 => crate::m4a::unfragment(audio).unwrap_or_else(|| {

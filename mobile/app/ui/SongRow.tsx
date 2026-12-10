@@ -91,6 +91,16 @@ export type RowProps = {
   numbered?: boolean;
 };
 
+/** A downloaded song's mark (`widgets::download_mark`): a down arrow in an accent dot. */
+function DownloadMark() {
+  const t = useTheme();
+  return (
+    <View style={{ width: 13, height: 13, borderRadius: 6.5, backgroundColor: t.color.accent, alignItems: 'center', justifyContent: 'center', marginRight: 5 }}>
+      <Icon glyph={I.DOWNLOAD} size={8.5} color={t.color.onAccent} />
+    </View>
+  );
+}
+
 export function SongRow({ track, onPress, album, numbered }: RowProps) {
   const t = useTheme();
   const p = usePlayer();
@@ -143,12 +153,20 @@ export function SongRow({ track, onPress, album, numbered }: RowProps) {
         )}
         <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', opacity }}>
           <View pointerEvents="none" style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {track.dl && !sub ? <DownloadMark /> : null}
             <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: titleColor, flexShrink: 1 }]}>
               {track.title}
             </Text>
             {track.explicit ? <Explicit size={14.5} /> : null}
           </View>
-          {sub ? <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 13)} color={c.textDim} /> : null}
+          {sub ? (
+            <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {track.dl ? <DownloadMark /> : null}
+              <View pointerEvents="box-none" style={{ flex: 1 }}>
+                <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 13)} color={c.textDim} />
+              </View>
+            </View>
+          ) : null}
         </View>
         {showRating ? (
           rating === 'like' ? (

@@ -1,8 +1,8 @@
 // Library (`pages::library`): its tabs as chips, swapped in place (not a page of the way
 // back). Signed out, every tab but Downloads asks to sign in, as the desktop's does.
 // Signed in: Liked songs and Songs are lists like a playlist, History and Uploads their
-// songs, the rest the account's cards. Downloads come with milestone 10, and so does
-// uploading (a phone picks files where the desktop drops them).
+// songs, the rest the account's cards. Downloads lists what's on the phone (Downloads.tsx).
+// Uploading is still to come (a phone picks files where the desktop drops them).
 import { View, useWindowDimensions } from 'react-native';
 import { act, go, shell, tr, usePlayer, useContent, type Card as CardData, type LibTab, type Page } from '../core';
 import { Arrive, ArriveGroup } from '../ui/arrive';
@@ -12,6 +12,7 @@ import { I } from '../ui/icon';
 import { openItems } from '../ui/Menu';
 import { GUTTER, useCardWidth } from '../ui/Shelf';
 import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
+import { Downloads, type DownloadsData } from './Downloads';
 import { Note, PageScroll, PageTitle, Placeholder } from './common';
 
 /** `LibTab::ALL`, with their names (Podcasts only while podcasts are shown: Settings, milestone 9). */
@@ -122,6 +123,7 @@ export function Library({ tab }: { tab: LibTab }) {
   const view = useContent(page);
   const card = useCardWidth();
   const signedIn = view.state.signedIn;
+  if (tab === 'Downloads' && view.data) return <Downloads d={view.data as DownloadsData} head={<Head tab={tab} />} />;
   if (signedIn && view.data && (tab === 'Songs' || tab === 'Saved')) return <Songs tab={tab} d={view.data as ListData} />;
   if (signedIn && view.data && (tab === 'History' || tab === 'Uploads')) return <Listed tab={tab} d={view.data as SongsData} />;
   const cards = signedIn ? (view.data as CardsData | null) : null;

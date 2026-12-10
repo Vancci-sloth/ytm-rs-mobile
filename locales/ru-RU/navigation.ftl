@@ -58,4 +58,6 @@ nav-upload-drop = Можно перетащить аудиофайлы в окн
 nav-no-uploads = Загруженных треков пока нет
 nav-open-folder = Открыть папку
 nav-offline-downloads = Треки, сохранённые на этом компьютере. Их можно слушать из файлов без интернета и входа в аккаунт.
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = Треки, сохранённые на этом телефоне. Их можно слушать из файлов без интернета и входа в аккаунт.
 nav-no-downloads = Загрузок пока нет. Скачайте трек через меню ⋮ или целый альбом или плейлист с его страницы.

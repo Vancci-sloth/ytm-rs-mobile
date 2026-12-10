@@ -58,4 +58,6 @@ nav-upload-drop = Atau seret file audio ke mana saja di jendela. MP3, M4A, FLAC,
 nav-no-uploads = Belum ada unggahan
 nav-open-folder = Buka folder
 nav-offline-downloads = Lagu disimpan di komputer ini dan diputar dari file lokal, sehingga dapat dinikmati tanpa internet dan tanpa masuk akun.
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = Lagu disimpan di ponsel ini dan diputar dari file lokal, sehingga dapat dinikmati tanpa internet dan tanpa masuk akun.
 nav-no-downloads = Belum ada unduhan. Unduh lagu dari menu ⋮, atau seluruh album maupun playlist dari halamannya.

@@ -21,6 +21,10 @@ export type ListData = {
   id: string;
   isAlbum: boolean;
   own: boolean;
+  /** Its Download: what it says, and what it does (null: not a button). */
+  download: { label: string; glyph: string; act: object | null } | null;
+  /** More › Keep downloaded, for a playlist signed in. */
+  keep: { glyph: string; label: string; act: object } | null;
   kind: string;
   title: string;
   byline: string;
@@ -153,6 +157,12 @@ function Description({ title, text }: { title: string; text: string }) {
   );
 }
 
+/** Download, Downloading 3 of 12 (a tap cancels), Stopping…, or Downloaded (`pages.rs`). */
+function DownloadPill({ p }: { p: NonNullable<ListData['download']> }) {
+  const glyph = (I as Record<string, string>)[p.glyph] ?? I.DOWNLOAD;
+  return <Pill label={p.label} glyph={glyph} onPress={() => p.act && act(p.act)} />;
+}
+
 function Header({ d }: { d: ListData }) {
   const t = useTheme();
   const p = usePlayer();
@@ -170,6 +180,7 @@ function Header({ d }: { d: ListData }) {
             ]
           : []),
         { glyph: 'LINK', label: tr('ui-share'), act: { type: 'Share', target: d.target } },
+        ...(d.keep ? [d.keep] : []),
         // Only your own playlists can be deleted (`pages.rs`, `own`).
         ...(d.own ? [{ glyph: 'TRASH_2', label: tr('ui-delete'), act: { type: 'DeletePlaylist' } }] : []),
       ],
@@ -195,6 +206,7 @@ function Header({ d }: { d: ListData }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         <PlayPill p={p} target={d.target} tracks={d.tracks} sorted={d.sorted} />
         {d.tracks.length ? <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} /> : null}
+        {d.download ? <DownloadPill p={d.download} /> : null}
         {first ? <Pill label={tr('ui-radio')} glyph={I.RADIO} onPress={() => act(d.mix ? { type: 'Mix', track: first, mix: d.mix } : { type: 'Radio', track: first })} /> : null}
         <MorePill label={tr('ui-more-options')} onPress={(e) => more(e.nativeEvent.pageX, e.nativeEvent.pageY)} />
       </View>

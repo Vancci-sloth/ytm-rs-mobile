@@ -96,7 +96,7 @@ mobile/
    chips, Quick picks and the feed paging in; Explore and its moods; search with Show all
    paging in; albums and playlists with find and sort; artists with their releases paging
    in; Library's tabs, which ask to sign in. Still to come: the account's own (likes,
-   library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10),
+   library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10, done),
    selecting and dragging rows, Song info, search's scope tabs and Now playing's Related
    panel)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
@@ -139,10 +139,10 @@ mobile/
    Keyboard shortcuts, the window's own settings and the Advanced drawing ones are the
    desktop's. Still to come, each with what it sets: Play on and Find speakers (Cast and
    AirPlay, 10), Show and play music videos, their quality, Ambient light, Animated
-   covers and SponsorBlock (music videos, 10), Show comments (10), Connections and
-   Downloads (10), and Frosted glass: the desktop blurs what's behind its panels with
-   its own GL, and a phone's panels are the app's views over the core's surface, which
-   Android can't blur. With it came the ratings' drawing (the bar's heart with its hold
+   covers and SponsorBlock (music videos, 10), and Frosted glass: the desktop blurs
+   what's behind its panels with its own GL, and a phone's panels are the app's views
+   over the core's surface, which Android can't blur. Show comments, Connections and
+   Downloads came with 10. With it came the ratings' drawing (the bar's heart with its hold
    to take a like away, its dislike button, and the rows' hearts and dislikes, the
    ratings asked for as the desktop's, now `src/song_ratings.rs`), the visualizer under
    Now playing, App icon (the desktop's icons as the launcher's, one alias each,
@@ -158,7 +158,15 @@ mobile/
     and tabs, Check tracks with its candidates and a pick made from Search, the done
     and failed pages, and a card above the player while it runs elsewhere. With it
     came a playlist's own Delete, with its confirm and Undo; its Edit and Collaborate
-    are still to come. Still to come: downloads, music videos, AirPlay and Cast)*
+    are still to come. Downloads (`mobile/rust/src/content/downloads.rs` over the desktop's
+    `src/downloads.rs`), saved to the phone's Music/ytm-rs (the app's own folder before
+    Android 11, which gives no other by path), so other players find them: a song's
+    Download and Delete from downloads folder, an album's or playlist's Download with its
+    progress, More › Keep downloaded, the question before more than a hundred, the
+    rows' mark, Library › Downloads with its runs and the kept playlists to play
+    offline, and Settings › Downloads. Show in folder, Open folder and Change aren't
+    there: Android opens no folder by its path. Still to come: music videos, AirPlay and
+    Cast)*
 
 ## Building
 

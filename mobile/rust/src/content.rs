@@ -23,6 +23,8 @@ use crate::play::Play;
 use crate::player::queue::{Entry, QueueFill};
 use crate::ytm::{HomePage, MoodPage};
 
+mod downloads;
+
 /// Offline, the page is asked for again quietly: first after this, then twice as long
 /// each time up to `ONLINE_WAIT_MOST` (the desktop's `ONLINE_WAIT_*`, #366).
 const ONLINE_WAIT_FIRST: Duration = Duration::from_secs(5);
@@ -190,6 +192,8 @@ pub(crate) struct Content {
     rows_shown: Vec<String>,
     /// When the ratings may next ask for one: the event loop looks then.
     ratings_wake: Option<Instant>,
+    /// Downloads under way, kept playlists, Library › Downloads (`downloads.rs`).
+    dl: downloads::Downloads,
 }
 
 /// What an act asks of the frame around the pages.
@@ -223,6 +227,12 @@ fn row(t: &Track) -> Value {
     let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
     if let (Some(n), Some(o)) = (t.plays, v.as_object_mut()) {
         o.insert("playsText".into(), json!(crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&compact(n)))));
+    }
+    // Downloaded: the row's mark (`widgets::download_mark`).
+    if crate::downloads::is_listed(t)
+        && let Some(o) = v.as_object_mut()
+    {
+        o.insert("dl".into(), json!(true));
     }
     v
 }
@@ -306,7 +316,9 @@ impl Content {
             backend.request(Req::Account);
             backend.warm_signed_in();
         }
+        let dl = downloads::Downloads::new(&backend);
         Self {
+            dl,
             backend,
             logged_in,
             signing_in: Arc::new(AtomicBool::new(false)),
@@ -393,6 +405,9 @@ impl Content {
 
     /// Likes made here show at once, in the hearts and in Liked songs as kept.
     fn set_liked(&mut self, tracks: &[Track], like: bool) {
+        if like {
+            self.download_kept(LIKED_MUSIC, tracks);
+        }
         for t in tracks {
             if like {
                 self.liked.insert(t.id.clone());
@@ -467,6 +482,8 @@ impl Content {
 
     fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track]) {
         self.lists.added(&playlist_id, tracks);
+        // Kept downloaded: they're downloaded at once, as liked songs are.
+        self.added_to_kept(&playlist_id, tracks);
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates: crate::ytm::Duplicates::Ask });
     }
 
@@ -485,7 +502,7 @@ impl Content {
     /// thumbs, tick}], empty}`, `{kind: "NewPlaylist"}`, or null. `query`: the dialog's search.
     pub(crate) fn dialog_view(&self, query: &str) -> Value {
         match &self.dialog {
-            None => Value::Null,
+            None => self.download_dialog().unwrap_or(Value::Null),
             Some(Dialog::NewPlaylist { .. }) => json!({ "kind": "NewPlaylist" }),
             Some(Dialog::ConfirmClearCache) => {
                 let body = match crate::settings::cache_known() {
@@ -637,6 +654,9 @@ impl Content {
             // Their earlier toasts offer Undo.
             PlaylistChange::Removed | PlaylistChange::Deleted => {}
         }
+        if change == PlaylistChange::Deleted {
+            self.kept_deleted(&id);
+        }
     }
 
     /// Where a channel stands on an artist page asked for at `asked`: as the page says,
@@ -721,6 +741,8 @@ impl Content {
         // account, and its likes aren't this one's.
         self.lists.clear();
         self.lists.edits = Default::default();
+        // The playlists kept downloaded are the last account's. What's downloaded stays.
+        self.downloads_signed();
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.
         play.with(|p| p.queue.fill = None);
@@ -809,7 +831,8 @@ impl Content {
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(search_req(q)),
+            // Opened to type in, there's nothing to search for yet (YouTube Music refuses it).
+            Page::Search(q) if !q.trim().is_empty() && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -829,7 +852,10 @@ impl Content {
                 }
                 None
             }
-            Page::Library(LibTab::Downloads) => None,
+            Page::Library(LibTab::Downloads) => {
+                self.read_downloads();
+                None
+            }
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
@@ -1406,6 +1432,14 @@ impl Content {
                     self.loading = false;
                 }
             }
+            Resp::Downloaded { title, path } => {
+                log::info!("downloaded to {}", path.display());
+                self.on_downloaded(&title);
+            }
+            Resp::Deleted { id, title, path } => self.on_deleted(&id, &title, path.is_some()),
+            Resp::Downloads(runs) => self.on_download_runs(runs),
+            Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
+            Resp::ConfirmDownload { target, title, tracks, count, kept } => self.confirm_download(target, title, tracks, count, kept),
             Resp::Error(e) => self.on_error(e, None, false),
             Resp::LoadFailed { load, failed } => match *failed {
                 Resp::Offline => self.on_error(crate::tr!("backend-offline").to_owned(), Some(load), true),
@@ -1499,7 +1533,10 @@ impl Content {
 
     fn collection_in(&mut self, load: u64, c: Collection, more: bool, play: &Play) {
         let id = c.id.clone();
-        let keep = self.keep_lists(play);
+        let mut keep = self.keep_lists(play);
+        if self.wants_downloaded(&id) {
+            keep.push(id.clone());
+        }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
         if self.page_list() == Some(id.as_str()) {
@@ -1527,7 +1564,10 @@ impl Content {
 
     #[allow(clippy::too_many_arguments)]
     fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool, play: &Play) {
-        let keep = self.keep_lists(play);
+        let mut keep = self.keep_lists(play);
+        if self.wants_downloaded(&id) {
+            keep.push(id.clone());
+        }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
         if id == LIKED_MUSIC && page.kept {
@@ -1556,6 +1596,7 @@ impl Content {
 
     fn load_done(&mut self, id: &str, done: Done) {
         match done {
+            Done::Kept if self.wants_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}
             Done::Reload(s) => self.start_load(s),
             Done::NotKept => {
@@ -1627,6 +1668,10 @@ impl Content {
         let v: Value = serde_json::from_str(json)?;
         let mut out = Outcome::default();
         let hidden = |t: &Track| play.hide_explicit() && t.explicit;
+        if self.download_act(str_of(&v, "type")?, &v, play)? {
+            self.changed();
+            return Ok(out);
+        }
         match str_of(&v, "type")? {
             // A row: the list from it. The song playing pauses or goes on instead.
             kind @ ("Play" | "PlayFound") => {
@@ -1824,7 +1869,12 @@ impl Content {
                     self.dialog = None;
                 }
             }
-            "CloseDialog" => self.dialog = None,
+            "CloseDialog" => {
+                // The download question shows when no other dialog does: closing it is Cancel.
+                if self.dialog.take().is_none() {
+                    self.download_answered(false);
+                }
+            }
             // A playlist page's Delete: only your own (`pages.rs`, `own`).
             "DeletePlaylist" => {
                 if let Page::Playlist(id) = self.page.clone()
@@ -2012,10 +2062,7 @@ impl Content {
             items.push(item(Some("LIBRARY"), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, json!({ "type": "SaveToLibrary", "target": target, "save": !saved })));
         }
         items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
-        // Downloaded songs are shown in their folder from Library › Downloads (milestone 10).
-        if crate::downloads::file_for(t).is_none() {
-            items.push(item(Some("DOWNLOAD"), crate::tr!("settings-download"), json!({ "type": "Download", "track": t })));
-        }
+        items.extend(self.download_items(t));
         items.push(divider());
         items.push(item(Some("SKIP_FORWARD"), crate::tr!("player-play-next"), json!({ "type": "PlayNext", "track": t })));
         items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "Enqueue", "track": t })));
@@ -2049,6 +2096,9 @@ impl Content {
             items.push(item(Some("LIST_MUSIC"), crate::tr!("ui-add-queue"), json!({ "type": "QueueCollection", "target": target, "next": false })));
         }
         items.push(item(None, crate::tr!("settings-open"), json!({ "type": "Open", "target": target })));
+        if list {
+            items.push(self.card_download_item(&card.target, &card.title));
+        }
         if let Target::Album(id) = &card.target
             && let Some(saved) = crate::ui::saved::album(id).filter(|_| !crate::ytm::uploaded(id))
         {
@@ -2102,6 +2152,10 @@ impl Content {
                 None => Value::Null,
                 Some(h) => self.songs_view(page, &h, hide),
             },
+            Page::Library(LibTab::Downloads) => {
+                let allow_song = play.with(|p| p.allows_song_versions());
+                self.downloads_view(page, hide, allow_song)
+            }
             Page::Library(LibTab::Uploads) => match self.uploads.clone() {
                 None => Value::Null,
                 Some(u) => self.songs_view(page, &u, hide),
@@ -2267,9 +2321,15 @@ impl Content {
                 v
             })
             .collect();
+        let target = if c.is_album { json!({ "Album": c.id }) } else { json!({ "Playlist": c.id }) };
+        let download = self.download_pill(id, &target, &c.title, &c.tracks, o.complete);
+        let keep = self.keep_item(id, c.is_album);
         json!({
             "id": c.id,
             "isAlbum": c.is_album,
+            // Its Download, and More › Keep downloaded (`pages.rs`).
+            "download": download,
+            "keep": keep,
             // Your own playlist: it can be deleted (mixes and others' playlists can't).
             "own": self.logged_in && !c.is_album && !matches!(id, "LM" | "SE") && c.owned,
             "kind": kind.to_uppercase(),

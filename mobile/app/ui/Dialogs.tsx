@@ -43,7 +43,7 @@ export function DialogLayer() {
         {d.kind === 'PickPlaylist' ? (
           <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />
         ) : d.kind === 'Confirm' ? (
-          <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} />
+          <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} danger={d.danger !== false} />
         ) : (
           <NewPlaylist />
         )}
@@ -137,21 +137,26 @@ function Row({ thumbs, glyph, label, tick, onPress }: { thumbs?: Pick<PickRow, '
   );
 }
 
-/** A question (`dialogs::confirm`): what it does, Cancel, and its answer in red. */
-function Confirm({ body, ok, name, act: then }: { body: string; ok: string; name: string; act: object }) {
+/** A question (`dialogs::confirm`): what it does, Cancel, and its answer in red; a
+ * download's (`dialogs.rs`, the large download) is the plain primary. */
+function Confirm({ body, ok, name, act: then, danger }: { body: string; ok: string; name: string; act: object; danger: boolean }) {
   const t = useTheme();
   return (
     <>
       <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{body}</Text>
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 22, columnGap: 10 }}>
         <Pill label={tr('ui-cancel')} onPress={close} />
-        <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={() => act(then)}>
-          {({ pressed }) => (
-            <View style={{ height: 38, borderRadius: 19, paddingHorizontal: 20, justifyContent: 'center', backgroundColor: pressed ? 'rgb(236,56,72)' : 'rgb(214,40,57)' }}>
-              <Text style={[t.font('semibold', 14), { color: '#ffffff' }]}>{ok}</Text>
-            </View>
-          )}
-        </Pressable>
+        {danger ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={() => act(then)}>
+            {({ pressed }) => (
+              <View style={{ height: 38, borderRadius: 19, paddingHorizontal: 20, justifyContent: 'center', backgroundColor: pressed ? 'rgb(236,56,72)' : 'rgb(214,40,57)' }}>
+                <Text style={[t.font('semibold', 14), { color: '#ffffff' }]}>{ok}</Text>
+              </View>
+            )}
+          </Pressable>
+        ) : (
+          <Pill label={ok} primary onPress={() => act(then)} />
+        )}
       </View>
     </>
   );

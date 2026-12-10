@@ -58,4 +58,6 @@ nav-upload-drop = 或者将音频文件拖放到窗口的任何位置。 MP3、M
 nav-no-uploads = 尚未上传
 nav-open-folder = 打开文件夹
 nav-offline-downloads = 保存在此计算机上的歌曲。他们根据自己的文件进行游戏，因此可以离线工作且无需登录。
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = 保存在这部手机上的歌曲，直接从文件播放，离线也能听，无需登录。
 nav-no-downloads = 尚未下载。从其菜单下载歌曲，或从其页面下载整个专辑或播放列表。

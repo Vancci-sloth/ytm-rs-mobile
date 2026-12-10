@@ -58,4 +58,6 @@ nav-upload-drop = أو أسقط الملفات الصوتية في أي مكان
 nav-no-uploads = لا توجد ملفات مرفوعة بعد
 nav-open-folder = فتح المجلد
 nav-offline-downloads = الأغاني المحفوظة على هذا الكمبيوتر. يتم تشغيلها من ملفاتها، لذا تعمل دون اتصال بالإنترنت ودون تسجيل الدخول.
+# The Android app's Library › Downloads note: the songs are on the phone.
+nav-offline-downloads-android = الأغاني المحفوظة على هذا الهاتف. يتم تشغيلها من ملفاتها، لذا تعمل دون اتصال بالإنترنت ودون تسجيل الدخول.
 nav-no-downloads = لا توجد تنزيلات بعد. نزّل أغنية من قائمتها ⋮، أو ألبوماً أو قائمة تشغيل كاملة من صفحتها.
