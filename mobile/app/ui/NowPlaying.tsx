@@ -3,8 +3,10 @@
 // (`nowplaying::portrait_panel`): the artwork alone in the middle, or above a panel (Up
 // next) that comes up from below as the cover glides up and shrinks. A chip picks the
 // panel; the one showing, picked again, leaves the artwork alone. Swiping down closes it.
+// A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core,
+// with the Song/Video switch under the header.
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, FlatList, Image, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { go, onLyricMenu, player, shell, tr, useCurrent, useInsets, usePlayer, useShell, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
@@ -93,6 +95,39 @@ function Chip({ label, on, disabled, onPress }: { label: string; on: boolean; di
   );
 }
 
+/** The Song/Video switch's row, under the header (`song_video_switch`). */
+const SWITCH_H = 48;
+
+/** Song or Video, as YouTube Music's own apps have it: the choice is this play's only. */
+function SongVideoSwitch({ picked }: { picked: boolean }) {
+  const pick = (video: boolean) => video !== picked && player({ type: 'SongVideo', video });
+  return (
+    <View style={{ flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', height: SWITCH_H }}>
+      <Chip label={tr('ui-song')} on={!picked} onPress={() => pick(false)} />
+      <Chip label={tr('ui-video')} on={picked} onPress={() => pick(true)} />
+    </View>
+  );
+}
+
+/** While a video is on its way, or can't be shown: its own thumbnail in its place, the
+ * whole 16:9 of it, sharp once YouTube's biggest one has loaded (`video_placeholder`). */
+function VideoPlaceholder({ track, w, h }: { track: Track; w: number; h: number }) {
+  const [big, setBig] = useState(false);
+  const best = track.thumbs.reduce<Track['thumbs'][number] | null>((a, b) => (!a || b.width > a.width ? b : a), null);
+  if (!best) return null;
+  const ratio = best.width / Math.max(best.height, 1);
+  // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
+  const boxed = ratio >= 1.2 && ratio < 1.6;
+  const id = best.url.split('i.ytimg.com/vi/')[1]?.split('/')[0];
+  const max = id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : null;
+  return (
+    <>
+      <Image source={{ uri: best.url }} fadeDuration={0} style={{ position: 'absolute', left: 0, width: w, top: boxed ? -h / 6 : 0, height: boxed ? (h * 4) / 3 : h }} />
+      {max ? <Image source={{ uri: max }} fadeDuration={0} onLoad={() => setBig(true)} style={{ position: 'absolute', inset: 0, opacity: big ? 1 : 0 }} /> : null}
+    </>
+  );
+}
+
 const Row = memo(function Row({ track, index, current }: { track: Track; index: number; current: boolean }) {
   const t = useTheme();
   return (
@@ -163,6 +198,69 @@ function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
   );
 }
 
+/** The stage the video gets in `content` (`video_stage`): with a panel (Up next,
+ * Comments) it's under the video, which keeps the rest; the title's 64 points under it. */
+function videoStage(content: Box, side: boolean) {
+  const stageH = content.h - (side ? content.h * 0.45 : 0);
+  const scale = Math.min(content.w / 16, Math.max(stageH - 64, 120) / 9);
+  const w = 16 * scale;
+  const h = 9 * scale;
+  // In the middle of what's left over, with the title under it.
+  const y = content.y + Math.max((stageH - 64 - h) / 2, 0);
+  return { x: content.x + (content.w - w) / 2, y, w, h, bottom: content.y + stageH };
+}
+
+function videoPanelTop(content: Box, side: boolean) {
+  return videoStage(content, side).bottom + 8;
+}
+
+/** The music video in the artwork's place: its thumbnail until the core's picture is up,
+ * a tap playing or pausing it, the title under it. */
+function VideoStage({ track, content, side, playing, onTap, tapped }: { track: Track; content: Box; side: boolean; playing: boolean; onTap(): void; tapped: Animated.Value }) {
+  const t = useTheme();
+  const look = t.tokens.preset;
+  const np = look.now_playing ?? {};
+  const v = videoStage(content, side);
+  const cover = look.cover ?? {};
+  const radius = Math.min(255, Math.max(0, np.video_radius ?? (cover.radius_pct != null ? cover.radius_pct * v.h : (cover.radius ?? 3))));
+  const titlePx = Math.min(np.title_px ?? 24, 22);
+  const artistPx = Math.min(np.artist_px ?? 16, 15);
+  const align = np.title_align === 'left' ? 'flex-start' : np.title_align === 'right' ? 'flex-end' : 'center';
+  const showTitle = np.show_title ?? true;
+  return (
+    <>
+      <Pressable
+        {...tap(onTap)}
+        accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')}
+        style={{ position: 'absolute', left: v.x, top: v.y, width: v.w, height: v.h, borderRadius: radius, overflow: 'hidden', backgroundColor: '#000' }}
+      >
+        <VideoPlaceholder key={track.id} track={track} w={v.w} h={v.h} />
+        <Stage kind="video" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />
+        <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', opacity: tapped }}>
+          <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: t.shade(0.58), alignItems: 'center', justifyContent: 'center' }}>
+            <Icon glyph={playing ? I.PAUSE : I.PLAY} size={76 * 0.49} color="#ffffff" />
+          </View>
+        </Animated.View>
+      </Pressable>
+      {showTitle ? (
+        <View style={{ position: 'absolute', left: v.x, width: v.w, top: v.y + v.h + 12, alignItems: align }}>
+          <Text numberOfLines={1} style={[t.font('bold', titlePx), { color: '#ffffff' }]}>
+            {track.title}
+          </Text>
+          <Text numberOfLines={1} style={[t.font('regular', artistPx), { color: t.color.textDim, marginTop: titlePx * 0.4 }]}>
+            {track.artists.map((a, i) => (
+              <Text key={i} onPress={a.id ? () => go({ kind: 'Artist', id: a.id! }) : undefined}>
+                {a.name}
+                {i < track.artists.length - 1 ? ', ' : ''}
+              </Text>
+            ))}
+          </Text>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 function Sheet({ swipeTake }: { swipeTake(): void }) {
   const t = useTheme();
   const frame = useShell();
@@ -174,9 +272,14 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   const np = look.now_playing ?? {};
 
   const tab: NpTab = frame.npTab;
+  const video = state?.video;
+  // The video on show is the song playing's (`shown_video`).
+  const videoMode = !!video?.shown;
   // The panel: Up next, or the lyrics (drawn by the core: `LyricsPanel`). Related comes
   // later; till then its chip is off, and the artwork shows alone.
-  const want = tab === 'UpNext' || tab === 'Lyrics' || tab === 'Comments';
+  // With a video the lyrics don't show (they're the song's; a phone isn't wide enough
+  // for them beside it): the video shows alone.
+  const want = tab === 'UpNext' || (tab === 'Lyrics' && !videoMode) || tab === 'Comments';
   const p = useLinear(want, t.durTimed(0.6));
   const glide = useMemo(() => curve(p, smoothstep), [p]);
   const panelVis = useMemo(
@@ -184,8 +287,10 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
     [p, want],
   );
 
+  const switchH = video?.switch ? SWITCH_H : 0;
   const top = insets.top + PAD[1];
-  const content: Box = { x: PAD[0], y: top + HEADER + 12, w: width - 2 * PAD[0], h: height - insets.bottom - BAR_H - PAD[1] - (top + HEADER + 12) };
+  const contentTop = top + HEADER + 12 + switchH;
+  const content: Box = { x: PAD[0], y: contentTop, w: width - 2 * PAD[0], h: height - insets.bottom - BAR_H - PAD[1] - contentTop };
   const g = useMemo(() => {
     const at = (gl: number) => layout(content, look, gl);
     const ends = at(1);
@@ -201,7 +306,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
     };
     // The geometry follows the window and the theme.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [glide, width, height, insets.top, insets.bottom, look]);
+  }, [glide, width, height, insets.top, insets.bottom, look, switchH]);
 
   // A tap on the cover plays or pauses, the disc showing a moment as it does (`np:1335`).
   const tapped = useState(() => new Animated.Value(0))[0];
@@ -227,7 +332,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
         <View style={{ flex: 1 }} />
         {/* Four chips may not fit beside the close button: they scroll then. */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ flexDirection: 'row', gap: 8 }}>
-          <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics'} onPress={() => pick('Lyrics')} />
+          <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics' && !videoMode} disabled={videoMode} onPress={() => pick('Lyrics')} />
           <Chip label={tr('ui-up-next')} on={tab === 'UpNext'} onPress={() => pick('UpNext')} />
           <Chip label={tr('player-related')} on={false} disabled onPress={() => pick('Related')} />
           {/* Only with Settings › Content › Show comments on. */}
@@ -235,6 +340,16 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
         </ScrollView>
       </View>
 
+      {video?.switch ? (
+        <View style={{ position: 'absolute', left: 0, right: 0, top: top + HEADER + 6 }}>
+          <SongVideoSwitch picked={video.picked} />
+        </View>
+      ) : null}
+
+      {videoMode ? (
+        <VideoStage track={track} content={content} side={want} playing={!!state?.playing} onTap={tapCover} tapped={tapped} />
+      ) : (
+      <>
       <Animated.View
         style={{
           position: 'absolute',
@@ -247,6 +362,13 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
       >
         <Pressable {...tap(tapCover)} accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')} style={{ borderRadius: radius, elevation: 18, backgroundColor: '#000' }}>
           <Cover thumbs={track.thumbs} side={g.big} radius={radius} />
+          {/* Settings › Music videos › Animated covers: the clip over the still cover,
+              faded in by the core once it's moving. */}
+          {video?.animatedCovers ? (
+            <View pointerEvents="none" style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden' }}>
+              <Stage kind="coverClip" style={{ flex: 1 }} />
+            </View>
+          ) : null}
           <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', opacity: tapped }}>
             <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: t.shade(0.58), alignItems: 'center', justifyContent: 'center' }}>
               <Icon glyph={state?.playing ? I.PAUSE : I.PLAY} size={76 * 0.49} color="#ffffff" />
@@ -268,9 +390,11 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
           ))}
         </Text>
       </Animated.View>
+      </>
+      )}
 
       {/* The panel, rising 72 points as it fades in, clipped at its top. */}
-      <View pointerEvents={want ? 'auto' : 'none'} style={{ position: 'absolute', left: content.x - 8, right: content.x - 8, top: g.panelTop, bottom: insets.bottom + BAR_H + PAD[1], overflow: 'hidden' }}>
+      <View pointerEvents={want ? 'auto' : 'none'} style={{ position: 'absolute', left: content.x - 8, right: content.x - 8, top: videoMode ? videoPanelTop(content, want) : g.panelTop, bottom: insets.bottom + BAR_H + PAD[1], overflow: 'hidden' }}>
         <Animated.View style={{ flex: 1, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}>
           {tab === 'Lyrics' ? <LyricsPanel swipeTake={swipeTake} /> : tab === 'Comments' ? <CommentsPanel onScroll={swipeTake} /> : <UpNext onScroll={swipeTake} />}
         </Animated.View>

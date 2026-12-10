@@ -74,6 +74,11 @@ impl Shell {
         self.np_open || self.settings_open
     }
 
+    /// Now playing is open.
+    pub(crate) fn np_open(&self) -> bool {
+        self.np_open
+    }
+
     /// Go to `page`, as a link on a page does.
     pub(crate) fn go_to(&mut self, page: Page) {
         self.go(page);

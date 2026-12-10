@@ -104,7 +104,7 @@ impl Player {
         self.choose_video(video);
         let at = shifted(self.current_at(), -self.video_offset());
         self.playing_as = None;
-        self.resume_as_song = false;
+        self.resume_swap = false;
         if self.playing() || self.buffering {
             self.play_current_at(at, false);
         } else {
@@ -646,7 +646,7 @@ impl Player {
             self.start_current(at, false, Start::Swap);
         } else {
             self.resume_at = Some(at);
-            self.resume_as_song = true;
+            self.resume_swap = true;
         }
     }
 
@@ -665,6 +665,8 @@ impl Player {
             self.start_current(at, false, Start::Swap);
         } else {
             self.resume_at = Some(at);
+            // From 0:00 too: Play goes on with the video, not the song again.
+            self.resume_swap = true;
         }
     }
 
@@ -678,7 +680,7 @@ impl Player {
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
     fn start_current(&mut self, at: Duration, report: bool, start: Start) {
         let kept = matches!(start, Start::Kept);
-        let swap = (std::mem::take(&mut self.resume_as_song) && !kept) || matches!(start, Start::Swap);
+        let swap = (std::mem::take(&mut self.resume_swap) && !kept) || matches!(start, Start::Swap);
         let picked = std::mem::take(&mut self.picked) && std::env::var_os("YTM_SMOKE").is_none();
         self.note_where_left();
         // Noted again once it's playing: one that fails to start has got nowhere.

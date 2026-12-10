@@ -703,16 +703,20 @@ fn sound(s: &Sources) -> Section {
     )
 }
 
-/// Settings › Music videos (`settings_videos`): what a phone does so far. Showing videos,
-/// their quality, Ambient light, Animated covers and SponsorBlock come with music videos
-/// (milestone 10).
+/// Settings › Music videos (`settings_videos`).
 fn videos(s: &Sources) -> Section {
     let p = player_settings(s);
+    let qualities = crate::video::QUALITIES.iter().map(|h| (h.to_string(), format!("{h}p"))).collect();
     section(
         tr!("settings-music-videos"),
         vec![
             row("play_songs", tr!("settings-songs-not-videos"), Some(tr!("settings-songs-not-videos-desc")), toggle(p.play_songs)),
+            row("show_video", tr!("settings-show-music-videos"), Some(tr!("settings-show-music-videos-desc")), toggle(p.show_video)),
+            row("video_quality", tr!("settings-video-quality"), Some(tr!("settings-video-quality-desc")), choice(&crate::play::video_quality().to_string(), qualities, 120)),
+            row("ambient_light", tr!("settings-ambient-light"), Some(tr!("settings-ambient-light-desc")), toggle(crate::play::ambient_light())),
+            row("animated_covers", tr!("settings-animated-covers"), Some(tr!("settings-animated-covers-desc")), toggle(crate::play::animated_covers())),
             row("hide_search_videos", tr!("settings-hide-videos-in-search"), Some(tr!("settings-hide-videos-in-search-desc")), toggle(flag("hide_search_videos", false))),
+            row("sponsorblock", tr!("settings-skip-non-music-parts"), Some(tr!("settings-skip-non-music-parts-desc")), toggle(flag("sponsorblock", false))),
         ],
     )
 }
@@ -1340,6 +1344,28 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "crossfade_skips" => player_setting(s.play, "crossfadeSkips", value.clone())?,
         "play_songs" => player_setting(s.play, "playSongs", value.clone())?,
         "backup_stream" => player_setting(s.play, "backupStream", value.clone())?,
+        // The default for new plays; the song playing goes with it (`Action::ToggleVideo`).
+        "show_video" => {
+            if on != player_settings(s).show_video {
+                s.play.command(&json!({ "type": "ToggleVideo" }).to_string())?;
+                s.play.save();
+            }
+        }
+        "video_quality" => {
+            if let Ok(h) = text.parse::<u32>() {
+                s.play.command(&json!({ "type": "VideoQuality", "height": h }).to_string())?;
+            }
+        }
+        "ambient_light" => put_flag(key, on),
+        "animated_covers" => {
+            put_flag(key, on);
+            // How the player stands says whether the cover has a clip.
+            s.play.with(|_| ());
+        }
+        "sponsorblock" => {
+            put_flag(key, on);
+            s.play.request_segments();
+        }
         // With Restricted Mode as it's set (`play.rs`).
         "hide_explicit" => player_setting(s.play, "hideExplicit", value.clone())?,
         "restricted_mode" => {

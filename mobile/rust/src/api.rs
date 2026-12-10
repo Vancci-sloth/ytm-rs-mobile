@@ -404,12 +404,13 @@ pub fn shell_command(json: String) -> Result<bool, CoreError> {
 /// Change the frame with `f`, then load the page it shows as the desktop does: a page
 /// gone to loads (`page_loaded`), the page shown asked for again refreshes.
 fn navigate<R>(core: &Core, f: impl FnOnce(&mut crate::shell::Shell) -> anyhow::Result<R>) -> Result<R, CoreError> {
-    let (r, before, after, page) = {
+    let (r, before, after, page, np_open) = {
         let mut shell = core.shell.lock().unwrap();
         let before = shell.counts();
         let r = f(&mut shell)?;
-        (r, before, shell.counts(), shell.page().clone())
+        (r, before, shell.counts(), shell.page().clone(), shell.np_open())
     };
+    core.play.set_np_open(np_open);
     let mut content = core.content.lock().unwrap();
     if after.0 != before.0 {
         content.page_loaded(page);

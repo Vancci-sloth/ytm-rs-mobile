@@ -48,6 +48,10 @@ export type PlayerState = {
   cover: { id?: string; accent: string; brightness: number } | null;
   /** The album, playlist or artist playing, while the song playing is one of it. */
   source: Target | null;
+  /** The music video on show (its id), and Now playing's Song/Video switch: whether it
+   * shows and which side it has picked; the height it plays at and the one asked for;
+   * whether the cover gets its animated clip. */
+  video?: { shown: string | null; picked: boolean; switch: boolean; height: number | null; quality: number; animatedCovers: boolean };
 };
 
 /** `nav::Page`, as the core writes it. */

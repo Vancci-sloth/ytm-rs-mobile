@@ -19,6 +19,9 @@ use crate::model::{Target, Track};
 use crate::player::media::{MediaSync, Shown};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
 
+mod videos;
+pub(crate) use videos::{ambient_light, animated_covers, quality as video_quality};
+
 pub(crate) struct Play {
     player: Mutex<Player>,
     media: Mutex<MediaSide>,
@@ -41,6 +44,11 @@ pub(crate) struct Play {
     lyric_prefs: Mutex<crate::ui::lyric_prefs::Prefs>,
     /// What Last.fm and ListenBrainz were last told (`App::scrobble`).
     scrobbling: Mutex<crate::scrobbling::Scrobbling>,
+    /// The music video, the animated cover and SponsorBlock's segments (`videos.rs`).
+    videos: Mutex<videos::Videos>,
+    /// Now playing is open: the Song/Video switch is looked into only then, as the
+    /// desktop does while drawing it.
+    np_open: std::sync::atomic::AtomicBool,
 }
 
 /// The playing song's lyrics as the desktop window keeps them (`lyrics`, `lyrics_extras`,
@@ -80,11 +88,13 @@ struct Cover {
 }
 
 impl Cover {
-    fn json(&self) -> Value {
+    /// `clip`: an animated cover's colours, which stand in for the still cover's.
+    fn json(&self, clip: Option<&crate::art::Art>) -> Value {
+        let art = clip.unwrap_or(&self.art);
         json!({
             "id": self.key,
-            "accent": crate::look::hex(self.art.accent),
-            "brightness": self.art.brightness,
+            "accent": crate::look::hex(art.accent),
+            "brightness": art.brightness,
         })
     }
 }
@@ -225,6 +235,8 @@ impl Play {
                 p.share();
                 p
             }),
+            videos: Mutex::default(),
+            np_open: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -250,8 +262,10 @@ impl Play {
             }
             let source = self.source.lock().unwrap().clone().filter(|_| !p.queue.plays_elsewhere());
             let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects);
-            let cover = self.cover.lock().unwrap().json();
-            (r, effects, state_json(&p, cover, source), media)
+            let clip = p.current_id().and_then(|id| self.clip_colours(id));
+            let cover = self.cover.lock().unwrap().json(clip.as_ref());
+            let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
+            (r, effects, state_json(&p, cover, source, video), media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -323,6 +337,42 @@ impl Play {
                 p.queue.repeat = v.get("mode").and_then(Value::as_str).map_or(p.queue.repeat.next(), repeat_of);
             }),
             "PlaySongVersion" => self.with(Player::play_song_version),
+            // Settings › Music videos › Show music videos: the default for new plays, not
+            // the switch's choice for this one (`Action::ToggleVideo`).
+            "ToggleVideo" => self.with(|p| {
+                p.settings.show_video = !p.settings.show_video;
+                // Its song is playing: a video only stays in time with its own audio. A
+                // song's music video goes with Video off; Video on leaves a song be.
+                if p.settings.show_video == p.current().is_some_and(Track::has_video) {
+                    p.play_listed_upload();
+                } else if !p.settings.show_video && p.current().is_some_and(|t| t.music_video) && p.settings.play_songs && !p.jam.active() {
+                    p.play_song_version();
+                }
+                // Set here, it speaks for this play too; an earlier switch choice gives way.
+                p.video_choice = None;
+            }),
+            // The Song/Video switch, on a song's music video or a music video itself. The
+            // choice is for this play only: the setting stays as it was (`Action::SongVideo`).
+            "SongVideo" => {
+                let video = v.get("video").and_then(Value::as_bool).unwrap_or(false);
+                self.with(|p| {
+                    if video == p.current().is_some_and(Track::has_video) {
+                        p.play_listed_upload();
+                    } else if video {
+                        p.play_music_video();
+                    } else {
+                        p.play_song_version();
+                    }
+                });
+            }
+            // Settings › Music videos › Video quality, and the video's own menu.
+            "VideoQuality" => {
+                let h = v.get("height").and_then(Value::as_u64).unwrap_or(720) as u32;
+                if crate::video::QUALITIES.contains(&h) {
+                    self.set_video_quality(h);
+                    self.with(|_| ());
+                }
+            }
             "PlayMusicVideo" => self.with(Player::play_music_video),
             "PlayListedUpload" => self.with(Player::play_listed_upload),
             // `minutes`, or `songEnd`, or neither to call it off.
@@ -426,6 +476,9 @@ impl Play {
             Resp::MusicVideo { song, video } => self.with(|p| {
                 p.music_videos.insert(song, video);
             }),
+            Resp::VideoStream { video_id, max_height, stream } => self.on_video_stream(video_id, max_height, stream),
+            Resp::Canvas { video_id, clip } => self.on_canvas(video_id, clip),
+            Resp::Segments { video_id, segments } => self.on_segments(video_id, segments),
             Resp::PlayError { generation, msg, offer_backup_at } => {
                 let logged_in = self.backend.is_logged_in();
                 self.with(|p| p.on_play_error(generation, msg, offer_backup_at, logged_in));
@@ -476,6 +529,8 @@ impl Play {
             *s = Sung { revision: s.revision + 1, ..Sung::default() };
         }
         self.backend.request(Req::Lyrics(playing.clone()));
+        // SponsorBlock's segments are timed to what plays too.
+        self.refresh_segments();
     }
 
     /// Romanization and translation of the lyrics shown, once (`request_lyric_extras`).
@@ -585,9 +640,14 @@ impl Play {
     /// they changed, on [`Self::now`]'s clock), whether music plays and how loud it is now.
     pub(crate) fn scene(&self) -> SceneState {
         // One lock at a time: the player's is taken before the cover's elsewhere.
-        let playing = self.player.lock().unwrap().playing();
+        let (playing, current) = {
+            let p = self.player.lock().unwrap();
+            (p.playing(), p.current_id().map(str::to_owned))
+        };
+        // An animated cover's colours while it's up (`cover_colours`).
+        let clip = current.and_then(|id| self.clip_colours(&id));
         let c = self.cover.lock().unwrap();
-        SceneState { revision: c.revision, art: c.art.clone(), changed: c.changed, playing, level: self.audio.status.level() }
+        SceneState { revision: c.revision, art: clip.unwrap_or_else(|| c.art.clone()), changed: c.changed, playing, level: self.audio.status.level() }
     }
 
     /// The queue now plays from `source` (an album, playlist or artist), or nothing in
@@ -643,6 +703,7 @@ impl Play {
             let (lastfm, listenbrainz) = (crate::lastfm::user().is_some(), crate::listenbrainz::user().is_some());
             self.scrobbling.lock().unwrap().sync(p, &self.audio.status, &self.backend, lastfm, listenbrainz);
         });
+        self.skip_segments();
         let due = self.saved_at.lock().unwrap().elapsed() >= SAVE_EVERY;
         if due {
             self.save();
@@ -669,10 +730,48 @@ impl Play {
             log::warn!("couldn't save the player: {e}");
         }
     }
+
+    /// Now playing opened or closed: the Song/Video switch is looked into while it's open.
+    pub(crate) fn set_np_open(&self, open: bool) {
+        if self.np_open.swap(open, Ordering::Relaxed) != open {
+            self.with(|_| ());
+        }
+    }
+}
+
+/// A toast, as the player's own (`Effect::Toast`).
+fn toast(text: String) {
+    emit(Event::Player { json: json!({ "type": "Toast", "text": text }).to_string() });
+}
+
+/// The video on show, and Now playing's Song/Video switch (`nowplaying::body`): whether
+/// it shows (looked into only with Now playing open, as the desktop does while drawing
+/// it: a song's music video is looked up then), and which side it has picked.
+fn video_json(p: &mut Player, np_open: bool, height: Option<u32>) -> Value {
+    let shown = p.shown_video().map(|t| t.id.clone());
+    let switch = np_open && crate::preset::active().now_playing.show_video_switch && p.current().cloned().is_some_and(|track| {
+        // Songs, not music videos, with videos off: no switch on a song, and no music video
+        // looked up for it, unless this play already chose a side. A song standing in for a
+        // liked video is that video's too, as a music video is.
+        let songs_only = p.settings.play_songs && !p.settings.show_video && track.stands_for.is_none();
+        let jam = p.jam.active();
+        let found = !jam && !track.has_video() && !songs_only && p.video_choice().is_none() && p.playing_as().is_none() && p.song_video().is_some();
+        crate::player::shows_video_switch(songs_only, p.video_choice(), track.has_video(), p.playing_as().is_some(), found, jam)
+    });
+    json!({
+        "shown": shown,
+        "picked": p.video_picked(),
+        "switch": switch,
+        // What it plays at (a video may not come as sharp as asked), and what's asked.
+        "height": height,
+        "quality": videos::quality(),
+        // Settings › Music videos › Animated covers: the cover gets a surface for its clip.
+        "animatedCovers": videos::animated_covers(),
+    })
 }
 
 /// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value, source: Option<Target>) -> String {
+fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value) -> String {
     // In minutes left, rounded up, so the state doesn't change on every tick.
     let sleep = match p.sleep {
         Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
@@ -701,6 +800,7 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>) -> String {
         "cover": cover,
         // The album, playlist or artist playing, while the song playing is one of it.
         "source": source,
+        "video": video,
     })
     .to_string()
 }

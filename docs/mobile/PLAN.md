@@ -138,11 +138,10 @@ mobile/
    Appearance, Account, General, Network and Storage, and About. Mini player, Discord,
    Keyboard shortcuts, the window's own settings and the Advanced drawing ones are the
    desktop's. Still to come, each with what it sets: Play on and Find speakers (Cast and
-   AirPlay, 10), Show and play music videos, their quality, Ambient light, Animated
-   covers and SponsorBlock (music videos, 10), and Frosted glass: the desktop blurs
+   AirPlay, 10), and Frosted glass: the desktop blurs
    what's behind its panels with its own GL, and a phone's panels are the app's views
-   over the core's surface, which Android can't blur. Show comments, Connections and
-   Downloads came with 10. With it came the ratings' drawing (the bar's heart with its hold
+   over the core's surface, which Android can't blur. Show comments, Connections,
+   Downloads and the music videos' settings came with 10. With it came the ratings' drawing (the bar's heart with its hold
    to take a like away, its dislike button, and the rows' hearts and dislikes, the
    ratings asked for as the desktop's, now `src/song_ratings.rs`), the visualizer under
    Now playing, App icon (the desktop's icons as the launcher's, one alias each,
@@ -165,8 +164,17 @@ mobile/
     progress, More › Keep downloaded, the question before more than a hundred, the
     rows' mark, Library › Downloads with its runs and the kept playlists to play
     offline, and Settings › Downloads. Show in folder, Open folder and Change aren't
-    there: Android opens no folder by its path. Still to come: music videos, AirPlay and
-    Cast)*
+    there: Android opens no folder by its path. Music videos (`mobile/rust/src/play/videos.rs`
+    over the desktop's `src/video.rs`, decoded on the CPU as the desktop does and drawn
+    by the core on surfaces of its own, `stage.rs`): Now playing's Song/Video switch
+    under its header, the video in the artwork's place with Up next or Comments under
+    it, its thumbnail until the first picture, a tap playing or pausing it, Ambient
+    light, a theme's background following the picture, the line being sung over it
+    where the theme has that, Animated covers over the still cover with their colours,
+    SponsorBlock's skipping, and Settings › Music videos with all its rows. The video's
+    full screen, picture in picture and its own quality menu (the desktop's are on its
+    full screen) aren't there yet; nor are the lyrics beside it, which need a wide window.
+    Still to come: AirPlay and Cast)*
 
 ## Building
 

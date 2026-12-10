@@ -51,6 +51,8 @@ class YtmCoreModule : Module() {
         view.kind = when (kind) {
           "nowPlaying" -> 1
           "lyrics" -> 2
+          "video" -> 3
+          "coverClip" -> 4
           else -> 0
         }
       }

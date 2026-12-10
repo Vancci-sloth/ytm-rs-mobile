@@ -128,9 +128,9 @@ pub struct Player {
     pub resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
     pub resume_counts: bool,
-    /// Song picked on a music video's switch while it was paused: Play starts its song
-    /// version, as the switch does while it plays.
-    resume_as_song: bool,
+    /// Song or Video picked on the switch while it was paused: Play starts the song
+    /// version or the music video, as the switch does while it plays, even from 0:00.
+    resume_swap: bool,
     /// When something last played here (unix seconds), to tell whether another
     /// device has played since. When the cross-device queue was last asked for (`now`).
     listened_at: u64,
@@ -193,7 +193,7 @@ impl Player {
             recoveries: 0,
             resume_at: None,
             resume_counts: false,
-            resume_as_song: false,
+            resume_swap: false,
             listened_at: 0,
             queue_checked: None,
             resume,

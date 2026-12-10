@@ -1,7 +1,9 @@
 //! What the core draws itself, with the desktop's own code, on a surface the app hands it
 //! (`StageView` in the Kotlin module): the pages' background and Now playing's
-//! (`crate::scene`, through the Kawarp shader of `crate::shader`), and Now playing's
-//! lyrics (`ui::karaoke`, the desktop's Better Lyrics renderer, with touch). Each surface
+//! (`crate::scene`, through the Kawarp shader of `crate::shader`, with a music video's
+//! Ambient light), Now playing's lyrics (`ui::karaoke`, the desktop's Better Lyrics
+//! renderer, with touch), the music video on show and the cover's animated clip
+//! (`crate::video`, decoded in `play::videos`). Each surface
 //! gets a thread with its own OpenGL ES context, egui and `egui_glow` as the desktop
 //! window has them. It draws at the screen's rate while something moves (music playing,
 //! a crossfade, the lyrics, a finger) and otherwise only when what it shows changes.
@@ -41,6 +43,12 @@ enum Kind {
     /// Now playing's lyrics (`nowplaying::lyrics_panel`), over its background: the
     /// surface is see-through.
     Lyrics,
+    /// The music video on show (`nowplaying::video_stage`'s picture), fitted in the
+    /// surface; see-through until its first picture, for the thumbnail under it.
+    Video,
+    /// The cover's animated clip, over the still cover (`nowplaying::cover_clip`),
+    /// fading in once it's moving.
+    CoverClip,
 }
 
 /// What the app asks of a surface, as it changes.
@@ -81,7 +89,8 @@ const IDLE: Duration = Duration::from_millis(100);
 
 /// Starts drawing on `surface` (an `android.view.Surface`), `width`×`height` pixels with
 /// `density` to a point; `kind` 0 for the pages' background, 1 for Now playing's, 2 for
-/// its lyrics. A handle for the calls below, or 0 when it can't.
+/// its lyrics, 3 for the music video, 4 for the cover's clip. A handle for the calls
+/// below, or 0 when it can't.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNIEnv, _class: JClass, surface: JObject, kind: jint, width: jint, height: jint, density: jfloat, light: jboolean) -> jlong {
     // SAFETY: a live JNI environment and a Surface object from the caller.
@@ -92,6 +101,8 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNI
     let kind = match kind {
         1 => Kind::NowPlaying,
         2 => Kind::Lyrics,
+        3 => Kind::Video,
+        4 => Kind::CoverClip,
         _ => Kind::Page,
     };
     let wanted = Wanted { size: (width.max(1) as u32, height.max(1) as u32), density: density.max(0.5), light: light != 0, shown: true, alive: true };
@@ -241,6 +252,12 @@ struct Drawn {
     playing: bool,
     look: u64,
     lyrics: u64,
+    /// The video's or clip's picture, by its count.
+    picture: u64,
+    /// What a theme's background shows in place of the cover, by its count.
+    live: Option<u64>,
+    /// A video's Ambient light is up.
+    glow: bool,
     wanted: Wanted,
 }
 
@@ -293,6 +310,12 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     let mut size = wanted.size;
     // The time of egui's last pass: a touch is never put before it.
     let mut passed = 0.0;
+    // The video's or clip's picture as a texture, with its count.
+    let mut picture: Option<(u64, egui::TextureHandle)> = None;
+    let mut glow: Option<Glow> = None;
+    // The background following a video (`video_backdrop`), by its count: what was there
+    // before this surface came isn't taken up.
+    let mut live: Option<Option<u64>> = None;
     loop {
         let (input, touching) = {
             let (m, cv) = &**shared;
@@ -317,9 +340,57 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             continue;
         };
         let state = play.scene();
-        let sung = (kind == Kind::Lyrics).then(|| play.sung());
+        let sung = matches!(kind, Kind::Lyrics | Kind::Video).then(|| play.sung());
         let now = play.now();
-        let this = Drawn { art: state.revision, playing: state.playing, look: crate::look::revision(), lyrics: sung.as_ref().map_or(0, |s| s.revision * 2 + s.lyrics.is_some() as u64), wanted };
+        // The picture due now, uploaded once per picture.
+        let mut fade = 1.0;
+        let due = match kind {
+            Kind::Video => play.video_frame(now),
+            Kind::CoverClip => play.cover_clip(size.0, now).map(|(p, shown)| {
+                fade = shown;
+                p
+            }),
+            _ => None,
+        };
+        if matches!(kind, Kind::Video | Kind::CoverClip) {
+            match (&due, &mut picture) {
+                (None, _) => picture = None,
+                (Some((n, _)), Some((m, _))) if n == m => {}
+                (Some((n, image)), Some((m, tex))) => {
+                    overwrite(tex, image.clone());
+                    *m = *n;
+                }
+                (Some((n, image)), None) => picture = Some((*n, ctx.load_texture("picture", image.clone(), egui::TextureOptions::LINEAR))),
+            }
+        }
+        if kind == Kind::NowPlaying {
+            match (play.glow(), &mut glow) {
+                (Some(target), Some(g)) => g.target = target,
+                (Some(target), None) => glow = Some(Glow::new(&ctx, target, now)),
+                (None, _) => glow = None,
+            }
+        }
+        let seen = play.live_art();
+        match &live {
+            None => live = Some(seen.as_ref().map(|(n, _)| *n)),
+            Some(was) if *was != seen.as_ref().map(|(n, _)| *n) => {
+                if let Some((n, art)) = seen {
+                    bg.set_live(art);
+                    live = Some(Some(n));
+                }
+            }
+            _ => {}
+        }
+        let this = Drawn {
+            art: state.revision,
+            playing: state.playing,
+            look: crate::look::revision(),
+            lyrics: sung.as_ref().map_or(0, |s| s.revision * 2 + s.lyrics.is_some() as u64),
+            picture: picture.as_ref().map_or(0, |(n, _)| *n),
+            live: live.flatten(),
+            glow: glow.is_some(),
+            wanted,
+        };
         if !moving && input.is_empty() && drawn == Some(this) {
             continue;
         }
@@ -351,7 +422,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             let s = crate::look::scene(choices, look, &state);
             clock.tick(&s, now);
             animated = s.anim_bg && scene::animated(look) && s.playing;
-            if kind == Kind::Lyrics && chrome != Some(this.look) {
+            if matches!(kind, Kind::Lyrics | Kind::Video) && chrome != Some(this.look) {
                 // The theme's fonts (and the lyrics look's) and widgets, as the desktop's `apply_chrome`.
                 let style = play.lyric_prefs(|p| p.style(look));
                 crate::theme::apply_chrome(&ctx, look, style);
@@ -368,10 +439,17 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                     fading = match kind {
                         Kind::Page => scene::page(&p, screen, now, &s, &clock, Some(&bg)),
                         Kind::NowPlaying => {
-                            // Never full screen, and no music video yet (docs/mobile/PLAN.md, 10).
-                            let d = NpDim::new(&s, false, false);
+                            // Never full screen.
+                            let d = NpDim::new(&s, false, play.on_video());
                             let moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
                             scene::np_over(&p, screen, &s);
+                            // Settings › Music videos › Ambient light, under a video.
+                            if !s.flat_bg
+                                && let Some(g) = &mut glow
+                            {
+                                g.paint(&p, screen, now, s.dim_bright);
+                                animated |= s.playing;
+                            }
                             // Settings › Appearance › Visualizer, while a song plays.
                             if s.playing && crate::settings::flag("visualizer", false) {
                                 visualizer(&p, screen, s.accent, &play.spectrum());
@@ -382,6 +460,25 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                         Kind::Lyrics => {
                             if let Some(sung) = &sung {
                                 lyrics(ui, play, &mut lyric, sung, look, s.accent, screen, now);
+                            }
+                            false
+                        }
+                        Kind::Video => {
+                            if let Some((_, tex)) = &picture {
+                                let at = video_picture(ui, tex, screen, look);
+                                if look.now_playing.video_pill
+                                    && let Some(sung) = &sung
+                                {
+                                    video_line_pill(ui, play, sung, at);
+                                }
+                            }
+                            false
+                        }
+                        Kind::CoverClip => {
+                            if let Some((_, tex)) = &picture {
+                                // The cover's corners, as the still cover's under it.
+                                let radius = (look.cover.radius_pct.map_or(look.cover.radius, |p| p * screen.height())).min(screen.height() / 2.0).clamp(0.0, 255.0) as u8;
+                                egui::Image::from_texture(tex).corner_radius(radius).tint(Color32::WHITE.gamma_multiply(fade)).paint_at(ui, screen);
                             }
                             false
                         }
@@ -396,6 +493,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             out
         });
         moving = fading || animated;
+        if matches!(kind, Kind::Video | Kind::CoverClip) {
+            // Every refresh while it moves (or fades in); paused, the picture holds.
+            moving = (state.playing && due.is_some()) || fade < 1.0;
+        }
         if kind == Kind::Lyrics {
             // The view asks for frames while it moves (the song, a scroll, the resume pill).
             let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
@@ -408,8 +509,9 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         let mut textures = out.textures_delta;
         let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
         let px = [size.0, size.1];
-        // The lyrics are drawn over Now playing's background: what they don't cover shows it.
-        let clear = if kind == Kind::Lyrics { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] };
+        // The lyrics, the video and the clip are drawn over what's under them: what they
+        // don't cover shows it.
+        let clear = if matches!(kind, Kind::Page | Kind::NowPlaying) { [0.0, 0.0, 0.0, 1.0] } else { [0.0; 4] };
         egui_glow::painter::clear(&gl.gl, px, clear);
         painter.paint_and_update_textures(px, out.pixels_per_point, &prims, &mut textures);
         if let Err(e) = gl.surface.swap_buffers(&gl.context) {
@@ -417,11 +519,107 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             std::thread::sleep(IDLE);
         }
     }
+    // Nothing shows the video or the clip now: they stop decoding (picked up from the
+    // music's place when they show again).
+    if let Some(play) = crate::api::play() {
+        match kind {
+            Kind::Video => play.drop_video(),
+            Kind::CoverClip => play.drop_cover_clip(),
+            _ => {}
+        }
+    }
+    drop(picture);
+    drop(glow);
     bg.destroy(&gl.gl);
     painter.destroy();
     // Done with the surface before the app lets it go.
     unsafe { gl.gl.finish() };
     Ok(())
+}
+
+/// A new picture into a texture that's shown picture after picture (`nowplaying::overwrite`):
+/// the same size, it's written into the texture's storage.
+fn overwrite(tex: &mut egui::TextureHandle, image: Arc<egui::ColorImage>) {
+    if tex.size() == image.size {
+        tex.set_partial([0, 0], image, egui::TextureOptions::LINEAR);
+    } else {
+        tex.set(image, egui::TextureOptions::LINEAR);
+    }
+}
+
+/// The video's picture fitted in `screen`, with its theme's corners (`video_stage`).
+/// Where it is.
+fn video_picture(ui: &egui::Ui, tex: &egui::TextureHandle, screen: Rect, look: &crate::preset::Preset) -> Rect {
+    let [w, h] = tex.size();
+    let scale = (screen.width() / w.max(1) as f32).min(screen.height() / h.max(1) as f32);
+    let fit = egui::vec2(w as f32 * scale, h as f32 * scale);
+    let picture = Rect::from_center_size(screen.center(), fit);
+    let radius = look.now_playing.video_radius.unwrap_or(look.cover.radius_pct.map_or(look.cover.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8;
+    egui::Image::from_texture((tex.id(), fit)).corner_radius(radius).paint_at(ui, picture);
+    picture
+}
+
+/// The line being sung over the bottom of the video, in a small pill (`video_line_pill`;
+/// a phone's surfaces can't frost what's under them).
+fn video_line_pill(ui: &egui::Ui, play: &crate::play::Play, sung: &crate::play::Sung, picture: Rect) {
+    use crate::theme;
+    let Some((id, set)) = sung.lyrics.as_deref() else { return };
+    let Some(lyrics) = play.lyric_prefs(|p| p.choose(id, set)).and_then(|p| set.get(p)) else { return };
+    // As the lyrics panel has it: what's audible, on the listener's timing.
+    let (heard, ..) = play.heard();
+    let offset = play.lyric_prefs(|p| p.offset(id, lyrics.provider, lyrics.sync == Sync::Word));
+    let t = ((heard - offset) * 1000.0) as i32;
+    let Some(line) = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.start + l.dur) else { return };
+    let g = ui.painter().layout(line.text.clone(), theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
+    let r = Rect::from_center_size(egui::pos2(picture.center().x, picture.bottom() - 34.0), g.size() + egui::vec2(24.0, 12.0));
+    ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
+    ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+}
+
+/// Settings › Music videos › Ambient light (`nowplaying::paint_glow`): the video's
+/// colours, eased toward the latest picture's, across all of Now playing.
+struct Glow {
+    current: Vec<[f32; 3]>,
+    target: Vec<[f32; 3]>,
+    tex: egui::TextureHandle,
+    /// When it was last eased.
+    at: f64,
+}
+
+impl Glow {
+    fn new(ctx: &egui::Context, colors: Vec<[f32; 3]>, now: f64) -> Self {
+        let [w, h] = crate::video::GLOW_SIZE;
+        let image = egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels: vec![Color32::BLACK; w * h] };
+        let tex = ctx.load_texture("video-glow", image, egui::TextureOptions::LINEAR);
+        Glow { current: colors.clone(), target: colors, tex, at: now }
+    }
+
+    fn paint(&mut self, painter: &egui::Painter, rect: Rect, now: f64, dim_bright: bool) {
+        use crate::theme;
+        let k = ((now - self.at) as f32 * 2.5).clamp(0.0, 1.0);
+        self.at = now;
+        for (c, t) in self.current.iter_mut().zip(self.target.iter()) {
+            for i in 0..3 {
+                c[i] += (t[i] - c[i]) * k;
+            }
+        }
+        let [w, h] = crate::video::GLOW_SIZE;
+        let pixels = self.current.iter().map(|c| Color32::from_rgb(c[0] as u8, c[1] as u8, c[2] as u8)).collect();
+        overwrite(&mut self.tex, Arc::new(egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }));
+        // Bigger than the view, so its coarse edges stay out of sight.
+        let full = rect.expand2(rect.size() * 0.08);
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        // Drawn at 150/255 under a quarter's shade; darker still for a bright picture.
+        const LEVEL: f32 = 150.0 / 255.0 * 0.75;
+        let readable = if dim_bright && !self.current.is_empty() {
+            let luma = self.current.iter().map(|c| (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255.0).sum::<f32>() / self.current.len() as f32;
+            crate::art::readable_dim(luma * LEVEL)
+        } else {
+            1.0
+        };
+        painter.image(self.tex.id(), full, uv, Color32::from_gray((150.0 * readable) as u8));
+        painter.rect_filled(rect, 0.0, theme::shade(0.25));
+    }
 }
 
 /// How far up from the bottom Now playing's content ends: the player bar is over the

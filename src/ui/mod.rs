@@ -2520,7 +2520,7 @@ const SESSION_KEY: &str = "session";
 
 /// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
 /// about three times as much.
-const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
+const VIDEO_QUALITIES: [u32; 4] = crate::video::QUALITIES;
 
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
 /// asks for more: frames wait for 60 fps unless the listener is doing something that wants

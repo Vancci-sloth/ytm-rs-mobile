@@ -418,6 +418,9 @@ pub struct Frame {
     pub image: egui::ColorImage,
 }
 
+/// The heights a music video can be asked at (Settings › Music videos › Video quality).
+pub const QUALITIES: [u32; 4] = [1080, 720, 480, 360];
+
 /// The glow's size: stretched across the window it's soft on its own.
 pub const GLOW_SIZE: [usize; 2] = [32, 18];
 
