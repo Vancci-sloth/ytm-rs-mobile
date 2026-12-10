@@ -31,7 +31,7 @@ M = dict(
  SHARE='reply', RADIO='sensors', COMMENT='chat', LYRICS='format_quote', LIBRARY_ADD='bookmark', LIBRARY_ADDED='bookmark_added', DRAG='drag_handle', PERSON='person', ACCOUNT='account_circle', ACCOUNT_BOX='account_box',
  HISTORY='history', NORTH_WEST='north_west', MIC='mic', SORT='sort', CHECK='check', ADD='add', QUEUE_MUSIC='queue_music', PLAYLIST_PLAY='playlist_play', PLAY_NEXT='queue_play_next', ADD_TO_QUEUE='low_priority',
  FULLSCREEN='fullscreen', FULLSCREEN_EXIT='fullscreen_exit', OPEN_FULL='open_in_full', PIP='picture_in_picture', EDIT='edit', DELETE='delete', ALBUM='album', ARTIST='artist', CREDITS='groups', PIN='keep', PIN_OFF='keep_off',
- SETTINGS='settings', HELP='help', GRID='grid_view', LIST='view_list', EXPAND='expand_more', COLLAPSE='expand_less', NOTIFICATIONS='notifications', MUSIC_NOTE='music_note', EQUALIZER='graphic_eq',
+ SETTINGS='settings', HELP='help', GRID='grid_view', LIST='format_list_bulleted', EXPAND='expand_more', COLLAPSE='expand_less', NOTIFICATIONS='notifications', MUSIC_NOTE='music_note', EQUALIZER='graphic_eq',
  TRENDING='trending_up', MOOD='mood', NEW_RELEASES='new_releases', PODCASTS='podcasts', EXPLORE='explore', LIBRARY='library_music', CROWN='crown', VOLUME='volume_up', FAVORITE='favorite',
  LOGOUT='logout', LOGIN='login', LINK='link', COPY='content_copy', UPLOAD='upload', FOLDER='folder_open', INFO='info', TUNE='tune', PALETTE='palette', TIMER='timer', REFRESH='refresh', CANCEL='cancel', ERROR='error',
  OPEN_IN_NEW='open_in_new', SPEED='speed', SLEEP='bedtime', DEVICES='devices', QR='qr_code', MORE_HORIZ='more_horiz', MENU='menu', FILTER='filter_list', SYNC='sync', LOCK='lock', STAR='star',

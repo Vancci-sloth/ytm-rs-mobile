@@ -71,18 +71,19 @@ function Head({ tab }: { tab: LibTab }) {
   );
 }
 
-/** The cards, side by side as many to a line as fit (`horizontal_wrapped`, 20 by 22 apart). */
+/** The cards, side by side as many to a line as fit, 16 apart as YouTube Music's grid
+ * (two of 192 on a phone). */
 export function Grid({ cards }: { cards: CardData[] }) {
   const { width } = useWindowDimensions();
   const card = useCardWidth();
   const room = width - 2 * GUTTER;
-  const cols = Math.max(2, Math.floor((room + 20) / (card + 20)));
-  const w = Math.floor((room - 20 * (cols - 1)) / cols);
+  const cols = Math.max(2, Math.floor((room + 16) / (card + 16)));
+  const w = Math.floor((room - 16 * (cols - 1)) / cols);
   return (
-    <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20, rowGap: 22 }}>
+    <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 16 }}>
       {cards.map((c, k) => (
         <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={16}>
-          <Card card={c} width={w} />
+          <Card card={c} width={w} even />
         </Arrive>
       ))}
     </ArriveGroup>
@@ -186,10 +187,10 @@ function NewButton() {
           { glyph: M.SWAP, label: tr('transfer-title'), sub: tr('ui-new-transfer-desc'), onPress: () => go({ kind: 'Transfer' }) },
         ])
       }
-      style={({ pressed }) => ({ position: 'absolute', right: GUTTER, bottom: 16, height: 48, borderRadius: 24, paddingLeft: 14, paddingRight: 20, flexDirection: 'row', alignItems: 'center', backgroundColor: t.light ? t.color.text : '#ffffff', opacity: pressed ? 0.85 : 1, elevation: 6 })}
+      style={({ pressed }) => ({ position: 'absolute', right: 24, bottom: 24, height: 48, borderRadius: 24, paddingLeft: 17, paddingRight: 20, flexDirection: 'row', alignItems: 'center', backgroundColor: t.light ? t.color.text : '#ffffff', opacity: pressed ? 0.85 : 1, elevation: 6 })}
     >
-      <MIcon glyph={M.ADD} size={24} color={t.light ? t.color.bg : '#0f0f0f'} />
-      <Text style={[t.font('medium', 14), { color: t.light ? t.color.bg : '#0f0f0f', marginLeft: 8 }]}>{tr('ui-new')}</Text>
+      <MIcon glyph={M.ADD} size={30} color={t.light ? t.color.bg : '#0f0f0f'} />
+      <Text style={[t.font('regular', 17), { color: t.light ? t.color.bg : '#0f0f0f', marginLeft: 10 }]}>{tr('ui-new')}</Text>
     </Pressable>
   );
 }
@@ -273,10 +274,7 @@ export function Library({ tab }: { tab: LibTab }) {
         <>
           {cards.cards.length ? <SortLine sort={cards.sort} grid={grid} setGrid={setGrid} /> : null}
           {grid ? (
-            <>
-              <View style={{ height: 8 }} />
-              <Grid cards={cards.cards} />
-            </>
+            <Grid cards={cards.cards} />
           ) : (
             <Rows cards={cards.cards} />
           )}

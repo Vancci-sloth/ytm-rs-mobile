@@ -126,7 +126,7 @@ export const M = {
   SETTINGS: '\u{e8b8}',
   HELP: '\u{e8fd}',
   GRID: '\u{e9b0}',
-  LIST: '\u{e8ef}',
+  LIST: '\u{e241}',
   EXPAND: '\u{e5cf}',
   COLLAPSE: '\u{e5ce}',
   NOTIFICATIONS: '\u{e7f5}',

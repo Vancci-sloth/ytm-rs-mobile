@@ -32,7 +32,7 @@ export function playTarget(p: PlayerState | null, target: Target) {
   else act({ type: 'PlayCollection', target, shuffle: false });
 }
 
-export function Card({ card, width }: { card: CardData; width: number }) {
+export function Card({ card, width, even }: { card: CardData; width: number; even?: boolean }) {
   const t = useTheme();
   const p = usePlayer();
   const [pressed, setPressed] = useState(false);
@@ -66,12 +66,15 @@ export function Card({ card, width }: { card: CardData; width: number }) {
           </Animated.View>
           {!card.round ? <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, backgroundColor: '#000', opacity: s.dim }} /> : null}
         </View>
-        <Text numberOfLines={2} style={[t.font(look.title_weight ?? 'semibold', 14), { color: t.color.text, marginTop: 8, textAlign: card.round ? 'center' : 'left' }]}>
+        <Text numberOfLines={2} style={[t.font(look.title_weight ?? 'semibold', 14), { color: t.color.text, marginTop: 4, marginBottom: 2, textAlign: card.round ? 'center' : 'left' }]}>
           {card.title}
         </Text>
       </Pressable>
       {/* No menu button, as YouTube Music's cards: a long press opens it. */}
-      <Linked text={card.subtitle} links={card.links} style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]} color={t.color.textDim} lines={2} />
+      {/* In a grid every card keeps room for two lines under its name, so the rows line up. */}
+      <View style={even ? { minHeight: 38 } : null}>
+        <Linked text={card.subtitle} links={card.links} style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]} color={t.color.textDim} lines={2} />
+      </View>
       {/* The play button: 44 across, 30 in from the cover's corner, rising 8 into place. */}
       <Animated.View
         pointerEvents={showPlay || pressed ? 'auto' : 'none'}
