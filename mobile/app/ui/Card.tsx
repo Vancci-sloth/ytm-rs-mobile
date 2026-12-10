@@ -6,6 +6,7 @@ import { Animated, Pressable, Text, View, type GestureResponderEvent } from 'rea
 import { act, usePlayer, type Card as CardData, type PlayerState, type Target } from '../core';
 import { useTheme } from '../theme';
 import { useAnimBool } from './anim';
+import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { openMenu } from './Menu';
 import { PauseBars, Triangle } from './shapes';
@@ -57,6 +58,7 @@ export function Card({ card, width, even }: { card: CardData; width: number; eve
         onPress={() => act({ type: 'Open', target: card.target })}
         onLongPress={menu}
         delayLongPress={400}
+        unstable_pressDelay={TOUCH_DELAY}
         onPressIn={() => setPressed(true)}
         onPressOut={() => setPressed(false)}
       >

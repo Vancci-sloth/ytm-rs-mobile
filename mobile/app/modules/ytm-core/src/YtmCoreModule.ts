@@ -69,6 +69,10 @@ declare class YtmCoreModule extends NativeModule<Events> {
   /** A Lucide outline the icon font hasn't got, drawn `px` pixels square in white, as a
    * `data:` URI to tint. */
   iconPng(path: string, px: number): string | null;
+  /** A sideways ScrollView (its node) of `count` items `step` points apart goes one a
+   * swipe, riding there from the finger's speed and slowing all the way; a step of 0 lets
+   * it coast again. */
+  snapScroll(node: number, step: number, count: number): Promise<void>;
   /** A theme's cover, as a `data:` URI, or null. */
   themeCover(id: string): string | null;
   /** Reads the phone's accent again (it follows the wallpaper). */

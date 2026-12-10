@@ -9,7 +9,7 @@ import { getDocumentAsync } from 'expo-document-picker';
 import { act, go, shell, tr, usePlayer, useContent, type Card as CardData, type LibTab, type Page } from '../core';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Card } from '../ui/Card';
-import { Chip, Pill } from '../ui/controls';
+import { Chip, Pill, TOUCH_DELAY } from '../ui/controls';
 import { Cover } from '../ui/Cover';
 import { I, M, MIcon } from '../ui/icon';
 import { openItems, openMenu } from '../ui/Menu';
@@ -103,6 +103,7 @@ function Rows({ cards }: { cards: CardData[] }) {
             onPress={() => act({ type: 'Open', target: c.target })}
             onLongPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
             delayLongPress={400}
+            unstable_pressDelay={TOUCH_DELAY}
             android_ripple={{ color: t.glass(0.1) }}
             style={{ height: 72, flexDirection: 'row', alignItems: 'center' }}
           >

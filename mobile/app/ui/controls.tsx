@@ -4,6 +4,11 @@ import { Pressable, Text, View, type GestureResponderEvent } from 'react-native'
 import { useTheme } from '../theme';
 import { I, Icon, MIcon } from './icon';
 
+/** How long a finger rests on something in a list before it shows as pressed
+ * (`unstable_pressDelay`): Android's own wait, so that a finger that came to scroll
+ * leaves the row or the card as it was. A tap still shows. */
+export const TOUCH_DELAY = 100;
+
 /** Text that reads on `hex` (`theme::on_fill`). */
 export function onFill(hex: string): string {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex);
@@ -103,7 +108,7 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
   const height = 32;
   const radius = t.tokens.preset.app?.chip_radius ?? Math.min(16, Math.max(4, t.tokens.radius.widget * 0.55));
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={label} onPress={onPress}>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={label} onPress={onPress} unstable_pressDelay={TOUCH_DELAY}>
       {({ pressed }) => (
         <View
           style={{

@@ -56,24 +56,27 @@ export function ArriveGroup({ children, style }: { children: ReactNode; style?: 
   const scroll = useContext(ScrollContext);
   const offset = useContext(OffsetContext);
   const [since, setSince] = useState<number | null>(() => (scroll || t.tokens.motion.off ? null : Date.now()));
-  const top = useRef<number | null>(null);
+  // Where it is in what it's laid out in: that itself moves up the page as the shelves
+  // above it are drawn shorter than the room kept for them, without this being laid out
+  // again.
+  const y = useRef<number | null>(null);
   useEffect(() => {
     if (!scroll || since != null) return;
     const check = () => {
-      if (top.current != null && scroll.h > 0 && top.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
+      if (y.current != null && scroll.h > 0 && offset + y.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
     };
     scroll.subs.add(check);
     check();
     return () => {
       scroll.subs.delete(check);
     };
-  }, [scroll, since]);
+  }, [scroll, since, offset]);
   return (
     <View
       style={style}
       onLayout={(e) => {
-        top.current = offset + e.nativeEvent.layout.y;
-        if (scroll && since == null && scroll.h > 0 && top.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
+        y.current = e.nativeEvent.layout.y;
+        if (scroll && since == null && scroll.h > 0 && offset + y.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
       }}
     >
       <GroupContext.Provider value={t.tokens.motion.off ? -1 : since}>{children}</GroupContext.Provider>

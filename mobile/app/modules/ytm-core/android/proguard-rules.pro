@@ -8,3 +8,9 @@
 
 # The bindings themselves: JNA reads their structures' fields and callbacks by name.
 -keep class uniffi.** { *; }
+
+# React Native's sideways scroll view's way to stop its coasting, which a shelf's snap
+# (ShelfSnap) finds by name.
+-keepclassmembers class com.facebook.react.views.scroll.ReactHorizontalScrollView {
+  public void abortAnimation();
+}

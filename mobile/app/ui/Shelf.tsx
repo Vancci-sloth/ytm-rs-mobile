@@ -2,9 +2,10 @@
 // title with its strapline, and cards or columns of songs scrolling sideways a page of
 // whole items at a time. A finger swipes where the desktop has arrows; reaching the last
 // page is the right arrow reaching the end (Quick picks, an artist's releases load more).
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { act, tr, type Card as CardData, type Track } from '../core';
+import YtmCore from '../modules/ytm-core';
 import { useTheme } from '../theme';
 import { M, MIcon } from './icon';
 import { Arrive, ArriveGroup, Later } from './arrive';
@@ -81,27 +82,47 @@ function StrapThumb({ url }: { url: string }) {
   );
 }
 
+/** How long after a shelf shows the items past its first screenful wait to be built. */
+const BUILD_AFTER = 1200;
+
 /** Items `itemW` wide, `gap` apart, scrolling sideways from edge to edge of the screen,
- * the next one's edge showing; `snap`: it stops on whole items. `onEnd` when the end is
- * reached. Only what shows at first is built till it's moved. */
+ * the next one's edge showing. `snap`: a swipe goes one item on or back, as YouTube
+ * Music's columns of songs do, and rides there slowing down (`snapScroll`); without it
+ * the shelf coasts as any list. `onEnd` when the end is reached. Only what shows at first
+ * is built with the page; the rest once it has settled, so the first swipe builds nothing. */
 export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: number; itemW: number; gap: number; onEnd?(): void; item(i: number): ReactNode; snap?: boolean }) {
   const { width } = useWindowDimensions();
   const step = itemW + gap;
   const content = count * step - gap + 2 * GUTTER;
   const max = Math.max(0, content - width);
   const ended = useRef(false);
-  const [moved, setMoved] = useState(false);
-  const built = moved ? count : Math.min(count, Math.ceil(width / step) + 1);
+  const view = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [whole, setWhole] = useState(false);
+  useEffect(() => {
+    let idle: ReturnType<typeof requestIdleCallback> | undefined;
+    const wait = setTimeout(() => {
+      idle = requestIdleCallback(() => setWhole(true), { timeout: 1000 });
+    }, BUILD_AFTER);
+    return () => {
+      clearTimeout(wait);
+      if (idle != null) cancelIdleCallback(idle);
+    };
+  }, []);
+  useEffect(() => {
+    if (!snap) return;
+    const node = view.current?.getScrollableNode();
+    if (typeof node === 'number') YtmCore.snapScroll(node, step, count).catch(() => {});
+  }, [snap, step, count]);
+  const built = whole ? count : Math.min(count, Math.ceil(width / step) + 1);
   const items: ReactNode[] = [];
   for (let i = 0; i < built; i++) items.push(item(i));
   return (
     <ScrollView
+      ref={view}
       horizontal
       showsHorizontalScrollIndicator={false}
       overScrollMode="never"
-      snapToInterval={snap ? step : undefined}
-      decelerationRate={snap ? 'fast' : 'normal'}
-      onScrollBeginDrag={() => setMoved(true)}
+      onScrollBeginDrag={() => setWhole(true)}
       onMomentumScrollEnd={(e) => {
         const at = e.nativeEvent.contentOffset.x >= max - 1;
         if (at && !ended.current) onEnd?.();

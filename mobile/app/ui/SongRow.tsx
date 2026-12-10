@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
 import { act, tr, usePlayer, useRatings, useRowShown, type Track } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
+import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { I, Icon, M, MIcon } from './icon';
 import { openMenu } from './Menu';
@@ -169,6 +170,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
         onPress={onPress}
         onLongPress={menu}
         delayLongPress={400}
+        unstable_pressDelay={TOUCH_DELAY}
         style={({ pressed }) => ({
           position: 'absolute',
           top: 0,
