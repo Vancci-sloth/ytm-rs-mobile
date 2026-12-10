@@ -143,9 +143,10 @@ mobile/
    account's own from 6: likes and dislikes, an unlike taken back with Undo and only told
    once its toast goes, as the desktop's; Save to library and Subscribe; Library's tabs,
    History and Uploads; Add to playlist, ticking where the song already is and taking it
-   out again with Undo; and New playlist, which opens the playlist made. Still to come:
-   Spotify's way in, with its transfer (10); asking before adding songs a playlist
-   already has; uploading; switching channels; and a playlist's own Remove, Edit,
+   out again with Undo; and New playlist, which opens the playlist made. Up next's Save
+   queue to a playlist, its songs once each, and its Clear queue with Undo. Adding songs
+   a playlist already has asks first, as the desktop's: skip them, or add them anyway.
+   Still to come: Spotify's way in, with its transfer (10); uploading; switching channels; and a playlist's own Remove, Edit,
    Delete and pinning)*
 9. **Settings** — every section.
    *(done: the core lays Settings out (`mobile/rust/src/settings.rs`) with the desktop's

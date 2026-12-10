@@ -8,7 +8,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, go, onLyricMenu, player, setSetting, shell, tr, useCurrent, useInsets, usePlayer, usePlayingFrom, useShell, type NpTab, type Track } from '../core';
+import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, usePlayer, usePlayingFrom, useShell, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
 import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
@@ -164,6 +164,7 @@ const Row = memo(function Row({ track, index, current, added }: { track: Track; 
 function UpNext({ onScroll }: { onScroll(): void }) {
   const t = useTheme();
   const state = usePlayer();
+  const account = useAccount();
   const list = useRef<FlatList<Track>>(null);
   const index = state?.index ?? null;
   // Scrolled to the song playing when it changes.
@@ -174,8 +175,16 @@ function UpNext({ onScroll }: { onScroll(): void }) {
     return <Text style={[t.font('regular', 14), { color: t.color.textDim, textAlign: 'center', marginTop: 24 }]}>{tr('ui-empty-queue')}</Text>;
   return (
     <View style={{ flex: 1 }}>
-      {/* Above the list, so they stay in sight however far it's scrolled. */}
-      <PlayingFromLine />
+      {/* Above the list, so they stay in sight however far it's scrolled. Beside what
+          it's playing from, the desktop's header buttons: signed in, all of it into a
+          playlist; with more than the song playing, the queue cleared. */}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+        <View style={{ flex: 1 }}>
+          <PlayingFromLine />
+        </View>
+        {account.signedIn ? <IconButton glyph={I.LIST_PLUS} size={17} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
+        {state.queue.length > (index != null ? 1 : 0) ? <IconButton glyph={I.TRASH_2} size={17} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
+      </View>
       <AutoplayCheck on={state.settings?.autoplay ?? true} />
       {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
       <FlatList

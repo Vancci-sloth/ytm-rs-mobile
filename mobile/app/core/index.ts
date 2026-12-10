@@ -591,7 +591,7 @@ export type Dialog =
   | null
   | { kind: 'NewPlaylist' }
   | { kind: 'PickPlaylist'; rows: PickRow[]; empty: boolean }
-  | { kind: 'Confirm'; title: string; body: string; ok: string; name: string; act: object; danger?: boolean }
+  | { kind: 'Confirm'; title: string; body: string; ok: string; name: string; act: object; danger?: boolean; middle?: { label: string; act: object } }
   | { kind: 'SongInfo'; title: string; artists: string; duration: string | null; credits: Credit[] | 'none' | 'loading' | 'failed' };
 /** A credited role on Song info, and who it credits. */
 export type Credit = { role: string; names: string[] };

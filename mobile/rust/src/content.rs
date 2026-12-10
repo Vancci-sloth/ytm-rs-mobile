@@ -111,6 +111,9 @@ enum Dialog {
     ConfirmClearCache,
     /// Delete one of your playlists, asked first (`Dialog::ConfirmDelete`).
     ConfirmDelete { id: String, title: String },
+    /// Songs YouTube Music didn't add as some were in the playlist already: add them anyway,
+    /// or just the new ones (`Dialog::ConfirmAddDuplicates`). `duplicates`: the ones known there.
+    ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
     /// Delete an upload from your library, asked first (`Dialog::ConfirmDeleteUpload`).
     ConfirmDeleteUpload { entity: String, title: String },
     /// A song's length and credits (`Dialog::SongInfo`).
@@ -564,11 +567,46 @@ impl Content {
         (self.logged_in && c.owned && !c.is_album).then(|| json!({ "type": "RemoveFromPlaylist", "playlist": id, "rows": [i] }))
     }
 
-    fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track]) {
+    /// With `Duplicates::Ask`, YouTube Music adds none if it has some already, and the
+    /// listener is asked (`collections::add_to_playlist`, issue #339).
+    fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: crate::ytm::Duplicates) {
         self.lists.added(&playlist_id, tracks);
         // Kept downloaded: they're downloaded at once, as liked songs are.
         self.added_to_kept(&playlist_id, tracks);
-        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates: crate::ytm::Duplicates::Ask });
+        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
+    }
+
+    /// YouTube Music added none of `tracks`, as some are in the playlist already: out of it
+    /// here again, and the listener chooses (`collections::already_in_playlist`).
+    fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>) {
+        let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        self.lists.add_failed(&playlist_id, &video_ids);
+        // Which ones: one song is that song; of more, the ones a playlist kept whole here
+        // lists (it may be out of date, so none found names none).
+        let duplicates: Vec<String> = match (&tracks[..], self.lists.get(&playlist_id).filter(|o| o.complete)) {
+            ([t], _) => vec![t.title.clone()],
+            (_, Some(o)) => tracks.iter().filter(|t| o.c.tracks.iter().any(|s| s.id == t.id)).map(|t| t.title.clone()).collect(),
+            (_, None) => Vec::new(),
+        };
+        let playlist_title = self
+            .library
+            .as_ref()
+            .and_then(|l| l.playlists.iter().find(|c| matches!(&c.target, Target::Playlist(p) if *p == playlist_id)))
+            .map(|c| c.title.clone())
+            .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
+            .unwrap_or_default();
+        // Another dialog open meanwhile stays: the answer is a toast instead. The Add to
+        // playlist dialog gives way to the question for several songs, which ones are there
+        // being the question; for one, it's ticked, and that says it's there.
+        match &self.dialog {
+            None => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            Some(Dialog::PickPlaylist { tracks: picked, .. })
+                if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
+            {
+                self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
+            }
+            _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
+        }
     }
 
     /// The playlists songs can go in, the query's (`playlists_to_add_to`).
@@ -609,6 +647,23 @@ impl Content {
                     "kind": "Confirm", "title": crate::tr!("dialog-clear-cache-title"), "body": body,
                     "ok": crate::tr!("settings-clear"), "name": crate::tr!("settings-clear-cache"), "act": { "type": "ClearCache" },
                 })
+            }
+            // Of several songs, adding just the new ones is the likely answer.
+            Some(Dialog::ConfirmAddDuplicates { playlist_title, tracks, duplicates, .. }) => {
+                let body = duplicates_body(playlist_title, duplicates);
+                let anyway = json!({ "type": "AddDuplicates", "add": true });
+                if tracks.len() > 1 {
+                    json!({
+                        "kind": "Confirm", "title": crate::tr!("dialog-add-duplicates-title"), "body": body, "danger": false,
+                        "ok": crate::tr!("dialog-skip-duplicates"), "name": crate::tr!("dialog-skip-duplicates"), "act": { "type": "AddDuplicates", "add": false },
+                        "middle": { "label": crate::tr!("dialog-add-anyway"), "act": anyway },
+                    })
+                } else {
+                    json!({
+                        "kind": "Confirm", "title": crate::tr!("dialog-add-duplicates-title"), "body": body, "danger": false,
+                        "ok": crate::tr!("dialog-add-anyway"), "name": crate::tr!("dialog-add-anyway"), "act": anyway,
+                    })
+                }
             }
             Some(Dialog::ConfirmDeleteUpload { title, .. }) => json!({
                 "kind": "Confirm", "title": crate::tr!("dialog-delete-upload-title"),
@@ -822,6 +877,10 @@ impl Content {
     /// what's shown is asked for again as this one's.
     fn on_logged_in(&mut self, v: bool, play: &Play) {
         self.logged_in = v;
+        // A question about adding to the last account's playlist goes with it.
+        if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
+            self.dialog = None;
+        }
         self.song_ratings.reset();
         self.channels = None;
         self.channels_asked = None;
@@ -1544,14 +1603,7 @@ impl Content {
             }
             // YouTube Music added none, as it has them: out here again. One song is ticked
             // in the dialog, and that says it's there; several can't be picked on a phone yet.
-            Resp::AlreadyInPlaylist { id, tracks } => {
-                let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
-                self.lists.add_failed(&id, &video_ids);
-                let title = self.library.as_ref().and_then(|l| l.playlists.iter().find(|c| matches!(&c.target, Target::Playlist(p) if *p == id))).map(|c| c.title.clone()).unwrap_or_default();
-                if !matches!(&self.dialog, Some(Dialog::PickPlaylist { .. })) {
-                    self.toast(crate::tr!("status-not-added-duplicates", title = title.as_str(), count = tracks.len()));
-                }
-            }
+            Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
             Resp::RemoveFailed { id, video_ids, error } => {
                 // Its songs are still there: they come back with a reload, and the song's
                 // tick in the Add to playlist dialog with them.
@@ -2042,7 +2094,7 @@ impl Content {
                         if pending {
                             self.undo(play);
                         } else {
-                            self.add_to_playlist(id.clone(), &tracks);
+                            self.add_to_playlist(id.clone(), &tracks, crate::ytm::Duplicates::Ask);
                         }
                         if let Some(Dialog::PickPlaylist { ticks, .. }) = &mut self.dialog {
                             ticks.on.insert(id);
@@ -2107,6 +2159,13 @@ impl Content {
                     && !o.c.is_album
                 {
                     self.dialog = Some(Dialog::ConfirmDelete { id, title: o.c.title.clone() });
+                }
+            }
+            // The answer to Already in the playlist: all of them, or just the new ones.
+            "AddDuplicates" => {
+                if let Some(Dialog::ConfirmAddDuplicates { playlist_id, tracks, .. }) = self.dialog.take() {
+                    let how = if v.get("add").and_then(Value::as_bool).unwrap_or(false) { crate::ytm::Duplicates::Add } else { crate::ytm::Duplicates::Skip };
+                    self.add_to_playlist(playlist_id, &tracks, how);
                 }
             }
             "DeleteUpload" => {
@@ -2186,6 +2245,13 @@ impl Content {
             "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueClear" => self.queue_clear(play),
+            // Up next's Save queue to a playlist: each of its songs once, as Add to playlist.
+            "SaveQueue" => {
+                let tracks = play.with(|p| p.queue.songs_once());
+                if !tracks.is_empty() {
+                    return self.act(&json!({ "type": "AddToPlaylist", "tracks": tracks }).to_string(), play);
+                }
+            }
             // The app came up (`App::logic`): opened with a link (a jam invite, a song, a
             // playlist), that's what's wanted, not last session's song (Settings › Playback ›
             // Resume playback when the app opens), once per run.
@@ -2848,4 +2914,15 @@ fn artist_view(a: &ArtistPage, subscribing: bool, shows: &dyn Fn(&Track) -> bool
         "similar": cards(&a.similar),
         "description": a.description.as_deref().map(str::trim).filter(|d| !d.is_empty()),
     })
+}
+
+/// Already in the playlist's text (`dialogs::duplicates_body`): the songs known there, up to
+/// three by name.
+fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
+    if duplicates.is_empty() {
+        return crate::tr!("dialog-add-duplicates-some", title = playlist).to_string();
+    }
+    let shown = duplicates.len().min(3);
+    let songs = duplicates[..shown].join(", ");
+    crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown).to_string()
 }

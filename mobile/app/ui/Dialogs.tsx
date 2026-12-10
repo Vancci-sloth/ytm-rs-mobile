@@ -48,7 +48,7 @@ export function DialogLayer() {
         ) : d.kind === 'PickPlaylist' ? (
           <PickPlaylist rows={d.rows} empty={d.empty} query={query} setQuery={setQuery} />
         ) : d.kind === 'Confirm' ? (
-          <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} danger={d.danger !== false} />
+          <Confirm body={d.body} ok={d.ok} name={d.name} act={d.act} danger={d.danger !== false} middle={d.middle} />
         ) : (
           <NewPlaylist />
         )}
@@ -143,14 +143,16 @@ function Row({ thumbs, glyph, label, tick, onPress }: { thumbs?: Pick<PickRow, '
 }
 
 /** A question (`dialogs::confirm`): what it does, Cancel, and its answer in red; a
- * download's (`dialogs.rs`, the large download) is the plain primary. */
-function Confirm({ body, ok, name, act: then, danger }: { body: string; ok: string; name: string; act: object; danger: boolean }) {
+ * download's (`dialogs.rs`, the large download) is the plain primary. `middle` is another
+ * answer between Cancel and it; three that don't fit a row wrap, right-aligned. */
+function Confirm({ body, ok, name, act: then, danger, middle }: { body: string; ok: string; name: string; act: object; danger: boolean; middle?: { label: string; act: object } }) {
   const t = useTheme();
   return (
     <>
       <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{body}</Text>
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 22, columnGap: 10 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', marginTop: 22, columnGap: 10, rowGap: 10 }}>
         <Pill label={tr('ui-cancel')} onPress={close} />
+        {middle ? <Pill label={middle.label} onPress={() => act(middle.act)} /> : null}
         {danger ? (
           <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={() => act(then)}>
             {({ pressed }) => (
