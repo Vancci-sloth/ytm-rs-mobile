@@ -177,8 +177,11 @@ mobile/
     hidden, fitted whole or filling the screen past its own black bars, the title and
     controls up with a tap and gone after a moment, its quality menu, a double tap or
     Back to leave. Picture in picture is Android's, from the video's other corner button
-    or full screen's (the desktop's mini player with a video). The lyrics beside the
-    video aren't there: they need a wide window.
+    or full screen's (the desktop's mini player with a video); Android's own buttons on
+    it (previous, play, next) come from the MediaSession. The lyrics beside the video
+    don't show, as on the desktop: they need a wide window (860 points across, not
+    portrait), and Now playing on a phone is always portrait, so Lyrics is off while a
+    video shows.
     Play on (`mobile/rust/src/play_on.rs` over the desktop's `src/destination.rs`, with
     its AirPlay and Chromecast): the menu from Settings › Sound and from a button in Now
     playing's header, lit while the music goes to the speakers; this phone, the switch
