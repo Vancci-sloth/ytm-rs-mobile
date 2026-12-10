@@ -2,6 +2,11 @@
 
 ui-try-again = Try again
 ui-new-playlist = New playlist
+ui-new-releases = New releases
+ui-search-hint = Search music
+ui-new = New
+ui-grid-view = Show as a grid
+ui-list-view = Show as a list
 ui-play = Play
 ui-play-all = Play all
 ui-pause = Pause

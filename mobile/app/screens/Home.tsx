@@ -6,8 +6,11 @@ import { useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Chip } from '../ui/controls';
 import { CardsShelf, ShelfHeader, SongGrid, useCardWidth, useRoom } from '../ui/Shelf';
+import { SongRow } from '../ui/SongRow';
+import { useTopTitle } from '../ui/TopBar';
 import { Skeleton } from '../ui/skeleton';
-import { ChipRow, Note, PageScroll, PageTitle, Placeholder } from './common';
+import { ChipRow, Note, PageScroll, Placeholder } from './common';
+import { Grid } from './Library';
 
 type ShelfData = { key: string; title: string; strapline?: string | null; strapThumb?: string | null; cards?: Card[]; tracks?: Track[]; rows?: number; morePicks?: boolean };
 
@@ -49,7 +52,7 @@ export function Home() {
   return (
     <PageScroll onNearEnd={() => h?.more && !h.loadingMore && act({ type: 'HomeMore' })}>
       {h?.chips.length ? (
-        <ArriveGroup style={{ paddingTop: 6, paddingBottom: 10 }}>
+        <ArriveGroup style={{ paddingTop: 13, paddingBottom: 13 }}>
           <ChipRow>
             {h.chips.map((c, i) => (
               <Arrive key={c.title} seq={i} rise={6}>
@@ -113,19 +116,45 @@ function MoodGrid({ title, moods }: { title: string; moods: ExploreData['moods']
   );
 }
 
+/** What of Explore a tile on the search page opens: the page shows that part alone. */
+export type ExplorePart = 'New' | 'Top' | 'Charts' | 'Moods';
+let part: ExplorePart | null = null;
+export function openExplore(p: ExplorePart | null) {
+  part = p;
+  go({ kind: 'Explore' });
+}
+
 export function Explore() {
   const view = useContent<ExploreData>({ kind: 'Explore' });
   const card = useCardWidth();
   const e = view.data;
+  const only = part;
+  useTopTitle(only === 'New' ? tr('ui-new-releases') : only === 'Top' ? tr('nav-top-songs') : only === 'Charts' ? tr('nav-charts') : only === 'Moods' ? tr('nav-mood-genres') : tr('nav-explore'));
   return (
     <PageScroll>
       {!e ? (
         <Placeholder state={view.state} rows={2} card={card} />
+      ) : only === 'New' || only === 'Charts' ? (
+        <>
+          <View style={{ height: 16 }} />
+          <Grid cards={only === 'New' ? e.newAlbums : e.charts} />
+        </>
+      ) : only === 'Top' ? (
+        <>
+          <View style={{ height: 8 }} />
+          <ArriveGroup>
+            {e.top.map((track, i) => (
+              <Arrive key={`${track.id}-${i}`} seq={i} rise={10}>
+                <SongRow track={track} onPress={() => act({ type: 'Play', tracks: e.top, index: i })} />
+              </Arrive>
+            ))}
+          </ArriveGroup>
+        </>
       ) : (
         <>
-          <CardsShelf title={e.newTitle} cards={e.newAlbums} />
-          {e.top.length ? <SongGrid title={tr('nav-top-songs')} tracks={e.top} rows={4} /> : null}
-          <CardsShelf title={tr('nav-charts')} cards={e.charts} />
+          {only ? null : <CardsShelf title={e.newTitle} cards={e.newAlbums} />}
+          {!only && e.top.length ? <SongGrid title={tr('nav-top-songs')} tracks={e.top} rows={4} /> : null}
+          {only ? null : <CardsShelf title={tr('nav-charts')} cards={e.charts} />}
           {e.moods.map((g) => (
             <MoodGrid key={g.title} title={g.title} moods={g.moods} />
           ))}
@@ -139,13 +168,13 @@ export function Mood({ params }: { params: string }) {
   const view = useContent<{ title: string; shelves: ShelfData[] }>({ kind: 'Mood', id: params });
   const card = useCardWidth();
   const m = view.data;
+  useTopTitle(m?.title ?? '');
   return (
     <PageScroll>
       {!m ? (
         <Placeholder state={view.state} rows={3} card={card} />
       ) : (
         <>
-          <PageTitle text={m.title} />
           <Shelves shelves={m.shelves} feed={params} />
         </>
       )}

@@ -2,6 +2,11 @@
 
 ui-try-again = Reintentar
 ui-new-playlist = Nueva lista
+ui-new-releases = Nuevos lanzamientos
+ui-search-hint = Escribe lo que quieres buscar
+ui-new = Nueva
+ui-grid-view = Mostrar en cuadrícula
+ui-list-view = Mostrar en lista
 ui-play = Reproducir
 ui-play-all = Reproducir todo
 ui-pause = Pausar

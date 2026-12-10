@@ -3,14 +3,16 @@
 // Signed in: Liked songs and Songs are lists like a playlist, History and Uploads their
 // songs, the rest the account's cards. Downloads lists what's on the phone (Downloads.tsx).
 // Uploading is still to come (a phone picks files where the desktop drops them).
-import { Text, View, useWindowDimensions } from 'react-native';
+import { useState } from 'react';
+import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
 import { act, go, shell, tr, usePlayer, useContent, type Card as CardData, type LibTab, type Page } from '../core';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Card } from '../ui/Card';
 import { Chip, Pill } from '../ui/controls';
-import { I } from '../ui/icon';
-import { openItems } from '../ui/Menu';
+import { Cover } from '../ui/Cover';
+import { I, M, MIcon } from '../ui/icon';
+import { openItems, openMenu } from '../ui/Menu';
 import { GUTTER, useCardWidth } from '../ui/Shelf';
 import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
 import { Downloads, type DownloadsData } from './Downloads';
@@ -19,14 +21,15 @@ import { useTheme } from '../theme';
 
 /** `LibTab::ALL`, with their names (Podcasts only while podcasts are shown: Settings, milestone 9). */
 const TABS: [LibTab, string][] = [
+  // Downloads first, as YouTube Music's row has it.
+  ['Downloads', 'settings-downloads'],
   ['Playlists', 'nav-playlists'],
   ['Saved', 'nav-songs'],
-  ['Songs', 'nav-liked-songs'],
   ['Albums', 'nav-albums'],
   ['Artists', 'nav-artists'],
+  ['Songs', 'nav-liked-songs'],
   ['History', 'nav-history'],
   ['Uploads', 'nav-uploads'],
-  ['Downloads', 'settings-downloads'],
 ];
 
 /** The account's cards (Playlists, Albums, Artists, Podcasts), in the order sorted. */
@@ -36,7 +39,7 @@ function Head({ tab }: { tab: LibTab }) {
   const page: Page = { kind: 'Library', id: tab };
   return (
     <>
-      <View style={{ height: 6 }} />
+      <View style={{ height: 9 }} />
       <ArriveGroup>
         <ChipRow>
           {TABS.map(([id, label], i) => (
@@ -46,13 +49,13 @@ function Head({ tab }: { tab: LibTab }) {
           ))}
         </ChipRow>
       </ArriveGroup>
-      <View style={{ height: 12 }} />
+      <View style={{ height: 8 }} />
     </>
   );
 }
 
 /** The cards, side by side as many to a line as fit (`horizontal_wrapped`, 20 by 22 apart). */
-function Grid({ cards }: { cards: CardData[] }) {
+export function Grid({ cards }: { cards: CardData[] }) {
   const { width } = useWindowDimensions();
   const card = useCardWidth();
   const room = width - 2 * GUTTER;
@@ -69,19 +72,102 @@ function Grid({ cards }: { cards: CardData[] }) {
   );
 }
 
-function SortPill({ sort }: { sort: ListData['sort'] }) {
-  if (!sort.options.length) return null;
+/** The cards as YouTube Music lists them: rows 72 apart, a 56-point cover (round for an
+ * artist), the name and what it is, ⋮ at the edge. */
+function Rows({ cards }: { cards: CardData[] }) {
+  const t = useTheme();
   return (
-    <Pill
-      label={sort.label}
-      onPress={(e) =>
-        openItems(
-          sort.options.map((o) => ({ glyph: o.on ? 'CHECK' : null, label: o.label, act: { type: 'Sort', sort: o.key }, choice: true })),
-          e.nativeEvent.pageX,
-          e.nativeEvent.pageY,
-        )
-      }
-    />
+    <ArriveGroup>
+      {cards.map((c, k) => (
+        <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={10}>
+          <Pressable
+            accessibilityLabel={c.title}
+            onPress={() => act({ type: 'Open', target: c.target })}
+            onLongPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+            delayLongPress={400}
+            android_ripple={{ color: t.glass(0.1) }}
+            style={{ height: 72, flexDirection: 'row', alignItems: 'center' }}
+          >
+            <Cover thumbs={c.thumbs} side={56} radius={c.round ? 28 : t.tokens.radius.thumb} />
+            <View style={{ flex: 1, marginLeft: 16 }}>
+              <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
+                {c.title}
+              </Text>
+              {c.subtitle ? (
+                <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
+                  {c.subtitle}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr('ui-more-options')}
+              onPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+              style={({ pressed }) => ({ width: 50, height: 40, marginRight: -GUTTER, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+            >
+              <MIcon glyph={M.MORE_VERT} size={24} filled />
+            </Pressable>
+          </Pressable>
+        </Arrive>
+      ))}
+    </ArriveGroup>
+  );
+}
+
+/** The library's cards as rows, or as a grid: kept while the app runs. */
+let asGrid = false;
+
+/** The order they're in, dim with an arrow, and at the line's end the switch between
+ * rows and a grid: 48 tall, as YouTube Music's. */
+function SortLine({ sort, grid, setGrid }: { sort: ListData['sort']; grid: boolean; setGrid(on: boolean): void }) {
+  const t = useTheme();
+  // The order it's in names the line, as YouTube Music's does.
+  const label = sort.options.find((o) => o.on)?.label ?? sort.label;
+  return (
+    <View style={{ height: 48, flexDirection: 'row', alignItems: 'center' }}>
+      {sort.options.length ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${sort.label}: ${label}`}
+          onPress={(e) =>
+            openItems(
+              sort.options.map((o) => ({ glyph: o.on ? 'CHECK' : null, label: o.label, act: { type: 'Sort', sort: o.key }, choice: true })),
+              e.nativeEvent.pageX,
+              e.nativeEvent.pageY,
+            )
+          }
+          style={({ pressed }) => ({ height: 48, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
+        >
+          <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{label}</Text>
+          <MIcon glyph={M.DOWN} size={24} color={t.color.textDim} style={{ marginLeft: 8 }} />
+        </Pressable>
+      ) : null}
+      <View style={{ flex: 1 }} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={grid ? tr('ui-list-view') : tr('ui-grid-view')}
+        onPress={() => setGrid(!grid)}
+        style={({ pressed }) => ({ width: 48, height: 48, marginRight: -14, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+      >
+        <MIcon glyph={grid ? M.LIST : M.GRID} size={24} color={t.color.textDim} />
+      </Pressable>
+    </View>
+  );
+}
+
+/** New: a white pill over the page's foot, as YouTube Music's. */
+function NewButton() {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tr('ui-new-playlist')}
+      onPress={() => act({ type: 'NewPlaylist', tracks: [] })}
+      style={({ pressed }) => ({ position: 'absolute', right: GUTTER, bottom: 16, height: 48, borderRadius: 24, paddingLeft: 14, paddingRight: 20, flexDirection: 'row', alignItems: 'center', backgroundColor: t.light ? t.color.text : '#ffffff', opacity: pressed ? 0.85 : 1, elevation: 6 })}
+    >
+      <MIcon glyph={M.ADD} size={24} color={t.light ? t.color.bg : '#0f0f0f'} />
+      <Text style={[t.font('medium', 14), { color: t.light ? t.color.bg : '#0f0f0f', marginLeft: 8 }]}>{tr('ui-new')}</Text>
+    </Pressable>
   );
 }
 
@@ -138,12 +224,18 @@ export function Library({ tab }: { tab: LibTab }) {
   const page: Page = { kind: 'Library', id: tab };
   const view = useContent(page);
   const card = useCardWidth();
+  const [grid, setGridState] = useState(asGrid);
+  const setGrid = (on: boolean) => {
+    asGrid = on;
+    setGridState(on);
+  };
   const signedIn = view.state.signedIn;
   if (tab === 'Downloads' && view.data) return <Downloads d={view.data as DownloadsData} head={<Head tab={tab} />} />;
   if (signedIn && view.data && (tab === 'Songs' || tab === 'Saved')) return <Songs tab={tab} d={view.data as ListData} />;
   if (signedIn && view.data && (tab === 'History' || tab === 'Uploads')) return <Listed tab={tab} d={view.data as SongsData} />;
   const cards = signedIn ? (view.data as CardsData | null) : null;
   return (
+    <View style={{ flex: 1 }}>
     <PageScroll>
       <Head tab={tab} />
       {!signedIn && tab !== 'Downloads' ? (
@@ -156,19 +248,23 @@ export function Library({ tab }: { tab: LibTab }) {
         <Note text={tr('nav-no-downloads')} top={20} />
       ) : cards ? (
         <>
-          {cards.cards.length || cards.newPlaylist ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {cards.newPlaylist ? <Pill label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist', tracks: [] })} /> : null}
-              <View style={{ flex: 1 }} />
-              {cards.cards.length ? <SortPill sort={cards.sort} /> : null}
-            </View>
-          ) : null}
-          <View style={{ height: 14 }} />
-          <Grid cards={cards.cards} />
+          {cards.cards.length ? <SortLine sort={cards.sort} grid={grid} setGrid={setGrid} /> : null}
+          {grid ? (
+            <>
+              <View style={{ height: 8 }} />
+              <Grid cards={cards.cards} />
+            </>
+          ) : (
+            <Rows cards={cards.cards} />
+          )}
+          {/* Room for the New button over the last row. */}
+          {cards.newPlaylist ? <View style={{ height: 56 }} /> : null}
         </>
       ) : (
         <Placeholder state={view.state} rows={tab === 'Songs' || tab === 'Saved' || tab === 'History' || tab === 'Uploads' ? 1 : 2} card={card} />
       )}
     </PageScroll>
+    {cards?.newPlaylist ? <NewButton /> : null}
+    </View>
   );
 }

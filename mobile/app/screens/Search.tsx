@@ -4,7 +4,7 @@
 // result, the first songs, the rest by kind; a section's Show all is a page of its own
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
 import { useEffect, useState } from 'react';
-import { Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import {
   act,
   go,
@@ -30,16 +30,14 @@ import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState, playTarget } from '../ui/Card';
 import { Cover } from '../ui/Cover';
-import { Chip, IconButton, Pill } from '../ui/controls';
-import { I, Icon } from '../ui/icon';
-import { openMenu } from '../ui/Menu';
-import { PauseBars, Triangle } from '../ui/shapes';
-import { CardsShelf, GUTTER, useCardWidth, useRoom } from '../ui/Shelf';
+import { Chip, Pill } from '../ui/controls';
+import { I, M, MIcon, symbolFor } from '../ui/icon';
+import { openItems, openMenu } from '../ui/Menu';
+import { CardsShelf, GUTTER, ShelfHeader, useCardWidth, useRoom } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
 import { Linked, SongRow } from '../ui/SongRow';
-import { TOP_H } from '../ui/TopBar';
 import { PageScroll, PageTitle, Placeholder } from './common';
-import { Explore } from './Home';
+import { openExplore, type ExplorePart } from './Home';
 
 type Results = {
   empty: boolean;
@@ -106,13 +104,22 @@ function PickBanner({ b }: { b: TransferPick }) {
   );
 }
 
+/** A section's name, as a shelf's; `showAll` at the line's end opens the whole of it. */
 function Heading({ text, showAll, onShowAll }: { text: string; showAll?: boolean; onShowAll?(): void }) {
+  return <ShelfHeader title={text} action={showAll && onShowAll ? { label: tr('nav-show-all'), onPress: onShowAll } : undefined} />;
+}
+
+/** Show all, under a section's first rows: an outlined pill, as YouTube Music's. */
+function More({ onPress }: { onPress(): void }) {
   const t = useTheme();
   return (
-    <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center' }}>
-      <Text style={[t.font('bold', 24), { color: t.color.text, flex: 1 }]}>{text}</Text>
-      {showAll ? <Pill label={tr('nav-show-all')} onPress={onShowAll} /> : null}
-    </View>
+    <Pressable accessibilityRole="button" accessibilityLabel={tr('nav-show-all')} onPress={onPress} style={{ alignSelf: 'flex-start', marginTop: 8 }}>
+      {({ pressed }) => (
+        <View style={{ height: 36, borderRadius: 18, paddingHorizontal: 16, justifyContent: 'center', borderWidth: 1, borderColor: t.glass(0.2), backgroundColor: pressed ? t.glass(0.12) : 'transparent' }}>
+          <Text style={[t.font('medium', 14), { color: t.color.text }]}>{tr('nav-show-all')}</Text>
+        </View>
+      )}
+    </Pressable>
   );
 }
 
@@ -128,14 +135,12 @@ function Rows({ tracks, onPress, rise = 10 }: { tracks: Track[]; onPress(i: numb
   );
 }
 
-/** The top result's card: 236 tall, its picture, big title, and a floating play button. */
+/** The top result, as YouTube Music's: a panel with its cover, name and what it is, ⋮ at
+ * the row's end, and Play under it. */
 function TopResult({ card, pick }: { card: Card; pick: boolean }) {
   const t = useTheme();
   const p = usePlayer();
-  const room = useRoom();
-  const w = Math.min(420, Math.max(260, room));
   const active = activeState(p, card.target);
-  const round = card.round;
   return (
     <Pressable
       onPress={() => (pick && 'Song' in card.target ? transferUsePick(card.target.Song) : act({ type: 'Open', target: card.target }))}
@@ -143,18 +148,29 @@ function TopResult({ card, pick }: { card: Card; pick: boolean }) {
       delayLongPress={400}
     >
       {({ pressed }) => (
-        <View style={{ width: w, height: 236, borderRadius: t.corner(14), backgroundColor: t.glass(0.07 + 0.05 * (pressed ? 1 : 0)) }}>
-          <Cover thumbs={card.thumbs} side={110} radius={round ? 55 : t.tokens.radius.card} style={{ position: 'absolute', left: 20, top: 20 }} />
-          <Text numberOfLines={1} style={[t.font('bold', 26), { color: t.color.text, position: 'absolute', left: 20, right: 20, top: 146 }]}>
-            {card.title}
-          </Text>
-          <View style={{ position: 'absolute', left: 20, top: 182, width: w - 20 - 82 }}>
-            <Linked text={card.subtitle} links={card.links} style={t.font('regular', 14)} color={t.color.textDim} />
+        <View style={{ borderRadius: t.tokens.preset.app.panel_radius ?? 12, backgroundColor: t.glass(pressed ? 0.14 : 0.1), padding: 16 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Cover thumbs={card.thumbs} side={56} radius={card.round ? 28 : t.tokens.radius.thumb} />
+            <View style={{ flex: 1, marginLeft: 16 }}>
+              <Text numberOfLines={1} style={[t.font('medium', 16), { color: t.color.text }]}>
+                {card.title}
+              </Text>
+              <Linked text={card.subtitle} links={card.links} style={t.font('regular', 14)} color={t.color.textDim} />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={tr('ui-more-options')}
+              onPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+              style={({ pressed: down }) => ({ width: 40, height: 40, marginRight: -12, alignItems: 'center', justifyContent: 'center', opacity: down ? 0.6 : 1 })}
+            >
+              <MIcon glyph={M.MORE_VERT} size={24} filled />
+            </Pressable>
           </View>
-          <Pressable onPress={() => playTarget(p, card.target)} accessibilityRole="button" accessibilityLabel={tr('ui-play')} style={{ position: 'absolute', left: w - 44 - 26, top: 236 - 44 - 26 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={active ? tr('ui-pause') : tr('ui-play')} onPress={() => playTarget(p, card.target)} style={{ marginTop: 16 }}>
             {({ pressed: down }) => (
-              <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: `rgba(255,255,255,${down ? 1 : 0.4 + 0.6 * (pressed ? 1 : 0)})` }}>
-                {active ? <PauseBars r={10} color="rgb(15,15,15)" box={52} /> : <Triangle r={10} color="rgb(15,15,15)" box={52} />}
+              <View style={{ height: 36, borderRadius: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: t.light ? t.color.text : '#ffffff', opacity: down ? 0.85 : 1 }}>
+                <MIcon glyph={active ? M.PAUSE : M.PLAY} size={20} color={t.light ? t.color.bg : '#0f0f0f'} filled />
+                <Text style={[t.font('medium', 14), { color: t.light ? t.color.bg : '#0f0f0f', marginLeft: 6 }]}>{active ? tr('ui-pause') : tr('ui-play')}</Text>
               </View>
             )}
           </Pressable>
@@ -171,13 +187,15 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   return (
     <PageScroll onNearEnd={() => a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
       {pick ? <View style={{ marginHorizontal: -GUTTER }}><PickBanner b={pick} /></View> : null}
-      <View style={{ height: 10 }} />
-      <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center' }}>
-        <IconButton glyph={I.CHEVRON_LEFT} size={20} label={tr('nav-back')} onPress={() => act({ type: 'SearchAll', section: null })} />
-        <Text style={[t.font('bold', 24), { color: t.color.text, flex: 1, marginLeft: 4 }]}>{a.title}</Text>
+      <View style={{ height: 56, marginLeft: -GUTTER, flexDirection: 'row', alignItems: 'center' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={tr('nav-back')} onPress={() => act({ type: 'SearchAll', section: null })} style={({ pressed }) => ({ width: 56, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+          <MIcon glyph={M.BACK} size={24} />
+        </Pressable>
+        <Text numberOfLines={1} style={[t.font('regular', 20), { color: t.color.text, flex: 1 }]}>
+          {a.title}
+        </Text>
         {a.all === 'Songs' && a.tracks.length ? <Pill label={tr('ui-play')} glyph={I.PLAY} primary onPress={() => act({ type: 'PlayFound', tracks: a.tracks, index: 0 })} /> : null}
       </View>
-      <View style={{ height: 10 }} />
       <Rows tracks={a.tracks} onPress={(i) => searchPlay(p, a.tracks[i], !!pick)} />
       {a.more ? <SkeletonRows n={2} width={room} /> : null}
     </PageScroll>
@@ -186,26 +204,27 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
 
 /** How long typing pauses before the suggestions are asked for (`shell::search_box`). */
 const SUGGEST_AFTER = 220;
+/** The box's bar: 56 tall, the 48-point pill in it (YouTube Music's search toolbar). */
+const BOX_H = 56;
 
-/** The search box: what's searched, searched again on Enter; while it's focused, the
- * suggestions for what's typed under it (`shell::suggestions`). */
-function SearchBox({ query }: { query: string }) {
-  const t = useTheme();
+/** What's typed in the box, and what it's searched with. */
+function useBox(query: string) {
   const [text, setText] = useState(query);
   const [focused, setFocused] = useState(!query);
-  const recognizing = !!useRecognize()?.busy;
   const s = useSuggestions(text);
-  const c = t.color;
   // Asked for once typing pauses, and as the box is focused.
   useEffect(() => {
-    if (!focused) return;
+    if (!focused && query) return;
     const id = setTimeout(() => suggest(text), SUGGEST_AFTER);
     return () => clearTimeout(id);
-  }, [text, focused]);
-  // A link opens what it names (`Action::OpenLink`), and the box empties.
-  const openLink = () => {
+  }, [text, focused, query]);
+  const leave = () => {
     Keyboard.dismiss();
     setFocused(false);
+  };
+  // A link opens what it names (`Action::OpenLink`), and the box empties.
+  const openLink = () => {
+    leave();
     act({ type: 'OpenLink', text });
     setText('');
   };
@@ -213,113 +232,94 @@ function SearchBox({ query }: { query: string }) {
     if (s.link && q === text) return openLink();
     if (!q.trim()) return;
     setText(q);
-    Keyboard.dismiss();
-    setFocused(false);
+    leave();
     go({ kind: 'Search', id: q.trim() });
   };
-  const showing = focused && (s.terms.length > 0 || s.hits.length > 0 || !!s.link);
+  return { text, setText, focused, setFocused, s, search, openLink, leave };
+}
+type Box = ReturnType<typeof useBox>;
+
+/** The search box, where the top bar would be: a pill with the way back in it, and beside
+ * it Recognize song on a disc of its own (YouTube Music's sound search). */
+function SearchBox({ box, fresh }: { box: Box; fresh: boolean }) {
+  const t = useTheme();
+  const recognizing = !!useRecognize()?.busy;
+  const c = t.color;
   const canGoBack = useShell().canGoBack;
-  // The box stands where the top bar would, the way back at its start.
+  const fill = t.glass(t.tokens.preset.app.search_alpha ?? 0.1);
   return (
-    <View style={{ marginHorizontal: GUTTER - 4, height: TOP_H, justifyContent: 'center', zIndex: 10, elevation: showing ? 12 : 0 }}>
-      <TextInput
-        style={[
-          t.font('regular', 15),
-          {
-            paddingLeft: 46,
-            paddingRight: 46,
-            height: 44,
-            backgroundColor: t.glass(t.tokens.preset.app.search_alpha ?? 0.09),
-            color: c.text,
-            borderRadius: Math.max(t.tokens.preset.app.search_radius ?? t.tokens.radius.widget, 22),
-          },
-        ]}
-        autoFocus={!query}
-        placeholder={tr('nav-search-music')}
-        placeholderTextColor={c.textFaint}
-        selectionColor={c.accent}
-        value={text}
-        onChangeText={setText}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        onSubmitEditing={() => search(text)}
-        returnKeyType="search"
-      />
-      <View style={{ position: 'absolute', left: 5 }}>
+    <View style={{ height: BOX_H, flexDirection: 'row', alignItems: 'center', paddingLeft: GUTTER, paddingRight: 20 }}>
+      <View style={{ flex: 1, height: 48, borderRadius: 24, backgroundColor: fill, flexDirection: 'row', alignItems: 'center' }}>
         {canGoBack ? (
-          <IconButton glyph={I.CHEVRON_LEFT} size={20} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} />
+          <Pressable accessibilityRole="button" accessibilityLabel={tr('nav-back')} onPress={() => shell({ type: 'Back' })} style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+            <MIcon glyph={M.BACK} size={24} />
+          </Pressable>
         ) : (
-          <View style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon glyph={I.SEARCH} size={17} color={c.textDim} />
+          <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+            <MIcon glyph={M.SEARCH} size={24} />
           </View>
         )}
-      </View>
-      {/* Recognize song, at the box's end: in the accent while it listens, and a tap stops it. */}
-      <View style={{ position: 'absolute', right: 5 }}>
-        <IconButton glyph={I.HEADPHONES} size={16} label={tr(recognizing ? 'recognize-cancel' : 'recognize-overline')} color={recognizing ? c.accent : c.textDim} onPress={() => void toggleRecognize()} />
-      </View>
-      {showing ? (
-        <SuggestionList
-          s={s}
-          onTerm={search}
-          onLink={openLink}
-          onHit={(card) => {
-            Keyboard.dismiss();
-            setFocused(false);
-            act({ type: 'Open', target: card.target });
-          }}
+        <TextInput
+          style={[t.font('regular', 18), { flex: 1, height: 48, paddingVertical: 0, paddingLeft: 1, paddingRight: 0, color: c.text, lineHeight: undefined }]}
+          autoFocus={fresh}
+          placeholder={tr('ui-search-hint')}
+          autoCapitalize="none"
+          placeholderTextColor={c.textDim}
+          selectionColor={c.accent}
+          value={box.text}
+          onChangeText={box.setText}
+          onFocus={() => box.setFocused(true)}
+          onBlur={() => box.setFocused(false)}
+          onSubmitEditing={() => box.search(box.text)}
+          returnKeyType="search"
         />
-      ) : null}
+        {box.text ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={tr('nav-clear-search')} onPress={() => box.setText('')} style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
+            <MIcon glyph={M.CLOSE} size={24} />
+          </Pressable>
+        ) : (
+          <View style={{ width: 16 }} />
+        )}
+      </View>
+      {/* Recognize song: in the accent while it listens, and a tap stops it. */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={tr(recognizing ? 'recognize-cancel' : 'recognize-overline')}
+        onPress={() => void toggleRecognize()}
+        style={({ pressed }) => ({ width: 48, height: 48, borderRadius: 24, marginLeft: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: fill, opacity: pressed ? 0.6 : 1 })}
+      >
+        <MIcon glyph={M.EQUALIZER} size={24} color={recognizing ? c.accent : c.text} />
+      </Pressable>
     </View>
   );
 }
 
-/** The dropdown under the box: search terms, past searches first with their trash button,
- * then the songs, videos, artists and albums the words most likely mean (a song plays,
- * the rest open; a long press opens a hit's menu). */
 /** In place of suggestions, what picking the link in the box does (`shell::link_row`): its
  * song with its art once known, else what it leads to, with why its song isn't shown. A
  * long press on the song opens its menu, as a hit's does. */
 function LinkRow({ link, onPress }: { link: NonNullable<Suggestions['link']>; onPress(): void }) {
   const t = useTheme();
-  const itemRadius = t.tokens.preset.app?.search_look?.item_radius ?? 8;
   if ('card' in link) {
     const { card, line } = link;
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={card.title}
-        onPress={onPress}
-        onLongPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
-        style={({ pressed }) => ({ height: 56, borderRadius: itemRadius, backgroundColor: t.glass(pressed ? 0.12 : 0.08), flexDirection: 'row', alignItems: 'center' })}
-      >
-        <Cover thumbs={card.thumbs} side={40} radius={Math.min(6, t.tokens.radius.thumb)} style={{ marginLeft: 10 }} />
-        <View style={{ flex: 1, marginLeft: 12, marginRight: 12 }}>
-          <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: t.color.text }]}>
-            {card.title}
-          </Text>
-          <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>
-            {line}
-          </Text>
-        </View>
-      </Pressable>
-    );
+    return <HitRow card={card} line={line} onPress={onPress} />;
   }
-  const glyph = I[link.icon as keyof typeof I] ?? I.LINK;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={link.label}
       onPress={onPress}
-      style={({ pressed }) => ({ height: link.line ? 56 : 40, borderRadius: itemRadius, backgroundColor: t.glass(pressed ? 0.12 : 0.08), flexDirection: 'row', alignItems: 'center' })}
+      android_ripple={{ color: t.glass(0.1) }}
+      style={{ height: link.line ? 64 : 48, flexDirection: 'row', alignItems: 'center' }}
     >
-      <Icon glyph={glyph} size={15} color={t.color.textDim} style={{ width: 40, textAlign: 'center' }} />
-      <View style={{ flex: 1, marginLeft: 2, marginRight: 10 }}>
-        <Text numberOfLines={1} style={[t.font('semibold', 15), { color: t.color.text }]}>
+      <View style={{ width: 48, marginLeft: GUTTER, alignItems: 'center' }}>
+        <MIcon glyph={symbolFor(I[link.icon as keyof typeof I] ?? I.LINK) ?? M.LINK} size={24} />
+      </View>
+      <View style={{ flex: 1, marginLeft: 16, marginRight: GUTTER }}>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
           {link.label}
         </Text>
         {link.line ? (
-          <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>
+          <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
             {link.line}
           </Text>
         ) : null}
@@ -328,50 +328,114 @@ function LinkRow({ link, onPress }: { link: NonNullable<Suggestions['link']>; on
   );
 }
 
-function SuggestionList({ s, onTerm, onHit, onLink }: { s: Suggestions; onTerm(q: string): void; onHit(c: Card): void; onLink(): void }) {
+/** Something the words most likely mean: its cover where a term has its icon. */
+function HitRow({ card, line, onPress }: { card: Card; line: string; onPress(): void }) {
   const t = useTheme();
-  const { height } = useWindowDimensions();
-  const look = t.tokens.preset.app?.search_look ?? {};
-  const radius = Math.min(40, Math.max(0, look.drop_radius ?? 14));
-  const itemRadius = look.item_radius ?? 8;
-  const row = (pressed: boolean) => ({ borderRadius: itemRadius, backgroundColor: pressed ? t.glass(0.08) : 'transparent', flexDirection: 'row' as const, alignItems: 'center' as const });
   return (
-    <View style={{ position: 'absolute', top: TOP_H - 2, left: 0, right: 0, borderRadius: radius, backgroundColor: t.color.menuSolid, padding: 6, elevation: 12, maxHeight: Math.max(160, height * 0.5) }}>
-      <ScrollView keyboardShouldPersistTaps="handled">
-        {s.link ? <LinkRow link={s.link} onPress={onLink} /> : null}
-        {s.terms.map((term) => (
-          <Pressable key={term.text} accessibilityRole="button" accessibilityLabel={term.text} onPress={() => onTerm(term.text)} style={({ pressed }) => [row(pressed), { height: 40 }]}>
-            <Icon glyph={term.forget ? I.HISTORY : I.SEARCH} size={15} color={t.color.textDim} style={{ width: 40, textAlign: 'center' }} />
-            <Text numberOfLines={1} style={{ flex: 1, marginLeft: 2 }}>
-              <Text style={[t.font('semibold', 15), { color: t.color.text }]}>{term.text.slice(0, term.bold)}</Text>
-              <Text style={[t.font('regular', 15), { color: t.color.textDim }]}>{term.text.slice(term.bold)}</Text>
-            </Text>
-            {/* A past search can be removed from the account's history. */}
-            {term.forget ? <IconButton glyph={I.TRASH_2} size={15} label={tr('nav-remove-recent-search')} color={t.color.textDim} onPress={() => act({ type: 'ForgetSearch', token: term.forget })} /> : null}
-          </Pressable>
-        ))}
-        {s.terms.length && s.hits.length ? <View style={{ height: 1, marginHorizontal: 12, marginVertical: 4, backgroundColor: t.glass(0.08) }} /> : null}
-        {s.hits.map(({ card, line }, i) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={card.title}
+      onPress={onPress}
+      onLongPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      delayLongPress={400}
+      android_ripple={{ color: t.glass(0.1) }}
+      style={{ height: 64, flexDirection: 'row', alignItems: 'center' }}
+    >
+      <Cover thumbs={card.thumbs} side={48} radius={card.round ? 24 : t.tokens.radius.thumb} style={{ marginLeft: GUTTER }} />
+      <View style={{ flex: 1, marginLeft: 16, marginRight: GUTTER }}>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
+          {card.title}
+        </Text>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
+          {line}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/** Under the box, down the page: search terms (past searches first, with the clock; held,
+ * one can be removed), each with an arrow that puts it in the box to be changed, then the
+ * songs, videos, artists and albums the words most likely mean (a song plays, the rest
+ * open; a long press opens a hit's menu). */
+function Suggested({ box }: { box: Box }) {
+  const t = useTheme();
+  const s = box.s;
+  return (
+    <View style={{ marginHorizontal: -GUTTER }}>
+      {s.link ? <LinkRow link={s.link} onPress={box.openLink} /> : null}
+      {s.terms.map((term) => (
+        <Pressable
+          key={term.text}
+          accessibilityRole="button"
+          accessibilityLabel={term.text}
+          onPress={() => box.search(term.text)}
+          onLongPress={
+            term.forget
+              ? (e) => openItems([{ glyph: 'TRASH_2', label: tr('nav-remove-recent-search'), act: { type: 'ForgetSearch', token: term.forget } }], e.nativeEvent.pageX, e.nativeEvent.pageY, { title: term.text, sub: '' })
+              : undefined
+          }
+          delayLongPress={400}
+          android_ripple={{ color: t.glass(0.1) }}
+          style={{ height: 48, flexDirection: 'row', alignItems: 'center' }}
+        >
+          <View style={{ width: 48, marginLeft: GUTTER, alignItems: 'center' }}>
+            <MIcon glyph={term.forget ? M.HISTORY : M.SEARCH} size={26} />
+          </View>
+          <Text numberOfLines={1} style={[t.font('regular', 14), { flex: 1, marginLeft: 16, color: t.color.text }]}>
+            {term.text}
+          </Text>
           <Pressable
-            key={i}
             accessibilityRole="button"
-            accessibilityLabel={card.title}
-            onPress={() => onHit(card)}
-            onLongPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
-            style={({ pressed }) => [row(pressed), { height: 56 }]}
+            accessibilityLabel={`${tr('ui-edit')}: ${term.text}`}
+            onPress={() => box.setText(term.text)}
+            style={({ pressed }) => ({ width: 44, height: 48, marginRight: 2, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
           >
-            <Cover thumbs={card.thumbs} side={40} radius={card.round ? 20 : Math.min(6, t.tokens.radius.thumb)} style={{ marginLeft: 10 }} />
-            <View style={{ flex: 1, marginLeft: 12, marginRight: 12 }}>
-              <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: t.color.text }]}>
-                {card.title}
-              </Text>
-              <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>
-                {line}
+            <MIcon glyph={M.NORTH_WEST} size={22} />
+          </Pressable>
+        </Pressable>
+      ))}
+      {s.hits.map(({ card, line }, i) => (
+        <HitRow
+          key={i}
+          card={card}
+          line={line}
+          onPress={() => {
+            box.leave();
+            act({ type: 'Open', target: card.target });
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** What there is to explore, two tiles across (YouTube Music's, under the past searches):
+ * each opens its part of Explore. */
+function Tiles() {
+  const t = useTheme();
+  const room = useRoom();
+  const w = Math.floor((room - 16) / 2);
+  const tiles: [ExplorePart, string, string][] = [
+    ['New', M.NEW_RELEASES, tr('ui-new-releases')],
+    ['Charts', M.TRENDING, tr('nav-charts')],
+    ['Moods', M.MOOD, tr('nav-mood-genres')],
+    ['Top', M.MUSIC_NOTE, tr('nav-top-songs')],
+  ];
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 16, marginTop: 40 }}>
+      {tiles.map(([part, glyph, label]) => (
+        <Pressable key={part} accessibilityRole="button" accessibilityLabel={label} onPress={() => openExplore(part)}>
+          {({ pressed }) => (
+            <View style={{ width: w, height: 106, borderRadius: 16, backgroundColor: t.glass(pressed ? 0.16 : 0.1), justifyContent: 'space-between', paddingLeft: 16, paddingRight: 12, paddingTop: 15, paddingBottom: 16 }}>
+              <MIcon glyph={glyph} size={20} style={{ marginLeft: -1 }} />
+              <Text numberOfLines={2} style={[t.font('bold', 16), { color: t.color.text, lineHeight: 20 }]}>
+                {label}
               </Text>
             </View>
-          </Pressable>
-        ))}
-      </ScrollView>
+          )}
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -386,7 +450,7 @@ function ScopeTabs({ shown }: { shown: SearchScope }) {
     ['Uploads', tr('nav-uploads')],
   ];
   return (
-    <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 6 }}>
+    <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 8 }}>
       {tabs.map(([scope, label]) => (
         <Chip key={scope} label={label} selected={scope === shown} onPress={() => act({ type: 'SearchScope', scope })} />
       ))}
@@ -395,21 +459,26 @@ function ScopeTabs({ shown }: { shown: SearchScope }) {
 }
 
 export function Search({ query }: { query: string }) {
-  const t = useTheme();
   const view = useContent<Results | All>({ kind: 'Search', id: query });
   const p = usePlayer();
   const card = useCardWidth();
   const pick = useTransferPick();
+  const box = useBox(query);
   const data = view.data;
   if (data && 'all' in data) return <ShowAll a={data} pick={pick} />;
   const r = data as Results | null;
+  // What's typed is being changed: the page is the suggestions for it, as YouTube Music's.
+  const suggesting = !query || (box.focused && box.text !== query);
   return (
     <View style={{ flex: 1 }}>
       {pick ? <PickBanner b={pick} /> : null}
-      <SearchBox query={query} />
-      {/* Nothing searched for yet: what there is to explore, as YouTube Music's tab has. */}
-      {!query ? (
-        <Explore />
+      <SearchBox box={box} fresh={!query} />
+      {suggesting ? (
+        <PageScroll>
+          <Suggested box={box} />
+          {/* Nothing typed: under the past searches, what there is to explore. */}
+          {box.text ? null : <Tiles />}
+        </PageScroll>
       ) : (
         <PageScroll>
           {view.state.signedIn ? <ScopeTabs shown={view.state.scope ?? 'Everywhere'} /> : null}
@@ -419,34 +488,26 @@ export function Search({ query }: { query: string }) {
             <PageTitle text={r.emptyTitle} />
           ) : (
             <>
-              <View style={{ height: 8 }} />
               {r.top ? (
                 <ArriveGroup>
                   <Heading text={tr('nav-top-result')} />
-                  <View style={{ height: 8 }} />
                   <TopResult card={r.top} pick={!!pick} />
                 </ArriveGroup>
               ) : null}
               {r.songs.length ? (
                 <>
-                  <View style={{ height: 26 }} />
-                  <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center' }}>
-                    <Text style={[t.font('bold', 24), { color: t.color.text, marginRight: 12 }]}>{tr('nav-songs')}</Text>
-                    <Pill label={tr('ui-play')} glyph={I.PLAY} primary onPress={() => act({ type: 'PlayFound', tracks: r.allSongs, index: 0 })} />
-                    <View style={{ flex: 1 }} />
-                    {r.songsShowAll ? <Pill label={tr('nav-show-all')} onPress={() => act({ type: 'SearchAll', section: 'Songs' })} /> : null}
-                  </View>
                   <View style={{ height: 8 }} />
+                  <ShelfHeader title={tr('nav-songs')} action={{ label: tr('ui-play-all'), onPress: () => act({ type: 'PlayFound', tracks: r.allSongs, index: 0 }) }} />
                   <Rows tracks={r.songs} onPress={(i) => searchPlay(p, r.songs[i], !!pick)} />
+                  {r.songsShowAll ? <More onPress={() => act({ type: 'SearchAll', section: 'Songs' })} /> : null}
                 </>
               ) : null}
               <CardsShelf title={tr('nav-artists')} cards={r.artists} />
               <CardsShelf title={tr('nav-albums')} cards={r.albums} />
               {r.videos.length || r.videosShowAll ? (
                 <>
-                  <View style={{ height: 26 }} />
+                  <View style={{ height: 8 }} />
                   <Heading text={tr('nav-videos')} showAll={r.videosShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Videos' })} />
-                  <View style={{ height: 10 }} />
                   {r.videos.map((v) => (
                     <SongRow key={v.id} track={v} onPress={() => searchPlay(p, v, !!pick)} />
                   ))}
@@ -454,9 +515,8 @@ export function Search({ query }: { query: string }) {
               ) : null}
               {r.moreSongs.length ? (
                 <>
-                  <View style={{ height: 26 }} />
+                  <View style={{ height: 8 }} />
                   <Heading text={tr('nav-more-songs')} showAll={r.moreSongsShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Songs' })} />
-                  <View style={{ height: 10 }} />
                   <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(p, r.moreSongs[i], !!pick)} />
                 </>
               ) : null}
@@ -465,9 +525,8 @@ export function Search({ query }: { query: string }) {
               <CardsShelf title={tr('nav-podcasts')} cards={r.podcasts} />
               {r.episodes.length ? (
                 <>
-                  <View style={{ height: 26 }} />
+                  <View style={{ height: 8 }} />
                   <Heading text={tr('nav-episodes')} />
-                  <View style={{ height: 10 }} />
                   {r.episodes.map((e) => (
                     <SongRow key={e.id} track={e} onPress={() => act({ type: 'Play', tracks: [e], index: 0 })} />
                   ))}
