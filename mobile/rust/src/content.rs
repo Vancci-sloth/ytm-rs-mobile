@@ -110,6 +110,8 @@ enum Dialog {
     ConfirmClearCache,
     /// Delete one of your playlists, asked first (`Dialog::ConfirmDelete`).
     ConfirmDelete { id: String, title: String },
+    /// Delete an upload from your library, asked first (`Dialog::ConfirmDeleteUpload`).
+    ConfirmDeleteUpload { entity: String, title: String },
     /// A song's length and credits (`Dialog::SongInfo`).
     SongInfo { track: Track, credits: SongCredits },
 }
@@ -605,6 +607,11 @@ impl Content {
                     "ok": crate::tr!("settings-clear"), "name": crate::tr!("settings-clear-cache"), "act": { "type": "ClearCache" },
                 })
             }
+            Some(Dialog::ConfirmDeleteUpload { title, .. }) => json!({
+                "kind": "Confirm", "title": crate::tr!("dialog-delete-upload-title"),
+                "body": crate::tr!("dialog-delete-upload-body", title = title.as_str()),
+                "ok": crate::tr!("ui-delete"), "name": crate::tr!("dialog-delete-upload"), "act": { "type": "DeleteUploadConfirmed" },
+            }),
             Some(Dialog::ConfirmDelete { title, .. }) => json!({
                 "kind": "Confirm", "title": crate::tr!("dialog-delete-playlist-title"),
                 "body": crate::tr!("dialog-delete-playlist-body", title = title.as_str()),
@@ -1569,6 +1576,10 @@ impl Content {
                 self.history = Some(h);
                 self.loading = false;
             }
+            Resp::UploadDeleted(t) => {
+                self.uploads = Some(t);
+                self.toast(crate::tr!("status-upload-deleted"));
+            }
             Resp::Uploads(t) => {
                 self.uploads = Some(t);
                 if self.page == Page::Library(LibTab::Uploads) {
@@ -2084,6 +2095,17 @@ impl Content {
                     self.dialog = Some(Dialog::ConfirmDelete { id, title: o.c.title.clone() });
                 }
             }
+            "DeleteUpload" => {
+                let t: Track = of(&v, "track")?;
+                if let Some(entity) = crate::ytm::upload_entity(&t.id) {
+                    self.dialog = Some(Dialog::ConfirmDeleteUpload { entity, title: t.title });
+                }
+            }
+            "DeleteUploadConfirmed" => {
+                if let Some(Dialog::ConfirmDeleteUpload { entity, title }) = self.dialog.take() {
+                    self.backend.request(Req::DeleteUpload { entity, title });
+                }
+            }
             "DeleteConfirmed" => {
                 if let Some(Dialog::ConfirmDelete { id, .. }) = self.dialog.take() {
                     out.go = self.delete_soon(id);
@@ -2337,6 +2359,10 @@ impl Content {
         }
         if crate::jam::is_video_id(&t.id) {
             items.push(item(Some("MUSIC"), crate::tr!("ui-song-info"), json!({ "type": "SongInfo", "track": t })));
+        }
+        if crate::ytm::upload_entity(&t.id).is_some() {
+            items.push(divider());
+            items.push(item(Some("TRASH_2"), crate::tr!("dialog-delete-upload"), json!({ "type": "DeleteUpload", "track": t })));
         }
         Value::Array(items)
     }

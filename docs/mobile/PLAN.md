@@ -107,7 +107,8 @@ mobile/
    (`mobile/rust/src/content/queue.rs`): Playing from, the Autoplay check, and a queued
    song's menu with Play next and Remove from queue, its Undo putting it back. A song
    menu's Remove from playlist, on a row of your own playlist or a queued song played
-   from one, its Undo putting the row back before YouTube Music is told. Now playing's Related
+   from one, its Undo putting the row back before YouTube Music is told. An upload's
+   menu ends with Delete upload, asked first. Now playing's Related
    panel came later (`mobile/rust/src/content/related.rs`, `mobile/app/ui/Related.tsx`):
    the song's similar songs as rows, its playlists and artists as cards)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.
