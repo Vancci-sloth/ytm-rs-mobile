@@ -41,7 +41,8 @@ export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playi
 
   const box = radius * 2;
   const glyphBox = 24;
-  const at = { position: 'absolute' as const, left: radius - glyphBox / 2, top: radius - glyphBox / 2, width: glyphBox, height: glyphBox };
+  // The glyph is drawn for the bar's disc (23) and grows with a bigger one.
+  const at = { position: 'absolute' as const, left: radius - glyphBox / 2, top: radius - glyphBox / 2, width: glyphBox, height: glyphBox, transform: [{ scale: radius / 23 }] };
   return (
     <Pressable
       accessibilityRole="button"
@@ -53,7 +54,7 @@ export function PlayButton({ playing, buffering, onPress, radius = 23 }: { playi
     >
       <Animated.View style={{ width: box, height: box, borderRadius: radius, backgroundColor: fill, transform: [{ scale: press }] }}>
         {buffering ? (
-          <Animated.View style={[at, { transform: [{ rotate: s.rotate }] }]}>
+          <Animated.View style={[at, { transform: [{ scale: radius / 23 }, { rotate: s.rotate }] }]}>
             <Arc color={glyph} box={glyphBox} />
           </Animated.View>
         ) : null}

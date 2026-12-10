@@ -97,6 +97,27 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
   );
 }
 
+/** A glyph button of the player's: `size` points in a `size + 16` square, dimmed as it's
+ * pressed, with the theme's icon scale; `dot`: the accent's dot under one that's on. */
+export function GlyphButton({ glyph, size, label, onPress, color, dot }: { glyph: string; size: number; label: string; onPress(e: GestureResponderEvent): void; color?: string; dot?: boolean }) {
+  const t = useTheme();
+  const side = size + 16;
+  const chrome = t.tokens.preset.chrome ?? {};
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={dot == null ? undefined : { selected: dot }}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => ({ width: side, height: side, alignItems: 'center', justifyContent: 'center', opacity: (chrome.icon_alpha ?? 1) * (pressed ? 0.6 : 1) })}
+    >
+      <Icon glyph={glyph} size={size * (chrome.icon_scale ?? 1)} color={color} />
+      {dot ? <View style={{ position: 'absolute', bottom: 0, width: 4, height: 4, borderRadius: 2, backgroundColor: t.color.accent }} /> : null}
+    </Pressable>
+  );
+}
+
 /** An icon in a 34-point circle that lights up as it's pressed (`icon_button`). */
 export function IconButton({ glyph, size, label, onPress, disabled, color }: { glyph: string; size: number; label: string; onPress(e: GestureResponderEvent): void; disabled?: boolean; color?: string }) {
   const t = useTheme();

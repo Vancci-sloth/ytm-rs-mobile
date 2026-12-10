@@ -1,81 +1,105 @@
-// Now playing (§3), as a phone shows it: the whole screen, sliding up behind the player
-// bar, always dark. The stacked layout a portrait window gets on the desktop
-// (`nowplaying::portrait_panel`): the artwork alone in the middle, or above a panel (Up
-// next) that comes up from below as the cover glides up and shrinks. A chip picks the
-// panel; the one showing, picked again, leaves the artwork alone. Swiping down closes it.
+// Now playing (§3), as a phone shows it: the whole screen, sliding up over the player
+// bar, always dark. Laid out as YouTube Music's own app has it: the artwork big, the
+// title and who it's by under it at the left with the heart, a row of the song's
+// actions, the seek line with its times, the transport, and at the bottom the tabs of
+// its panel (Up next, Lyrics, Related, Comments). A tab picked brings the panel up from
+// below as the cover glides up and shrinks beside its title; the one showing, picked
+// again, takes it back down. Swiping down does too, and then closes Now playing.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core,
-// with the Song/Video switch under the header.
+// with the Song/Video switch in the header.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, usePlayer, usePlayingFrom, useShell, type NpTab, type Track } from '../core';
+import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
 import { ForceDark, useTheme } from '../theme';
 import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
-import { BAR_H } from './Bar';
+import { useHeldSeek } from './Bar';
 import { CommentsPanel } from './Comments';
 import { Fullbleed } from './Fullbleed';
-import { IconButton } from './controls';
+import { GlyphButton, IconButton } from './controls';
 import { Cover } from './Cover';
-import { I, Icon } from './icon';
+import { glyphOf, I, Icon } from './icon';
 import { openItems, openMenu } from './Menu';
+import { PlayButton } from './PlayButton';
 import { openPlayOn } from './PlayOn';
+import { DislikeButton, Heart, RED } from './Rating';
 import { RelatedPanel } from './Related';
 import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
+import { ROOMY, SeekLine } from './SeekLine';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
-import { fmtTime } from './time';
+import { fmtEnd, fmtTime } from './time';
 
-/** Padding round the sheet's content, x and y (`np:88`). */
-const PAD = [32, 20];
-const HEADER = 44;
-/** How far the panel slides as it fades, points (`np:671`). */
-const SLIDE = 72;
-/** What a phone leaves the panel under a stacked cover: the desktop keeps it 600 points
- * at least, which on a phone leaves a cover 100 points wide. A share of the height does
- * what those 600 points do in a window just tall enough to stack. */
-const PANEL_SHARE = 0.55;
+/** Room at the sheet's sides, and at a video's: it's wider than the cover. */
+const PADX = 24;
+const VIDEO_PADX = 12;
+const HEADER = 48;
+/** The cover's side beside its title, over a panel. */
+const SMALL = 56;
+/** Under the cover: the actions' row, the seek line with its times, the transport and
+ * the panel's tabs with their handle. */
+const ACTIONS_H = 36;
+const TIMES_H = 18;
+const TRANSPORT_H = 72;
+const HANDLE_H = 14;
+export const TABS_H = 54;
+/** How far the panel's content rises as it fades in, points. */
+const SLIDE = 24;
 
-type Box = { x: number; y: number; w: number; h: number };
-type Geometry = { cx: number; cy: number; side: number; titleY: number };
+/** Where everything stands with the cover alone (`a`) and over a panel (`b`). */
+type Places = {
+  textH: number;
+  /** The cover: its side alone, and where its top left corner and its scale go. */
+  side: number;
+  cover: { a: [number, number]; b: [number, number]; scale: number };
+  /** The video in the cover's place: its box, and where its top goes. */
+  video: { x: number; w: number; h: number; a: number; b: number };
+  title: { w: number; a: [number, number]; b: [number, number] };
+  actions: [number, number];
+  controls: [number, number];
+  tabs: [number, number];
+  panelH: number;
+};
 
-/** Where the cover and its title stand at `glide` (0: alone, 1: above the panel). */
-function layout(content: Box, look: any, glide: number): Geometry & { panelTop: number; big: number } {
+function places(width: number, height: number, insets: Insets, look: any, video: boolean): Places {
   const np = look.now_playing ?? {};
-  const cs = look.cover ?? {};
   const titlePx = np.title_px ?? 24;
   const artistPx = np.artist_px ?? 16;
-  const size = cs.size ?? 1;
-  const maxPx = cs.max_px ?? Infinity;
-  // The artwork alone, in the middle (`col_art`, `art_side`).
-  const aloneW = Math.min(content.w, 0.9 * content.h);
-  const alone: Box = { x: content.x + (content.w - aloneW) / 2, y: content.y, w: aloneW, h: content.h };
-  const sideAlone = Math.min(Math.max(Math.min(alone.w * 0.82 * Math.min(1.35, Math.max(0.5, size)), alone.h - 110), 160), maxPx);
-  // Stacked over the panel (`portrait_panel`).
-  const textH = 22 + titlePx * 1.4 + artistPx * 1.3;
-  const topPad = Math.min(48, Math.max(16, content.h * 0.03));
-  const column = Math.min(content.h * 0.48, content.h - content.h * PANEL_SHARE);
-  const maxH = Math.max(column - topPad - textH - 16, 100);
-  const cap = Math.min(content.w * 0.82, maxH, maxPx);
-  const desired = Math.min(content.w * 0.76, maxH) * Math.min(1.3, Math.max(0.65, size));
-  const sidePanel = Math.max(Math.min(desired, cap), Math.min(140, cap));
-  const panel: Box = { x: content.x, y: content.y + topPad, w: content.w, h: sidePanel + textH };
-  const lerp = (a: number, b: number) => a + (b - a) * glide;
-  const col: Box = { x: lerp(alone.x, panel.x), y: lerp(alone.y, panel.y), w: lerp(alone.w, panel.w), h: lerp(alone.h, panel.h) };
-  const side = lerp(sideAlone, sidePanel);
-  // `cover_column`: lower in a tall column while it's alone.
-  const cy = col.y + side / 2 + Math.max(col.h - side - 110, 0) * 0.35 * (1 - glide);
-  const bottom = cy + side / 2;
-  const titleY = Math.min(bottom, col.y + col.h - titlePx - artistPx - 24) + 22;
+  const textH = Math.round(titlePx * 1.3 + artistPx * 1.35);
+  const w = width - 2 * PADX;
+  const y0 = insets.top + 6 + HEADER + 10;
+  const bottom = height - insets.bottom;
+  const seekH = 2 * ROOMY + 4 + TIMES_H;
+  const controlsH = seekH + 4 + TRANSPORT_H;
+  // Alone: what's under the cover takes its room first, and the cover the rest.
+  const under = 18 + textH + 16 + ACTIONS_H + 12 + controlsH + 10 + TABS_H;
+  const room = bottom - y0 - under;
+  const side = Math.max(120, Math.min(w, room, look.cover?.max_px ?? Infinity));
+  const top = y0 + Math.max(0, room - side) * 0.4;
+  const aTitle = top + side + 18;
+  const aActions = aTitle + textH + 16;
+  const aControls = aActions + ACTIONS_H + 12;
+  // A video: 16:9 in the middle of the cover's square, and at the top over a panel.
+  const vw = width - 2 * VIDEO_PADX;
+  const vh = (vw * 9) / 16;
+  // Over a panel: the cover small beside its title; a video keeps its size, the title under it.
+  const bTitle: [number, number] = video ? [PADX, y0 + vh + 14] : [PADX + SMALL + 14, y0 + (SMALL - textH) / 2];
+  const bControls = video ? bTitle[1] + textH + 8 : y0 + SMALL + 10;
+  const bTabs = bControls + controlsH + 6;
   return {
-    cx: col.x + col.w / 2,
-    cy,
+    textH,
     side,
-    titleY,
-    panelTop: Math.min(panel.y + panel.h + 12, content.y + content.h),
-    big: Math.max(sideAlone, sidePanel),
+    cover: { a: [PADX + (w - side) / 2, top], b: [PADX, y0], scale: SMALL / side },
+    video: { x: VIDEO_PADX, w: vw, h: vh, a: top + (side - vh) / 2, b: y0 },
+    // The heart keeps its place at the title's right, so the title is as wide either way.
+    title: { w: w - (video ? 52 : SMALL + 14), a: [PADX, aTitle], b: bTitle },
+    actions: [aActions, bTitle[1] + textH + 16],
+    controls: [aControls, bControls],
+    tabs: [bottom - TABS_H, bTabs],
+    panelH: height - bTabs,
   };
 }
 
@@ -102,6 +126,21 @@ function Chip({ label, on, disabled, onPress }: { label: string; on: boolean; di
   );
 }
 
+/** A round button of the header's. */
+function HeaderButton({ glyph, size, label, color, onPress }: { glyph: string; size: number; label: string; color?: string; onPress(x: number, y: number): void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      hitSlop={6}
+      style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? 'rgba(255,255,255,0.12)' : 'transparent' })}
+    >
+      <Icon glyph={glyph} size={size} color={color} />
+    </Pressable>
+  );
+}
+
 /** "Play on" (the player bar's button on the desktop): the speakers' kind, its name saying
  * which, lit while the music goes (or is on its way) to them. Opens the menu under it. */
 function PlayOnButton({ on }: { on: { glyph: string; lit: boolean; label: string } }) {
@@ -109,23 +148,126 @@ function PlayOnButton({ on }: { on: { glyph: string; lit: boolean; label: string
   const ref = useRef<ComponentRef<typeof View>>(null);
   const open = () => ref.current?.measureInWindow((x, y, w, h) => openPlayOn(x, y, w, h));
   return (
-    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={on.label} onPress={open} hitSlop={8} style={{ width: 38, height: 38, marginLeft: 6, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon glyph={on.glyph} size={19} color={on.lit ? t.color.accent : undefined} />
+    <View ref={ref} collapsable={false}>
+      <HeaderButton glyph={on.glyph} size={21} label={on.label} color={on.lit ? t.color.accent : undefined} onPress={open} />
+    </View>
+  );
+}
+
+/** Song or Video in the header's middle, as YouTube Music's own apps have it: one
+ * switch of two halves. The choice is this play's only. */
+function SongVideoSwitch({ picked }: { picked: boolean }) {
+  const t = useTheme();
+  const pick = (video: boolean) => video !== picked && player({ type: 'SongVideo', video });
+  const half = (label: string, video: boolean) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: video === picked }}
+      onPress={() => pick(video)}
+      style={{ height: 30, paddingHorizontal: 14, borderRadius: 15, justifyContent: 'center', backgroundColor: video === picked ? '#f2f0f5' : 'transparent' }}
+    >
+      <Text style={[t.font('semibold', 13), { color: video === picked ? '#0f0f0f' : '#f2f0f5' }]}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ flexDirection: 'row', padding: 3, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.1)' }}>
+      {half(tr('ui-song'), false)}
+      {half(tr('ui-video'), true)}
+    </View>
+  );
+}
+
+/** What the song's actions row shows of its menu, in this order (the rest is under ⋮). */
+const ACTIONS = ['AddToPlaylist', 'SaveToLibrary', 'Download', 'DeleteDownload', 'Radio', 'Share'];
+
+function ActionPill({ glyph, label, children, onPress }: { glyph?: string | null; label: string; children?: ReactNode; onPress(): void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => ({ height: ACTIONS_H, borderRadius: ACTIONS_H / 2, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', backgroundColor: `rgba(255,255,255,${pressed ? 0.18 : 0.1})` })}
+    >
+      {children ?? <Icon glyph={glyph ?? I.LINK} size={16} color="#f2f0f5" />}
+      <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: '#f2f0f5', marginLeft: 8 }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
 
-/** The Song/Video switch's row, under the header (`song_video_switch`). */
-const SWITCH_H = 48;
-
-/** Song or Video, as YouTube Music's own apps have it: the choice is this play's only. */
-function SongVideoSwitch({ picked }: { picked: boolean }) {
-  const pick = (video: boolean) => video !== picked && player({ type: 'SongVideo', video });
+/** The song's actions under its title, as YouTube Music's row of them: what its menu
+ * would do, a tap away. They scroll sideways. */
+function Actions({ track, onScroll }: { track: Track; onScroll(): void }) {
+  const ratings = useRatings();
+  const items = useMenu({ track }, track.id);
+  const byType = new Map<string, MenuItem & { act: { type?: string } }>();
+  for (const it of items) if (!it.divider) byType.set((it.act as { type?: string }).type ?? '', it as MenuItem & { act: { type?: string } });
+  const heard = ratings?.heard?.track.id === track.id ? ratings.heard : null;
   return (
-    <View style={{ flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', height: SWITCH_H }}>
-      <Chip label={tr('ui-song')} on={!picked} onPress={() => pick(false)} />
-      <Chip label={tr('ui-video')} on={picked} onPress={() => pick(true)} />
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} onScrollBeginDrag={onScroll} contentContainerStyle={{ paddingHorizontal: PADX, gap: 8 }}>
+      {ACTIONS.map((type) => {
+        const it = byType.get(type);
+        return it && !it.divider ? <ActionPill key={type} glyph={glyphOf(it.glyph)} label={it.label} onPress={() => act(it.act)} /> : null;
+      })}
+      {/* Disliking it, with the player's button on (Settings › Ratings). */}
+      {ratings?.player && ratings.signedIn && heard ? (
+        <View style={{ width: ACTIONS_H, height: ACTIONS_H, borderRadius: ACTIONS_H / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' }}>
+          <DislikeButton disliked={heard.disliked} size={17} hit={ACTIONS_H} onPress={() => act(heard.disliked ? { type: 'RemoveDislike', id: track.id } : { type: 'Dislike', track })} />
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+/** The seek line with the time each side under it, and the transport: shuffle, previous,
+ * play, next, repeat, across the sheet. */
+function Controls({ onTake }: { onTake(): void }) {
+  const t = useTheme();
+  const state = usePlayer();
+  const frame = useShell();
+  const p = usePosition(!!state?.playing || frame.npOpen);
+  const [shownPos, hold] = useHeldSeek(p.pos);
+  const chrome = t.tokens.preset.chrome ?? {};
+  const seek = (secs: number) => {
+    hold(secs);
+    player({ type: 'Seek', ms: Math.round(secs * 1000) });
+  };
+  const timeStyle = [t.font(chrome.time_weight ?? 'regular', 12.5), { color: t.color.textDim, opacity: chrome.time_alpha ?? 1 }];
+  const toggleLeft = () => shell({ type: 'ToggleTimeLeft' });
+  return (
+    <View>
+      <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} />
+      <View style={{ height: TIMES_H, marginTop: -6, flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={timeStyle} onPress={toggleLeft}>
+          {fmtTime(shownPos)}
+        </Text>
+        <Text style={timeStyle} onPress={toggleLeft}>
+          {fmtEnd(shownPos, p.total, frame.timeLeft)}
+        </Text>
+      </View>
+      <View style={{ height: TRANSPORT_H, marginTop: 10, marginHorizontal: -8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <GlyphButton glyph={I.SHUFFLE} size={22} label={tr('ui-shuffle')} dot={!!state?.shuffled} onPress={() => player({ type: 'ToggleShuffle' })} />
+        <GlyphButton glyph={I.SKIP_BACK} size={30} label={tr('ui-previous')} onPress={() => player({ type: 'Prev' })} />
+        <PlayButton radius={TRANSPORT_H / 2} playing={!!state?.playing} buffering={!!state?.buffering} onPress={() => player({ type: 'Toggle' })} />
+        <GlyphButton glyph={I.SKIP_FORWARD} size={30} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />
+        <GlyphButton glyph={state?.repeat === 'one' ? I.REPEAT_1 : I.REPEAT} size={22} label={tr('ui-repeat')} dot={!!state && state.repeat !== 'off'} onPress={() => player({ type: 'Repeat' })} />
+      </View>
     </View>
+  );
+}
+
+/** One of the panel's tabs: its name, lit with a line under it while it's the one up. */
+function Tab({ label, on, disabled, onPress }: { label: string; on: boolean; disabled?: boolean; onPress(): void }) {
+  const t = useTheme();
+  return (
+    <Pressable accessibilityRole="tab" accessibilityState={{ selected: on, disabled }} disabled={disabled} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }} style={{ height: TABS_H - HANDLE_H, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1 }}>
+      <Text numberOfLines={1} style={[t.font('semibold', 14), { color: on ? '#ffffff' : t.color.textDim }]}>
+        {label}
+      </Text>
+      <View style={{ position: 'absolute', bottom: 4, width: 20, height: 3, borderRadius: 1.5, backgroundColor: on ? '#ffffff' : 'transparent' }} />
+    </Pressable>
   );
 }
 
@@ -335,24 +477,6 @@ function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
   );
 }
 
-/** The stage the video gets in `content` (`video_stage`): with a panel (Up next,
- * Comments) it's under the video, which keeps the rest; the title's 64 points under it. */
-function videoStage(content: Box, side: boolean) {
-  const stageH = content.h - (side ? content.h * 0.45 : 0);
-  const scale = Math.min(content.w / 16, Math.max(stageH - 64, 120) / 9);
-  const w = 16 * scale;
-  const h = 9 * scale;
-  // In the middle of what's left over, with the title under it.
-  const y = content.y + Math.max((stageH - 64 - h) / 2, 0);
-  return { x: content.x + (content.w - w) / 2, y, w, h, bottom: content.y + stageH };
-}
-
-function videoPanelTop(content: Box, side: boolean) {
-  return videoStage(content, side).bottom + 8;
-}
-
-/** The music video in the artwork's place: its thumbnail until the core's picture is up,
- * a tap playing or pausing it, the title under it. */
 /** A round button over a corner of the video (`corner_button`). */
 function CornerButton({ glyph, label, style, onPress }: { glyph: string; label: string; style: { top?: number; bottom?: number; right: number }; onPress(): void }) {
   const t = useTheme();
@@ -363,62 +487,46 @@ function CornerButton({ glyph, label, style, onPress }: { glyph: string; label: 
   );
 }
 
-function VideoStage({ track, content, side, playing, onTap, tapped }: { track: Track; content: Box; side: boolean; playing: boolean; onTap(): void; tapped: Animated.Value }) {
+/** The disc that shows a moment over the cover or the video as a tap plays or pauses it. */
+function TapDisc({ playing, tapped }: { playing: boolean; tapped: Animated.Value }) {
   const t = useTheme();
-  const out = useVideoOut();
-  const look = t.tokens.preset;
-  const np = look.now_playing ?? {};
-  const v = videoStage(content, side);
-  const cover = look.cover ?? {};
-  const radius = Math.min(255, Math.max(0, np.video_radius ?? (cover.radius_pct != null ? cover.radius_pct * v.h : (cover.radius ?? 3))));
-  const titlePx = Math.min(np.title_px ?? 24, 22);
-  const artistPx = Math.min(np.artist_px ?? 16, 15);
-  const align = np.title_align === 'left' ? 'flex-start' : np.title_align === 'right' ? 'flex-end' : 'center';
-  const showTitle = np.show_title ?? true;
   return (
-    <>
-      <Pressable
-        {...tap(onTap)}
-        accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')}
-        style={{ position: 'absolute', left: v.x, top: v.y, width: v.w, height: v.h, borderRadius: radius, overflow: 'hidden', backgroundColor: '#000' }}
-      >
-        <VideoPlaceholder key={track.id} track={track} w={v.w} h={v.h} />
-        {/* Full screen or in a corner, the video's drawn there instead. */}
-        {out.full || out.pip ? null : <Stage kind="video" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />}
-        <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', opacity: tapped }}>
-          <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: t.shade(0.58), alignItems: 'center', justifyContent: 'center' }}>
-            <Icon glyph={playing ? I.PAUSE : I.PLAY} size={76 * 0.49} color="#ffffff" />
-          </View>
-        </Animated.View>
-        {/* Picture in picture at its top right, full screen at its bottom right (shown
-            while the pointer's over it on the desktop; a finger has no hover). */}
-        <CornerButton glyph={I.PICTURE_IN_PICTURE} label={tr('player-pip')} style={{ top: 10, right: 10 }} onPress={videoPip} />
-        <CornerButton glyph={I.EXPAND} label={tr('player-full-screen')} style={{ bottom: 10, right: 10 }} onPress={() => setVideoFull(true)} />
-      </Pressable>
-      {showTitle ? (
-        <View style={{ position: 'absolute', left: v.x, width: v.w, top: v.y + v.h + 12, alignItems: align }}>
-          <Text numberOfLines={1} style={[t.font('bold', titlePx), { color: '#ffffff' }]}>
-            {track.title}
-          </Text>
-          <Text numberOfLines={1} style={[t.font('regular', artistPx), { color: t.color.textDim, marginTop: titlePx * 0.4 }]}>
-            {track.artists.map((a, i) => (
-              <Text key={i} onPress={a.id ? () => go({ kind: 'Artist', id: a.id! }) : undefined}>
-                {a.name}
-                {i < track.artists.length - 1 ? ', ' : ''}
-              </Text>
-            ))}
-          </Text>
-        </View>
-      ) : null}
-    </>
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', opacity: tapped }}>
+      <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: t.shade(0.58), alignItems: 'center', justifyContent: 'center' }}>
+        <Icon glyph={playing ? I.PAUSE : I.PLAY} size={76 * 0.49} color="#ffffff" />
+      </View>
+    </Animated.View>
   );
 }
 
-function Sheet({ swipeTake }: { swipeTake(): void }) {
+/** The music video in the artwork's place (`video_stage`): its thumbnail until the core's
+ * picture is up, a tap playing or pausing it. */
+function VideoStage({ track, w, h, playing, onTap, tapped }: { track: Track; w: number; h: number; playing: boolean; onTap(): void; tapped: Animated.Value }) {
+  const t = useTheme();
+  const out = useVideoOut();
+  const look = t.tokens.preset;
+  const cover = look.cover ?? {};
+  const radius = Math.min(255, Math.max(0, look.now_playing?.video_radius ?? (cover.radius_pct != null ? cover.radius_pct * h : (cover.radius ?? 3))));
+  return (
+    <Pressable {...tap(onTap)} accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')} style={{ width: w, height: h, borderRadius: radius, overflow: 'hidden', backgroundColor: '#000' }}>
+      <VideoPlaceholder key={track.id} track={track} w={w} h={h} />
+      {/* Full screen or in a corner, the video's drawn there instead. */}
+      {out.full || out.pip ? null : <Stage kind="video" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />}
+      <TapDisc playing={playing} tapped={tapped} />
+      {/* Picture in picture at its top right, full screen at its bottom right (shown
+          while the pointer's over it on the desktop; a finger has no hover). */}
+      <CornerButton glyph={I.PICTURE_IN_PICTURE} label={tr('player-pip')} style={{ top: 10, right: 10 }} onPress={videoPip} />
+      <CornerButton glyph={I.EXPAND} label={tr('player-full-screen')} style={{ bottom: 10, right: 10 }} onPress={() => setVideoFull(true)} />
+    </Pressable>
+  );
+}
+
+function Sheet() {
   const t = useTheme();
   const frame = useShell();
   const track = useCurrent();
   const state = usePlayer();
+  const ratings = useRatings();
   const { width, height } = useWindowDimensions();
   const insets = useInsets();
   const look = t.tokens.preset;
@@ -431,7 +539,7 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   // The panel: Up next, the lyrics (drawn by the core: `LyricsPanel`), Related or Comments.
   // With a video the lyrics don't show (they're the song's; a phone isn't wide enough
   // for them beside it): the video shows alone.
-  // A song without lyrics: the chip is off and the cover shows alone (after the theme's
+  // A song without lyrics: the tab is off and the cover shows alone (after the theme's
   // `no_lyrics.center_after`, if it waits), but the choice stays Lyrics so the next song
   // that has them shows them.
   const noLyrics = !!state?.noLyrics;
@@ -444,33 +552,46 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   }, [noLyrics, centerAfter, track]);
   const lyricsOpen = !noLyrics || (centerAfter > 0 && waited !== track?.id);
   const want = tab === 'UpNext' || (tab === 'Lyrics' && !videoMode && lyricsOpen) || tab === 'Related' || tab === 'Comments';
-  const p = useLinear(want, t.durTimed(0.6));
+  // The panel going down keeps what it showed, and is let go once it's down: the
+  // lyrics aren't drawn where nobody sees them.
+  const [panel, setPanel] = useState<NpTab | null>(want ? tab : null);
+  if (want && panel !== tab) setPanel(tab);
+  const p = useLinear(want, t.durTimed(0.45), (up) => {
+    if (!up) setPanel(null);
+  });
   const glide = useMemo(() => curve(p, smoothstep), [p]);
   const panelVis = useMemo(
     () => (want ? curve(p, (x) => easeOut((x - 0.3) / 0.7)) : curve(p, (x) => 1 - easeOut((1 - x) / 0.45))),
     [p, want],
   );
 
-  const switchH = video?.switch ? SWITCH_H : 0;
-  const top = insets.top + PAD[1];
-  const contentTop = top + HEADER + 12 + switchH;
-  const content: Box = { x: PAD[0], y: contentTop, w: width - 2 * PAD[0], h: height - insets.bottom - BAR_H - PAD[1] - contentTop };
+  const pl = useMemo(() => places(width, height, insets, look, videoMode), [width, height, insets, look, videoMode]);
   const g = useMemo(() => {
-    const at = (gl: number) => layout(content, look, gl);
-    const ends = at(1);
-    const samples = Array.from({ length: 25 }, (_, i) => i / 24);
-    const of = (f: (x: Geometry) => number) => glide.interpolate({ inputRange: samples, outputRange: samples.map((s) => f(at(s))) });
+    const to = (ab: [number, number]) => glide.interpolate({ inputRange: [0, 1], outputRange: ab });
     return {
-      big: ends.big,
-      panelTop: ends.panelTop,
-      cx: of((x) => x.cx),
-      cy: of((x) => x.cy),
-      scale: of((x) => x.side / ends.big),
-      titleY: of((x) => x.titleY),
+      coverX: to([pl.cover.a[0], pl.cover.b[0]]),
+      coverY: to([pl.cover.a[1], pl.cover.b[1]]),
+      coverScale: to([1, pl.cover.scale]),
+      videoY: to([pl.video.a, pl.video.b]),
+      titleX: to([pl.title.a[0], pl.title.b[0]]),
+      titleY: to([pl.title.a[1], pl.title.b[1]]),
+      actionsY: to(pl.actions),
+      controlsY: to(pl.controls),
+      tabsY: to(pl.tabs),
+      // The actions and the heart leave early: the title passes where they stood.
+      leaving: glide.interpolate({ inputRange: [0, 0.35, 1], outputRange: [1, 0, 0] }),
     };
-    // The geometry follows the window and the theme.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [glide, width, height, insets.top, insets.bottom, look, switchH]);
+  }, [glide, pl]);
+
+  const pick = (chip: NpTab) => shell({ type: 'PickNpTab', tab: chip });
+  const close = () => shell({ type: 'OpenNowPlaying', open: false });
+  // A swipe up brings the queue up; one down takes the panel down, then Now playing.
+  const swipe = useSwipe((up) => {
+    if (up) {
+      if (!want) pick('UpNext');
+    } else if (want) pick(tab);
+    else close();
+  });
 
   // A tap on the cover plays or pauses, the disc showing a moment as it does (`np:1335`).
   const tapped = useState(() => new Animated.Value(0))[0];
@@ -483,95 +604,128 @@ function Sheet({ swipeTake }: { swipeTake(): void }) {
   if (!track) return null;
   const titlePx = np.title_px ?? 24;
   const artistPx = np.artist_px ?? 16;
-  const radius = Math.min(g.big / 2, look.cover?.radius ?? 3);
-  const pick = (chip: NpTab) => shell({ type: 'PickNpTab', tab: chip });
+  const radius = Math.min(pl.side / 2, look.cover?.radius ?? 3);
+  const top = insets.top + 6;
+  const heard = ratings?.heard;
+  const artists = track.artists.filter((a) => a.name);
 
   return (
-    <View style={{ flex: 1 }}>
-      {/* The header: close on the left, the panel's chips on the right. */}
-      <View style={{ position: 'absolute', top, left: PAD[0] - 8, right: PAD[0], height: HEADER, flexDirection: 'row', alignItems: 'center' }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={tr('ui-close-now-playing')} onPress={() => shell({ type: 'OpenNowPlaying', open: false })} hitSlop={8} style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}>
-          <Icon glyph={I.CHEVRON_DOWN} size={22} />
-        </Pressable>
-        {state?.playOn ? <PlayOnButton on={state.playOn} /> : null}
+    <View style={{ flex: 1, overflow: 'hidden' }} {...swipe.handlers}>
+      {/* The header: close at the left, where it plays and the song's menu at the right. */}
+      <View style={{ position: 'absolute', top, left: PADX - 12, right: PADX - 12, height: HEADER, flexDirection: 'row', alignItems: 'center' }}>
+        <HeaderButton glyph={I.CHEVRON_DOWN} size={24} label={tr('ui-close-now-playing')} onPress={close} />
         <View style={{ flex: 1 }} />
-        {/* Four chips may not fit beside the close button: they scroll then. */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ flexDirection: 'row', gap: 8 }}>
-          <Chip label={tr('settings-lyrics')} on={tab === 'Lyrics' && !videoMode && !noLyrics} disabled={videoMode || noLyrics} onPress={() => pick('Lyrics')} />
-          <Chip label={tr('ui-up-next')} on={tab === 'UpNext'} onPress={() => pick('UpNext')} />
-          <Chip label={tr('player-related')} on={tab === 'Related'} onPress={() => pick('Related')} />
-          {/* Only with Settings › Content › Show comments on. */}
-          {frame.showComments ? <Chip label={tr('player-comments')} on={tab === 'Comments'} onPress={() => pick('Comments')} /> : null}
-        </ScrollView>
+        {state?.playOn ? <PlayOnButton on={state.playOn} /> : null}
+        <HeaderButton glyph={I.ELLIPSIS_VERTICAL} size={20} label={tr('ui-more-options')} onPress={(x, y) => openMenu({ track }, x, y)} />
       </View>
-
       {video?.switch ? (
-        <View style={{ position: 'absolute', left: 0, right: 0, top: top + HEADER + 6 }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, height: HEADER, alignItems: 'center', justifyContent: 'center' }}>
           <SongVideoSwitch picked={video.picked} />
         </View>
       ) : null}
 
       {videoMode ? (
-        <VideoStage track={track} content={content} side={want} playing={!!state?.playing} onTap={tapCover} tapped={tapped} />
+        <Animated.View style={{ position: 'absolute', left: pl.video.x, top: 0, transform: [{ translateY: g.videoY }] }}>
+          <VideoStage track={track} w={pl.video.w} h={pl.video.h} playing={!!state?.playing} onTap={tapCover} tapped={tapped} />
+        </Animated.View>
       ) : (
-      <>
-      <Animated.View
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 0,
-          width: g.big,
-          height: g.big,
-          transform: [{ translateX: Animated.subtract(g.cx, g.big / 2) }, { translateY: Animated.subtract(g.cy, g.big / 2) }, { scale: g.scale }],
-        }}
-      >
-        <Pressable {...tap(tapCover)} accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')} style={{ borderRadius: radius, elevation: 18, backgroundColor: '#000' }}>
-          <Cover thumbs={track.thumbs} side={g.big} radius={radius} />
-          {/* Settings › Music videos › Animated covers: the clip over the still cover,
-              faded in by the core once it's moving. */}
-          {video?.animatedCovers ? (
-            <View pointerEvents="none" style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden' }}>
-              <Stage kind="coverClip" style={{ flex: 1 }} />
-            </View>
-          ) : null}
-          <Animated.View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', opacity: tapped }}>
-            <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: t.shade(0.58), alignItems: 'center', justifyContent: 'center' }}>
-              <Icon glyph={state?.playing ? I.PAUSE : I.PLAY} size={76 * 0.49} color="#ffffff" />
-            </View>
-          </Animated.View>
-        </Pressable>
-      </Animated.View>
-
-      <Animated.View style={{ position: 'absolute', left: content.x, width: content.w, top: 0, transform: [{ translateY: g.titleY }], alignItems: 'center' }}>
-        <Text numberOfLines={1} style={[t.font('bold', titlePx), { color: '#ffffff', opacity: np.title_alpha ?? 1, maxWidth: g.big }]}>
-          {track.title}
-        </Text>
-        <Text numberOfLines={1} style={[t.font('regular', artistPx), { color: t.color.textDim, opacity: np.artist_alpha ?? 1, marginTop: titlePx * 0.4, maxWidth: g.big }]}>
-          {track.artists.map((a, i) => (
-            <Text key={i} onPress={a.id ? () => go({ kind: 'Artist', id: a.id! }) : undefined}>
-              {a.name}
-              {i < track.artists.length - 1 ? ', ' : ''}
-            </Text>
-          ))}
-        </Text>
-      </Animated.View>
-      </>
+        // Drawn at its full side and shrunk from its top left corner, beside the title.
+        <Animated.View
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            width: pl.side,
+            height: pl.side,
+            transformOrigin: 'top left',
+            transform: [{ translateX: g.coverX }, { translateY: g.coverY }, { scale: g.coverScale }],
+          }}
+        >
+          <Pressable {...tap(tapCover)} accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')} style={{ borderRadius: radius, elevation: 18, backgroundColor: '#000' }}>
+            <Cover thumbs={track.thumbs} side={pl.side} radius={radius} />
+            {/* Settings › Music videos › Animated covers: the clip over the still cover,
+                faded in by the core once it's moving. */}
+            {video?.animatedCovers ? (
+              <View pointerEvents="none" style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden' }}>
+                <Stage kind="coverClip" style={{ flex: 1 }} />
+              </View>
+            ) : null}
+            <TapDisc playing={!!state?.playing} tapped={tapped} />
+          </Pressable>
+        </Animated.View>
       )}
 
-      {/* The panel, rising 72 points as it fades in, clipped at its top. */}
-      <View pointerEvents={want ? 'auto' : 'none'} style={{ position: 'absolute', left: content.x - 8, right: content.x - 8, top: videoMode ? videoPanelTop(content, want) : g.panelTop, bottom: insets.bottom + BAR_H + PAD[1], overflow: 'hidden' }}>
-        <Animated.View style={{ flex: 1, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}>
-          {tab === 'Lyrics' ? (
-            <LyricsPanel swipeTake={swipeTake} />
-          ) : tab === 'Comments' ? (
-            <CommentsPanel onScroll={swipeTake} />
-          ) : tab === 'Related' ? (
-            <RelatedPanel onScroll={swipeTake} />
-          ) : (
-            <UpNext onScroll={swipeTake} />
-          )}
+      {/* The title and who it's by, at the left as YouTube Music has them. */}
+      <Animated.View style={{ position: 'absolute', left: 0, top: 0, width: pl.title.w, height: pl.textH, transform: [{ translateX: g.titleX }, { translateY: g.titleY }] }}>
+        {(np.show_title ?? true) ? (
+          <>
+            <Text numberOfLines={1} style={[t.font('bold', titlePx), { color: '#ffffff', lineHeight: titlePx * 1.3, opacity: np.title_alpha ?? 1 }]}>
+              {track.title}
+            </Text>
+            <Text numberOfLines={1} style={[t.font('regular', artistPx), { color: t.color.textDim, lineHeight: artistPx * 1.35, opacity: np.artist_alpha ?? 1 }]}>
+              {artists.map((a, i) => (
+                <Text key={i} onPress={a.id ? () => go({ kind: 'Artist', id: a.id! }) : undefined}>
+                  {a.name}
+                  {i < artists.length - 1 ? ', ' : ''}
+                </Text>
+              ))}
+            </Text>
+          </>
+        ) : null}
+      </Animated.View>
+      {/* Liking the song heard, at the title's right; over a panel the cover's there
+          with the title, and only a video's title has the room. */}
+      <Animated.View pointerEvents={want && !videoMode ? 'none' : 'auto'} style={{ position: 'absolute', right: PADX - 8, top: (pl.textH - 44) / 2, opacity: videoMode ? 1 : g.leaving, transform: [{ translateY: g.titleY }] }}>
+        <Heart
+          liked={!!heard?.liked}
+          confirm={!!ratings?.confirm}
+          holdMs={ratings?.holdMs ?? 600}
+          size={24}
+          hit={44}
+          color={RED}
+          fill={RED}
+          label={tr(heard?.liked ? 'ui-unlike' : 'ui-like')}
+          onRate={(like) => act({ type: 'Like', track: heard?.track ?? track, like })}
+        />
+      </Animated.View>
+
+      <Animated.View pointerEvents={want ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: ACTIONS_H, opacity: g.leaving, transform: [{ translateY: g.actionsY }] }}>
+        <Actions track={track} onScroll={swipe.take} />
+      </Animated.View>
+
+      <Animated.View style={{ position: 'absolute', left: PADX, right: PADX, top: 0, transform: [{ translateY: g.controlsY }] }}>
+        <Controls onTake={swipe.take} />
+      </Animated.View>
+
+      {/* The panel: its handle and tabs stand at the bottom with the cover alone, and
+          come up with what a tab shows under them. */}
+      <Animated.View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: pl.panelH, transform: [{ translateY: g.tabsY }] }}>
+        <View pointerEvents="none" style={{ position: 'absolute', inset: 0, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: 'rgba(255,255,255,0.07)' }} />
+        <Pressable accessibilityLabel={tr('ui-up-next')} onPress={() => pick(want ? tab : 'UpNext')} style={{ height: HANDLE_H, alignItems: 'center', justifyContent: 'flex-end' }}>
+          <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.3)' }} />
+        </Pressable>
+        <View accessibilityRole="tablist" style={{ height: TABS_H - HANDLE_H, flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: PADX - 14 }}>
+          <Tab label={tr('ui-up-next')} on={want && tab === 'UpNext'} onPress={() => pick('UpNext')} />
+          <Tab label={tr('settings-lyrics')} on={want && tab === 'Lyrics'} disabled={videoMode || noLyrics} onPress={() => pick('Lyrics')} />
+          <Tab label={tr('player-related')} on={want && tab === 'Related'} onPress={() => pick('Related')} />
+          {/* Only with Settings › Content › Show comments on. */}
+          {frame.showComments ? <Tab label={tr('player-comments')} on={want && tab === 'Comments'} onPress={() => pick('Comments')} /> : null}
+        </View>
+        <Animated.View
+          pointerEvents={want ? 'auto' : 'none'}
+          style={{ flex: 1, paddingHorizontal: PADX - 8, paddingBottom: insets.bottom, opacity: panelVis, transform: [{ translateY: panelVis.interpolate({ inputRange: [0, 1], outputRange: [SLIDE, 0] }) }] }}
+        >
+          {panel === 'Lyrics' ? (
+            <LyricsPanel swipeTake={swipe.take} />
+          ) : panel === 'Comments' ? (
+            <CommentsPanel onScroll={swipe.take} />
+          ) : panel === 'Related' ? (
+            <RelatedPanel onScroll={swipe.take} />
+          ) : panel === 'UpNext' ? (
+            <UpNext onScroll={swipe.take} />
+          ) : null}
         </Animated.View>
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -581,8 +735,6 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
   const { height } = useWindowDimensions();
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(open);
-  const close = () => shell({ type: 'OpenNowPlaying', open: false });
-  const swipe = useSwipe((upward) => !upward && close());
   // A theme's cover filling the screen goes between the core's background and its scrim.
   const fullbleed = usePlayer()?.fullbleed != null;
 
@@ -600,7 +752,6 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
     <Animated.View
       pointerEvents={open && ready ? 'auto' : 'none'}
       style={{ position: 'absolute', left: 0, right: 0, top: 0, height, transform: [{ translateY: up.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }}
-      {...swipe.handlers}
     >
       {/* A soft shadow over the page above the sheet while it moves. */}
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)']} style={{ position: 'absolute', top: -28, left: 0, right: 0, height: 28 }} />
@@ -613,7 +764,7 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
               <Stage kind="npOver" pointerEvents="none" style={{ position: 'absolute', inset: 0 }} />
             </>
           ) : null}
-          <Sheet swipeTake={swipe.take} />
+          <Sheet />
         </ForceDark>
       ) : null}
     </Animated.View>

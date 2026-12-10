@@ -8,13 +8,13 @@ import { StatusBar } from 'expo-status-bar';
 import { shell, startCore, useCurrent, useInsets, useShell } from './core';
 import YtmCore from './modules/ytm-core';
 import { PageView } from './screens/Pages';
-import { ThemeProvider, ForceDark, useTheme } from './theme';
+import { ThemeProvider, useTheme } from './theme';
 import { curve, easeBack, easeOut, useLinear } from './ui/anim';
 import { Backdrop } from './ui/Backdrop';
 import { Bar, BAR_H } from './ui/Bar';
 import { DialogLayer } from './ui/Dialogs';
 import { MenuLayer } from './ui/Menu';
-import { NowPlaying } from './ui/NowPlaying';
+import { NowPlaying, TABS_H } from './ui/NowPlaying';
 import { PlayOnLayer } from './ui/PlayOn';
 import { RecognizeCardLayer } from './ui/Recognize';
 import { VideoFullLayer } from './ui/VideoFull';
@@ -58,8 +58,8 @@ function usePageIn(visits: number) {
 function Frame() {
   const t = useTheme();
   const insets = useInsets();
-  // Where Now playing's content ends, over the player bar: the visualizer stands there.
-  useEffect(() => YtmCore.setNpBottom(insets.bottom + BAR_H), [insets.bottom]);
+  // Where Now playing's content ends, over its panel's tabs: the visualizer stands there.
+  useEffect(() => YtmCore.setNpBottom(insets.bottom + TABS_H), [insets.bottom]);
   const frame = useShell();
   const track = useCurrent();
   const open = frame.npOpen && !!track;
@@ -69,12 +69,9 @@ function Frame() {
   const spring = !!t.tokens.preset.app.controls?.spring;
   const lin = useLinear(open, t.durTimed(t.tokens.preset.app.np_open_secs ?? 0.42));
   const np = useMemo(() => curve(lin, spring ? (x) => Math.min(1, easeBack(x)) : easeOut), [lin, spring]);
-  // The bar turns dark once Now playing is half way up.
-  const [barDark, setBarDark] = useState(open);
   const [npUp, setNpUp] = useState(open);
   useEffect(() => {
     const id = np.addListener(({ value }: { value: number }) => {
-      setBarDark(value >= 0.5);
       setNpUp(value >= 1);
     });
     return () => np.removeListener(id);
@@ -110,19 +107,19 @@ function Frame() {
         </View>
       </View>
       <NowPlaying t={np} open={open} />
-      {/* The bar over Now playing, sliding down over the tabs as it comes up. */}
+      {/* The bar over Now playing, gone by the time it's half way up: the transport is
+          Now playing's own. */}
       <Animated.View
+        pointerEvents={open ? 'none' : 'auto'}
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
           bottom: TAB_H + insets.bottom,
-          transform: [{ translateY: np.interpolate({ inputRange: [0, 1], outputRange: [0, TAB_H] }) }],
+          opacity: np.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0, 0] }),
         }}
       >
-        <ForceDark on={barDark}>
-          <Bar np={np} swipe={barSwipe} />
-        </ForceDark>
+        <Bar swipe={barSwipe} />
       </Animated.View>
       {/* Recognize song's card, above the player bar wherever it is. */}
       <RecognizeCardLayer bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />

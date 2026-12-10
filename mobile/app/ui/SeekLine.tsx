@@ -1,7 +1,8 @@
 // The player bar's progress line along its top edge (`shell::player_bar`, §1.4.2): a
 // track, the part played in the accent, and while a finger holds it a thicker line, a
 // knob and the time under the finger above it. It takes 6 points above the edge and 14
-// below it for a finger; let go, it seeks there.
+// below it for a finger; let go, it seeks there. Now playing's own (`roomy`) stands in
+// its place in the page, thicker, with rounded ends and more room for the finger.
 import { useRef, useState } from 'react';
 import { Animated, Text, View } from 'react-native';
 import { useTheme } from '../theme';
@@ -10,6 +11,8 @@ import { fmtTime } from './time';
 
 const LIP = 6;
 const BELOW = 14;
+/** Now playing's line: this much above and below it for a finger. */
+export const ROOMY = 12;
 
 export function SeekLine({
   pos,
@@ -17,6 +20,7 @@ export function SeekLine({
   seekable,
   onSeek,
   onTake,
+  roomy,
 }: {
   pos: number;
   total: number;
@@ -24,13 +28,17 @@ export function SeekLine({
   onSeek(secs: number): void;
   /** A finger took the line: it isn't a swipe. */
   onTake?(): void;
+  /** Now playing's line, in the page's flow. */
+  roomy?: boolean;
 }) {
   const t = useTheme();
   const chrome = t.tokens.preset.chrome;
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
   const h = useAnimBool(drag != null, t.dur(0.15));
-  const px = chrome.progress_px ?? 3;
+  const px = roomy ? Math.max(chrome.progress_px ?? 3, 4) : (chrome.progress_px ?? 3);
+  const lip = roomy ? ROOMY : LIP;
+  const below = roomy ? ROOMY : BELOW;
   const shown = drag ?? pos;
   const frac = total > 0 ? Math.min(1, Math.max(0, shown / total)) : 0;
   const at = (x: number) => (Math.min(width, Math.max(0, x)) / Math.max(width, 1)) * total;
@@ -40,7 +48,7 @@ export function SeekLine({
 
   return (
     <View
-      style={{ position: 'absolute', left: 0, right: 0, top: -LIP, height: LIP + BELOW }}
+      style={roomy ? { height: lip + below + px } : { position: 'absolute', left: 0, right: 0, top: -lip, height: lip + below }}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => can}
       onResponderTerminationRequest={() => false}
@@ -62,9 +70,11 @@ export function SeekLine({
           position: 'absolute',
           left: 0,
           right: 0,
-          top: LIP,
+          top: lip,
           height: px,
-          backgroundColor: t.glass(chrome.progress_track ?? 0.12),
+          borderRadius: roomy ? px / 2 : 0,
+          overflow: 'hidden',
+          backgroundColor: t.glass(roomy ? Math.max(chrome.progress_track ?? 0.12, 0.2) : (chrome.progress_track ?? 0.12)),
           transform: [{ scaleY: h.interpolate({ inputRange: [0, 1], outputRange: [1, (px + 2) / px] }) }],
         }}
       >
@@ -76,7 +86,7 @@ export function SeekLine({
           style={{
             position: 'absolute',
             left: frac * width - 7,
-            top: LIP + px / 2 - 7,
+            top: lip + px / 2 - 7,
             width: 14,
             height: 14,
             borderRadius: 7,
@@ -91,7 +101,7 @@ export function SeekLine({
       {drag != null ? (
         <View
           pointerEvents="none"
-          style={{ position: 'absolute', left: Math.min(Math.max(frac * width - 40, 0), width - 80), width: 80, bottom: BELOW + 16, alignItems: 'center' }}
+          style={{ position: 'absolute', left: Math.min(Math.max(frac * width - 40, 0), width - 80), width: 80, bottom: below + 16, alignItems: 'center' }}
         >
           <Text
             style={[

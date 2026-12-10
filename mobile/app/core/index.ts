@@ -1,7 +1,7 @@
 // What the screens read of the core: the player (mobile/rust/src/play.rs), the app's
 // frame (mobile/rust/src/shell.rs), where the song is, and what the player has to say.
 // The core decides; this only keeps its last word where React can watch it.
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { AppState, Dimensions, Linking, PermissionsAndroid } from 'react-native';
 import YtmCore, { type CoreEvent } from '../modules/ytm-core';
 
@@ -308,6 +308,14 @@ export type MenuItem = { divider: true } | { glyph: string | null; label: string
 
 /** A song's or a card's menu, as the core lists it. */
 export const menuOf = (of: MenuOf): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+/** `of`'s menu kept on show (Now playing's actions): read again as the core's content
+ * changes (saved, downloaded). */
+export function useMenu(of: MenuOf, key: string): MenuItem[] {
+  const revision = useSyncExternalStore(revisions.subscribe, revisions.get);
+  // `key` names `of`, which is made anew each time it's drawn.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => menuOf(of), [key, revision]);
+}
 /** Whose menu: a song's (`queued`, its place in Up next; `row`, its row on the playlist
  * page shown; `entry`, its place in the queue, played from a playlist row), or a card's. */
 export type MenuOf = { track: Track; album?: string | null; queued?: number; row?: number; entry?: number } | { card: Card };
