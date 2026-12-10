@@ -3,7 +3,7 @@
 import { useRef, useState, type ComponentRef } from 'react';
 import { Animated, Image, Modal, PixelRatio, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import YtmCore from '../modules/ytm-core';
-import { useTheme } from '../theme';
+import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { useAnimBool } from './anim';
 import { I, Icon } from './icon';
 
@@ -28,8 +28,13 @@ export function Toggle({ on, enabled = true, label, onChange }: { on: boolean; e
   const knob = (tl.knob ?? 20) / 2;
   const v = useAnimBool(on, t.dur(0.16), !!t.tokens.preset.app?.controls?.spring);
   const fade = enabled ? 1 : 0.4;
-  const accent = t.color.accent;
-  const off = tl.outline ? 'rgba(0,0,0,0)' : t.glass(0.16);
+  const own: [number, number, number] | null = tl.color ?? null;
+  const accent = own ? `rgb(${own[0]},${own[1]},${own[2]})` : t.color.accent;
+  // A Material switch (`track_alpha`): the knob stands taller than its track and takes the
+  // colour, the track a part of it.
+  const material: number | null = tl.track_alpha ?? null;
+  const off = tl.outline ? 'rgba(0,0,0,0)' : t.glass(material ?? 0.16);
+  const onTrack = material != null && own ? `rgba(${own[0]},${own[1]},${own[2]},${material})` : material != null ? css(withAlpha(colorOf(accent), material)) : accent;
   // On a pale accent a white knob would vanish into its track.
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(accent);
   const pale = !!m && parseInt(m[1], 16) + parseInt(m[2], 16) + parseInt(m[3], 16) > 620 && !tl.on_outline;
@@ -40,10 +45,10 @@ export function Toggle({ on, enabled = true, label, onChange }: { on: boolean; e
       accessibilityState={{ checked: on, disabled: !enabled }}
       disabled={!enabled}
       onPress={() => onChange(!on)}
-      hitSlop={8}
+      hitSlop={h < 20 ? 14 : 8}
       style={{ width: w, height: h, opacity: fade }}
     >
-      <Animated.View style={{ position: 'absolute', inset: 0, borderRadius: h / 2, backgroundColor: v.interpolate({ inputRange: [0, 1], outputRange: [off, accent], extrapolate: 'clamp' }) }} />
+      <Animated.View style={{ position: 'absolute', inset: 0, borderRadius: h / 2, backgroundColor: v.interpolate({ inputRange: [0, 1], outputRange: [off, onTrack], extrapolate: 'clamp' }) }} />
       {tl.outline ? (
         <Animated.View
           style={{
@@ -70,7 +75,7 @@ export function Toggle({ on, enabled = true, label, onChange }: { on: boolean; e
         }}
       >
         <View style={{ position: 'absolute', top: 1, width: 2 * knob, height: 2 * knob, borderRadius: knob, backgroundColor: t.shade(0.25) }} />
-        <View style={{ width: 2 * knob, height: 2 * knob, borderRadius: knob, backgroundColor: on ? (pale ? 'rgb(24,24,24)' : '#ffffff') : tl.outline ? t.color.textDim : '#ffffff' }} />
+        <View style={{ width: 2 * knob, height: 2 * knob, borderRadius: knob, backgroundColor: on ? (material != null ? accent : pale ? 'rgb(24,24,24)' : '#ffffff') : tl.outline ? t.color.textDim : material != null ? 'rgb(236,236,236)' : '#ffffff' }} />
       </Animated.View>
     </Pressable>
   );

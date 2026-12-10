@@ -21,27 +21,35 @@ import { GUTTER } from '../ui/Shelf';
  * already, a note, a card of rows with lines between, and a line under it. */
 export function SettingsSection({ title, heading = true, value, note, below, first, bare, children }: { title: string; heading?: boolean; value?: string | null; note?: string | null; below?: string | null; first?: boolean; bare?: boolean; children: ReactNode }) {
   const t = useTheme();
+  // A theme may lay the rows on the page itself, a line across between them.
+  const flat = !!t.tokens.preset.app?.settings_flat;
+  const edge = flat ? FLAT_EDGE - GUTTER : 2;
   return (
     <View>
       {heading ? (
         <View style={{ marginTop: 30, marginBottom: 10, height: 20, flexDirection: 'row', alignItems: 'center' }}>
-          <Text numberOfLines={1} style={[t.font('bold', 17), { color: t.color.text, marginLeft: 2, flex: 1 }]}>
+          <Text numberOfLines={1} style={[t.font('bold', 17), { color: t.color.text, marginLeft: edge, flex: 1 }]}>
             {title}
           </Text>
-          {value ? <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginRight: 2 }]}>{value}</Text> : null}
+          {value ? <Text style={[t.font('semibold', 13), { color: t.color.textDim, marginRight: edge }]}>{value}</Text> : null}
         </View>
       ) : (
-        <View style={{ height: first ? 24 : 30 }} />
+        <View style={{ height: flat ? (first ? 0 : 16) : first ? 24 : 30 }} />
       )}
-      {note ? <Text style={[t.font('regular', 13), { color: t.color.textDim, marginBottom: 12 }]}>{note}</Text> : null}
+      {note ? <Text style={[t.font('regular', 13), { color: t.color.textDim, marginBottom: 12, marginHorizontal: flat ? edge : 0 }]}>{note}</Text> : null}
       {bare ? (
         <View style={{ paddingTop: 6 }}>{children}</View>
+      ) : flat ? (
+        <View style={{ marginHorizontal: -GUTTER, paddingHorizontal: FLAT_EDGE }}>
+          {children}
+          <Divider />
+        </View>
       ) : (
         <View style={{ backgroundColor: t.glassPanel(0.06), borderWidth: 1, borderColor: t.glassPanel(0.05), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 20, paddingVertical: 6 }}>
           {children}
         </View>
       )}
-      {below ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: 6 }]}>{below}</Text> : null}
+      {below ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: flat ? 10 : 6, marginHorizontal: flat ? edge : 0 }]}>{below}</Text> : null}
     </View>
   );
 }
@@ -50,13 +58,15 @@ export function SettingsSection({ title, heading = true, value, note, below, fir
  * right; on a phone a control too wide to sit beside the text goes under it. */
 export function SettingRow({ title, desc, enabled = true, lead, children }: { title: string; desc?: string | null; enabled?: boolean; lead?: ReactNode; children?: ReactNode }) {
   const t = useTheme();
+  // On the page itself (`settings_flat`), the text is YouTube Music's: 16 over 14, 16 above and below.
+  const flat = !!t.tokens.preset.app?.settings_flat;
   return (
-    <View style={{ minHeight: 58, paddingVertical: 13, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 20, rowGap: 10 }}>
+    <View style={{ minHeight: 58, paddingVertical: flat ? 16 : 13, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: flat ? 16 : 20, rowGap: 10 }}>
       <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 190, opacity: enabled ? 1 : 0.45, flexDirection: 'row', alignItems: 'center', columnGap: 16 }}>
         {lead}
         <View style={{ flex: 1 }}>
-          <Text style={[t.font('semibold', 14.5), { color: t.color.text }]}>{title}</Text>
-          {desc ? <Text style={[t.font('regular', 12.5), { color: t.color.textDim, marginTop: 3 }]}>{desc}</Text> : null}
+          <Text style={[t.font(flat ? 'regular' : 'semibold', flat ? 16 : 14.5), flat ? { lineHeight: 22 } : null, { color: t.color.text }]}>{title}</Text>
+          {desc ? <Text style={[t.font('regular', flat ? 14 : 12.5), flat ? { lineHeight: 19 } : null, { color: t.color.textDim, marginTop: flat ? 0 : 3 }]}>{desc}</Text> : null}
         </View>
       </View>
       {children}
@@ -64,8 +74,13 @@ export function SettingRow({ title, desc, enabled = true, lead, children }: { ti
   );
 }
 
+/** How far in a flat list's rows start: YouTube Music's 24. */
+const FLAT_EDGE = 24;
+
 export function Divider() {
   const t = useTheme();
+  // On the page itself the line runs from edge to edge.
+  if (t.tokens.preset.app?.settings_flat) return <View style={{ height: 1, marginHorizontal: -FLAT_EDGE, backgroundColor: t.glass(0.08) }} />;
   return <View style={{ height: 1, backgroundColor: t.glassPanel(0.07) }} />;
 }
 
