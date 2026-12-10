@@ -3,13 +3,14 @@
 // then what was done. What each shows is the core's (mobile/rust/src/transfer_view.rs).
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { transferAct, useTransfer, type Thumb } from '../core';
+import { tr, transferAct, useTransfer, type Thumb } from '../core';
 import { colorOf, css, onFill, useTheme, withAlpha } from '../theme';
 import { Cover } from '../ui/Cover';
 import { Chip, Pill } from '../ui/controls';
 import { I, Icon } from '../ui/icon';
 import { Shape } from '../ui/Rating';
 import { SpotifyBadge } from '../ui/SpotifyBadge';
+import { useTopTitle } from '../ui/TopBar';
 import { PageScroll } from './common';
 import { SettingRow } from './Settings';
 
@@ -53,15 +54,6 @@ function Dim({ text, center }: { text: string; center?: boolean }) {
 function Caps({ text }: { text: string }) {
   const t = useTheme();
   return <Text style={[t.font('bold', 11.5), { color: t.color.textFaint, marginBottom: 8 }]}>{text}</Text>;
-}
-
-function Breadcrumb({ text }: { text: string }) {
-  const t = useTheme();
-  return (
-    <Pressable onPress={() => transferAct({ type: 'Breadcrumb' })} accessibilityRole="link" style={{ alignSelf: 'flex-start', marginTop: 14 }}>
-      {({ pressed }) => <Text style={[t.font('regular', 13), { color: pressed ? t.color.text : t.color.textDim }]}>{text}</Text>}
-    </Pressable>
-  );
 }
 
 function Title({ text, size = 28 }: { text: string; size?: number }) {
@@ -188,6 +180,8 @@ function PlayCover({ thumbs, side, label, onPress }: { thumbs: Thumb[]; side: nu
 
 export function Transfer() {
   const v = useTransfer();
+  // The top bar names the page beside its way back, where the desktop has a breadcrumb.
+  useTopTitle(tr('transfer-title'));
   if (!v) return null;
   switch (v.kind) {
     case 'running':
@@ -261,13 +255,12 @@ function Setup({ v }: { v: any }) {
   const gap = 18;
   return (
     <PageScroll>
-      <Breadcrumb text={v.breadcrumb} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 12, marginTop: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: 16, marginTop: 12 }}>
         <SpotifyBadge size={40} />
-        <Text style={[t.font('bold', 30), { color: t.color.text, flex: 1 }]}>{v.title}</Text>
+        <View style={{ flex: 1 }}>
+          <Dim text={v.intro} />
+        </View>
       </View>
-      <View style={{ height: 4 }} />
-      <Dim text={v.intro} />
       <View style={{ height: gap }} />
       {v.youtube ? (
         <Card pad={6}>
@@ -421,7 +414,7 @@ function Running({ v }: { v: any }) {
   const t = useTheme();
   return (
     <PageScroll onNearEnd={() => v.more && transferAct({ type: 'More' })}>
-      <Breadcrumb text={v.breadcrumb} />
+      <View style={{ height: 8 }} />
       <Title text={v.title} />
       <View style={{ height: 2 }} />
       <Dim text={v.sub} />
@@ -530,7 +523,7 @@ function Review({ v }: { v: any }) {
   const t = useTheme();
   return (
     <PageScroll>
-      <Breadcrumb text={v.breadcrumb} />
+      <View style={{ height: 8 }} />
       <Title text={v.title} />
       <View style={{ height: 2 }} />
       <Dim text={v.intro} />
@@ -586,7 +579,6 @@ function Done({ v }: { v: any }) {
   const t = useTheme();
   return (
     <PageScroll>
-      <Breadcrumb text={v.breadcrumb} />
       <View style={{ height: 16 }} />
       {v.liked ? <LikedCover side={120} heart={48} radius={t.corner(10)} /> : <Cover thumbs={v.cover} side={120} radius={t.corner(10)} />}
       <View style={{ height: 14 }} />
@@ -632,7 +624,7 @@ function Failed({ v }: { v: any }) {
   const t = useTheme();
   return (
     <PageScroll>
-      <Breadcrumb text={v.breadcrumb} />
+      <View style={{ height: 8 }} />
       <Text style={[t.font('bold', 34), { color: t.color.text, marginTop: 14 }]}>{v.title}</Text>
       <View style={{ height: 10 }} />
       <Card pad={6}>

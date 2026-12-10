@@ -171,8 +171,9 @@ export function TopBar({ inset }: { inset: number }) {
             {over.title}
           </Animated.Text>
         ) : (
-          // A tab's page says its name big, bold and narrow; a page further in, plainly.
-          <Text numberOfLines={1} style={[t.font(root ? 'bold' : 'regular', root ? 24 : 20), { color: t.color.text, flexShrink: 1 }, root ? { letterSpacing: -0.6, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' } : { marginLeft: frame.settingsOpen || history ? 16 : 0 }]}>
+          // A tab's page says its name big, bold and narrow; a page further in, plainly and
+          // 72 points in, after its way back.
+          <Text numberOfLines={1} style={[t.font(root ? 'bold' : 'regular', root ? 24 : 20), { color: t.color.text, flexShrink: 1 }, root ? { letterSpacing: -0.6, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' } : { marginLeft: 16 }]}>
             {title}
           </Text>
         )}
