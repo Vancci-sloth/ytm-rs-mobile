@@ -6,6 +6,8 @@
   <!-- Speakers on the network answer the search for them by multicast (mobile/rust/src/play_on.rs). -->
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+  <!-- Recognize song listens through the microphone (src/recognize/capture.rs), asked for first. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
   <application>
     <!-- The sign-in pages (mobile/rust/src/android/login.rs). -->

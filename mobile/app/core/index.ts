@@ -2,7 +2,7 @@
 // frame (mobile/rust/src/shell.rs), where the song is, and what the player has to say.
 // The core decides; this only keeps its last word where React can watch it.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, Dimensions, Linking } from 'react-native';
+import { AppState, Dimensions, Linking, PermissionsAndroid } from 'react-native';
 import YtmCore, { type CoreEvent } from '../modules/ytm-core';
 
 export type Thumb = { url: string; width: number; height: number };
@@ -132,6 +132,37 @@ const players = new Store<PlayerState | null>(null);
 let shells: Store<Shell>;
 const toasts = new Store<Toast | null>(null);
 const revisions = new Store(0);
+
+/** Recognize song's card (mobile/rust/src/recognizing.rs), null when there's none. */
+export type RecognizeCard = {
+  title: string;
+  line: string;
+  /** Rings out from the badge, this many a second, while it hears something. */
+  pulse: number | null;
+  failed: boolean;
+  busy: boolean;
+  /** It's the song in the player: no Play. */
+  played: boolean;
+  /** Explicit songs hidden: it wouldn't play. */
+  playable: boolean;
+  /** Play or Add to playlist was tapped: it fades away. */
+  acted: boolean;
+  track: Track | null;
+};
+const recognizeCards = new Store<RecognizeCard | null>(null);
+export const useRecognize = () => useSyncExternalStore(recognizeCards.subscribe, recognizeCards.get);
+
+/** Recognize song's button: asks for the microphone first, then starts listening, or
+ * stops what's under way. */
+export async function toggleRecognize() {
+  if (!recognizeCards.get()?.busy) {
+    const mic = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+    const allowed = (await PermissionsAndroid.check(mic)) || (await PermissionsAndroid.request(mic)) === PermissionsAndroid.RESULTS.GRANTED;
+    if (!allowed) return YtmCore.recognize(JSON.stringify({ type: 'Denied' }));
+  }
+  YtmCore.recognize(JSON.stringify({ type: 'Toggle' }));
+}
+export const recognize = (type: 'Close' | 'Play' | 'Playlist') => YtmCore.recognize(JSON.stringify({ type }));
 /** Song ratings as the core has them (`content::Content::ratings_view`). */
 export type Ratings = {
   signedIn: boolean;
@@ -200,6 +231,7 @@ export function startCore() {
         if (toasts.get()?.undo) toasts.set(null);
       }
       else if (p.type === 'LyricMenu') lyricMenus.forEach((f) => f(p.items));
+      else if (p.type === 'Recognize') recognizeCards.set(p.card);
     } else if (e.kind === 'openUrl') {
       // A link the core opens (Last.fm's page to allow ytm-rs): the browser has it.
       Linking.openURL(e.url).catch(() => {});

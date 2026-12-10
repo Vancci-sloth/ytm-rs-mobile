@@ -51,6 +51,8 @@ mod shared {
     pub mod player;
     pub mod preset;
     pub mod proxy;
+    // Recognize song, off the microphone.
+    pub mod recognize;
     pub mod scrobble_store;
     pub mod scrobbling;
     #[cfg(test)]
@@ -112,6 +114,7 @@ mod content;
 mod look;
 mod play;
 mod play_on;
+mod recognizing;
 mod settings;
 mod shell;
 #[cfg(target_os = "android")]

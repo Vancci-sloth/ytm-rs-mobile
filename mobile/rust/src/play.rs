@@ -755,6 +755,18 @@ impl Play {
         self.player.lock().unwrap().current().is_some()
     }
 
+    /// The song in the player, and whether it plays (for Recognize song's pause).
+    pub(crate) fn current_playing(&self) -> (Option<String>, bool) {
+        let p = self.player.lock().unwrap();
+        (p.current_id().map(str::to_owned), p.playing())
+    }
+
+    /// `id` is the song playing: as listed, or what stands in for it (`playing_song`).
+    pub(crate) fn plays(&self, id: &str) -> bool {
+        let p = self.player.lock().unwrap();
+        [p.current(), p.playing_as()].into_iter().flatten().any(|t| t.id == id)
+    }
+
     /// Where the song is, for the progress line, as the player bar reads it: the stream's
     /// length, else the song's listed one; the position as the audio clock smooths it.
     pub(crate) fn position_json(&self) -> String {
@@ -818,6 +830,11 @@ impl Play {
     /// In a room someone else hosts: what would change its playback goes to the host.
     pub(crate) fn jam_guest(&self) -> bool {
         self.jam.lock().unwrap().guest()
+    }
+
+    /// In a Listen together room, hosting it or not.
+    pub(crate) fn jam_active(&self) -> bool {
+        self.jam.lock().unwrap().active()
     }
 
     /// Hosting a room.

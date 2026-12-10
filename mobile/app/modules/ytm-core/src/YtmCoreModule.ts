@@ -23,6 +23,11 @@ declare class YtmCoreModule extends NativeModule<Events> {
   request(json: string): void;
   /** A player command: `{ type: 'PlayList', tracks, start }`, `{ type: 'Next' }`… (mobile/rust/src/play.rs). */
   player(json: string): void;
+  /** Recognize song: `{ type: 'Toggle' | 'Close' | 'Play' | 'Playlist' | 'Denied' }`. Its
+   * card comes as the player's `{ type: 'Recognize', card }` (mobile/rust/src/recognizing.rs). */
+  recognize(json: string): void;
+  /** What Recognize song hears now, 0 to 1 from low to high. */
+  recognizeBars(): number[];
   /** Saves the player's session now, before Android may end the app in the background. */
   savePlayer(): void;
   /** An audio engine command, shaped like `audio::AudioCmd`. */

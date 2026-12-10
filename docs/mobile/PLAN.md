@@ -197,7 +197,14 @@ mobile/
     to copy, the host's switches for what guests may do, Leave or End, and who's in it.
     A guest's taps that would change the room's playback go to the host, as the
     desktop's do; the host's queue says who added each song, with As added, By listener
-    and Shuffle once above it. Links that open the app into a room aren't there yet)*
+    and Shuffle once above it. Links that open the app into a room aren't there yet.
+    Recognize song (`mobile/app/ui/Recognize.tsx` over `mobile/rust/src/recognizing.rs`
+    and the desktop's `src/recognize`): the headphones button at the search box's end,
+    and the card above the player bar while it listens and with what Shazam heard, its
+    meter, Play and Add to playlist. Android lets no app record what another plays, so
+    a phone listens through its microphone (AAudio, through cpal), asked for first: the
+    song plays near it. Our own song pauses meanwhile and what it found plays instead, as
+    on the desktop. It listens while the app is in front)*
 
 ## Building
 

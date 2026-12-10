@@ -1,7 +1,8 @@
 //! What the computer is playing, as it plays: mono samples off the default output.
 //! Windows: WASAPI loopback, which cpal opens for an output device's input. macOS 14.6
 //! on: a Core Audio tap, likewise through cpal. Linux: the default output's monitor, from
-//! `parec`.
+//! `parec`. Android, which lets no app record another's sound: the microphone, through
+//! AAudio (the app asks for it first).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -147,12 +148,57 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     let _ = reader.join();
     done
 }
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+/// The phone's microphone, mono, at the rate AAudio offers it best.
+#[cfg(target_os = "android")]
+fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{FromSample, SampleFormat, SizedSample};
+
+    let device = cpal::default_host().default_input_device().ok_or(Problem::NoDevice)?;
+    let config = device.default_input_config().map_err(|e| failed(e, Problem::NoDevice))?;
+    let c = cpal::StreamConfig { channels: 1, ..config.config() };
+    log::info!("recognize: recording the microphone at {} Hz, {}", c.sample_rate, config.sample_format());
+    let _ = tx.send(Event::Rate(c.sample_rate, 1));
+
+    fn build<T: SizedSample>(device: &cpal::Device, config: &cpal::StreamConfig, tx: &Tx) -> Result<cpal::Stream, cpal::BuildStreamError>
+    where
+        f32: FromSample<T>,
+    {
+        let (tx, lost) = (tx.clone(), tx.clone());
+        let audio = move |data: &[T], _: &_| {
+            let _ = tx.send(Event::Audio(data.iter().map(|&s| f32::from_sample_(s)).collect()));
+        };
+        // Taken by a call, or another app that records: this recording is over.
+        let err = move |e: cpal::StreamError| {
+            if !matches!(e, cpal::StreamError::BufferUnderrun) {
+                log::warn!("recognize: microphone: {e}");
+                let _ = lost.send(Event::Failed(Problem::DeviceChanged));
+            }
+        };
+        device.build_input_stream(config, audio, err, None)
+    }
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => build::<f32>(&device, &c, tx),
+        SampleFormat::I16 => build::<i16>(&device, &c, tx),
+        f => {
+            log::warn!("recognize: can't record {f}");
+            return Err(Problem::Unsupported);
+        }
+    }
+    // No permission for the microphone, or another app has it.
+    .map_err(|e| failed(e, Problem::NoDevice))?;
+    stream.play().map_err(|e| failed(e, Problem::NoDevice))?;
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(TICK);
+    }
+    Ok(())
+}
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux", target_os = "android")))]
 fn run(_stop: &AtomicBool, _tx: &Tx) -> Result<(), Problem> {
     Err(Problem::Unsupported)
 }
 
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
 fn failed(e: impl std::fmt::Display, p: Problem) -> Problem {
     log::warn!("recognize: capture: {e}");
     p

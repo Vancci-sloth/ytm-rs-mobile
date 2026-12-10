@@ -61,3 +61,10 @@ recognize-play = Play
 recognize-playlist = Add to playlist
 recognize-cancel = Cancel
 recognize-dismiss = Dismiss
+## The Android app's: a phone listens through its microphone.
+recognize-waiting-line-phone = Play the song near your phone
+recognize-unsupported-phone = This phone can't record sound
+recognize-no-microphone = Couldn't use the microphone. Another app may be recording.
+recognize-nothing-heard = Couldn't hear anything. Bring the phone closer to the music.
+recognize-microphone-stopped = The microphone stopped. Try again.
+recognize-microphone-denied = Recognize song needs the microphone. Allow it in the app's settings.

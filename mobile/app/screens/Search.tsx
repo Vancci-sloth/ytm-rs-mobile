@@ -3,7 +3,7 @@
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
 import { useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { act, go, tr, transferUsePick, usePlayer, useContent, useTransferPick, type Card, type PlayerState, type Track, type TransferPick } from '../core';
+import { act, go, toggleRecognize, tr, transferUsePick, useRecognize, usePlayer, useContent, useTransferPick, type Card, type PlayerState, type Track, type TransferPick } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState, playTarget } from '../ui/Card';
@@ -163,30 +163,36 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
 function SearchBox({ query }: { query: string }) {
   const t = useTheme();
   const [text, setText] = useState(query);
+  const recognizing = !!useRecognize()?.busy;
   const c = t.color;
   return (
-    <TextInput
-      style={[
-        t.font('regular', 14),
-        {
-          marginHorizontal: GUTTER,
-          marginVertical: 8,
-          paddingHorizontal: 16,
-          height: 42,
-          backgroundColor: t.glass(t.tokens.preset.app.search_alpha ?? 0.09),
-          color: c.text,
-          borderRadius: t.tokens.preset.app.search_radius ?? t.tokens.radius.widget,
-        },
-      ]}
-      autoFocus={!query}
-      placeholder={tr('nav-search-music')}
-      placeholderTextColor={c.textFaint}
-      selectionColor={c.accent}
-      value={text}
-      onChangeText={setText}
-      onSubmitEditing={() => text.trim() && go({ kind: 'Search', id: text.trim() })}
-      returnKeyType="search"
-    />
+    <View style={{ marginHorizontal: GUTTER, marginVertical: 8, justifyContent: 'center' }}>
+      <TextInput
+        style={[
+          t.font('regular', 14),
+          {
+            paddingLeft: 16,
+            paddingRight: 46,
+            height: 42,
+            backgroundColor: t.glass(t.tokens.preset.app.search_alpha ?? 0.09),
+            color: c.text,
+            borderRadius: t.tokens.preset.app.search_radius ?? t.tokens.radius.widget,
+          },
+        ]}
+        autoFocus={!query}
+        placeholder={tr('nav-search-music')}
+        placeholderTextColor={c.textFaint}
+        selectionColor={c.accent}
+        value={text}
+        onChangeText={setText}
+        onSubmitEditing={() => text.trim() && go({ kind: 'Search', id: text.trim() })}
+        returnKeyType="search"
+      />
+      {/* Recognize song, at the box's end: in the accent while it listens, and a tap stops it. */}
+      <View style={{ position: 'absolute', right: 4 }}>
+        <IconButton glyph={I.HEADPHONES} size={16} label={tr(recognizing ? 'recognize-cancel' : 'recognize-overline')} color={recognizing ? c.accent : c.textDim} onPress={() => void toggleRecognize()} />
+      </View>
+    </View>
   );
 }
 

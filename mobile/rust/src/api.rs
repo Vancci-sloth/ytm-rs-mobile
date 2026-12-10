@@ -70,6 +70,7 @@ struct Core {
     play: crate::play::Play,
     shell: Mutex<crate::shell::Shell>,
     content: Mutex<crate::content::Content>,
+    recognizing: crate::recognizing::Recognizing,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -127,7 +128,7 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
     let shell = crate::shell::Shell::new(&data_dir, backend.is_logged_in());
     let content = Mutex::new(crate::content::Content::new(backend.clone(), shell.page().clone()));
     let first = shell.page().clone();
-    let _ = CORE.set(Core { backend, audio, play, shell: Mutex::new(shell), content });
+    let _ = CORE.set(Core { backend, audio, play, shell: Mutex::new(shell), content, recognizing: crate::recognizing::Recognizing::new() });
     // The page the app opens on loads, as the desktop's first `page_loaded`.
     if let Ok(core) = core() {
         let mut content = core.content.lock().unwrap();
@@ -180,6 +181,14 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
                     default(crate::play::TICK) => {}
                 }
                 core.play.tick();
+                // Recognize song's answer opens the search for it.
+                if let Some(crate::recognizing::Go(q)) = core.recognizing.tick(&core.play, &core.audio).filter(|g| !g.0.is_empty()) {
+                    let _ = navigate(core, |s| {
+                        s.go_to(crate::nav::Page::Search(q));
+                        Ok(())
+                    });
+                    emit(Event::Player { json: serde_json::json!({ "type": "Frame" }).to_string() });
+                }
                 let on_transfer = *core.shell.lock().unwrap().page() == crate::nav::Page::Transfer;
                 let transfer_done = crate::transfer_view::poll(on_transfer);
                 {
@@ -223,6 +232,42 @@ pub fn player(json: String) -> Result<(), CoreError> {
     log::info!("player: {}", &json[..json.floor_char_boundary(80)]);
     core()?.play.command(&json)?;
     Ok(())
+}
+
+/// Recognize song's button and card, as JSON: `{"type": "Toggle"}` (start, or stop what's
+/// under way), `Close`, `Play`, `Playlist` (Add to playlist's picker) or `Denied` (no
+/// microphone allowed). The card comes as the player's `{"type": "Recognize", "card"}`.
+#[uniffi::export]
+pub fn recognize(json: String) -> Result<(), CoreError> {
+    let core = core()?;
+    let v: serde_json::Value = serde_json::from_str(&json).map_err(anyhow::Error::from)?;
+    let kind = v.get("type").and_then(serde_json::Value::as_str).unwrap_or_default();
+    log::info!("recognize: {kind}");
+    let r = &core.recognizing;
+    match kind {
+        "Toggle" => r.toggle(&core.play, &core.backend, &core.audio),
+        "Denied" => crate::recognizing::denied(),
+        "Play" => {
+            if let Some(t) = r.act(kind, &core.play) {
+                core.play.command(&serde_json::json!({ "type": "PlayList", "tracks": [t], "start": 0 }).to_string())?;
+            }
+        }
+        "Playlist" => {
+            if let Some(t) = r.act(kind, &core.play) {
+                core.content.lock().unwrap().act(&serde_json::json!({ "type": "AddToPlaylist", "tracks": [t] }).to_string(), &core.play)?;
+            }
+        }
+        _ => {
+            r.act(kind, &core.play);
+        }
+    }
+    Ok(())
+}
+
+/// What Recognize song hears now, 0 to 1 from low to high: its card's meter.
+#[uniffi::export]
+pub fn recognize_bars() -> Vec<f32> {
+    core().map(|c| c.recognizing.bars()).unwrap_or_default()
 }
 
 /// What the system's media controls asked for.

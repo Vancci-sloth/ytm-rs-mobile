@@ -83,6 +83,15 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.player(json)
     }
 
+    // Recognize song: its button and card, and what it hears for the card's meter.
+    Function("recognize") { json: String ->
+      uniffi.ytm_mobile.recognize(json)
+    }
+
+    Function("recognizeBars") {
+      uniffi.ytm_mobile.recognizeBars()
+    }
+
     Function("savePlayer") {
       uniffi.ytm_mobile.savePlayer()
     }

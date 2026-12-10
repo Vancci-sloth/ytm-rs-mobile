@@ -16,6 +16,7 @@ import { DialogLayer } from './ui/Dialogs';
 import { MenuLayer } from './ui/Menu';
 import { NowPlaying } from './ui/NowPlaying';
 import { PlayOnLayer } from './ui/PlayOn';
+import { RecognizeCardLayer } from './ui/Recognize';
 import { VideoFullLayer } from './ui/VideoFull';
 import { Snackbar } from './ui/Snackbar';
 import { useSwipe } from './ui/swipe';
@@ -123,6 +124,8 @@ function Frame() {
           <Bar np={np} swipe={barSwipe} />
         </ForceDark>
       </Animated.View>
+      {/* Recognize song's card, above the player bar wherever it is. */}
+      <RecognizeCardLayer bottom={insets.bottom + barRoom + (open ? 0 : TAB_H)} />
       {/* Add to playlist, New playlist: over the page and the bar. */}
       <DialogLayer />
       {/* The music video in full screen or in picture in picture, over everything. */}
