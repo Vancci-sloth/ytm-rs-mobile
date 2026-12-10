@@ -1413,6 +1413,8 @@ pub struct AppStyle {
     pub menu_color: String,
     pub hover: f32,
     pub text_dim: String,
+    /// Colour of the least important text (counts, hints); empty: the app's own.
+    pub text_faint: String,
     pub search_radius: f32,
     pub search_alpha: f32,
     pub search_border: f32,
@@ -1937,6 +1939,7 @@ impl Default for AppStyle {
             menu_color: String::new(),
             hover: 1.0,
             text_dim: "#aaaaaa".into(),
+            text_faint: String::new(),
             search_radius: 8.0,
             search_alpha: 0.09,
             search_border: 0.0,
@@ -2147,6 +2150,7 @@ mod tests {
             for c in [&p.background.solid, &p.app.text_dim] {
                 assert!(hex(c).is_some(), "{file}: bad colour {c}");
             }
+            assert!(p.app.text_faint.is_empty() || hex(&p.app.text_faint).is_some(), "{file}: bad colour {}", p.app.text_faint);
             let l = &p.lyrics;
             assert!(l.font_rem.windows(2).all(|w| w[0][0] < w[1][0]), "{file}: font_rem out of order");
             assert!(!l.font_rem.is_empty() || l.font_vw.is_some(), "{file}: no lyric size");

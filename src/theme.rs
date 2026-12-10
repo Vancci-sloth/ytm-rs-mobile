@@ -91,7 +91,19 @@ pub fn on_text() -> Color32 {
 
 /// Least important text: counts, hints, placeholders.
 pub fn text_faint() -> Color32 {
-    filed(F_TEXT_FAINT).unwrap_or(if light() { TEXT_FAINT_LIGHT } else { TEXT_FAINT })
+    if let Some(c) = filed(F_TEXT_FAINT) {
+        return c;
+    }
+    if light() {
+        return TEXT_FAINT_LIGHT;
+    }
+    match FAINT.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => TEXT_FAINT,
+        c => {
+            let [r, g, b, a] = c.to_le_bytes();
+            Color32::from_rgba_premultiplied(r, g, b, a)
+        }
+    }
 }
 
 /// The window's base colour, under the background.
@@ -415,6 +427,9 @@ pub fn panel(a: f32) -> Color32 {
 
 /// The active theme's secondary text colour, set with its chrome (read very often).
 static DIM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_le_bytes(TEXT_DIM.to_array()));
+
+/// The active theme's colour for the least important text, set with its chrome; 0: the app's own.
+static FAINT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Secondary text colour (themes may tint it).
 pub fn text_dim() -> Color32 {
@@ -1805,6 +1820,7 @@ pub fn set_chrome(p: &crate::preset::Preset) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
     let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
+    FAINT.store(crate::preset::hex(&p.app.text_faint).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
