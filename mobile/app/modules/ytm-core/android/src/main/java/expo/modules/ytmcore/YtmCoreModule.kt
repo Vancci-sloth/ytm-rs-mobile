@@ -93,6 +93,14 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.relatedRetry()
     }
 
+    Function("suggest") { text: String ->
+      uniffi.ytm_mobile.suggest(text)
+    }
+
+    Function("suggestions") { text: String ->
+      uniffi.ytm_mobile.suggestions(text)
+    }
+
     // Recognize song: its button and card, and what it hears for the card's meter.
     Function("recognize") { json: String ->
       uniffi.ytm_mobile.recognize(json)

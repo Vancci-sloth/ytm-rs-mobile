@@ -100,8 +100,10 @@ mobile/
    in; Library's tabs, which ask to sign in. Still to come: the account's own (likes,
    library tabs, adding to playlists, subscribing) with sign-in (8), Downloads (10, done),
    selecting and dragging rows. Search's YT Music, Library and Uploads tabs came later,
-   while signed in, each asked for once picked, and a song menu's Song info, with its
-   credits. Now playing's Related
+   while signed in, each asked for once picked; the search box's suggestions
+   (`mobile/rust/src/content/suggest.rs`), the account's past searches first, each with
+   its trash button, then the songs, artists and albums the words likely mean; and a
+   song menu's Song info, with its credits. Now playing's Related
    panel came later (`mobile/rust/src/content/related.rs`, `mobile/app/ui/Related.tsx`):
    the song's similar songs as rows, its playlists and artists as cards)*
 7. **Karaoke and background** — the renderer and Kawarp shader, frame for frame.

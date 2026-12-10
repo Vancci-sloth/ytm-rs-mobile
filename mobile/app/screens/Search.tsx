@@ -1,15 +1,33 @@
 // The search page (`pages::search`), stacked as a narrow window has it: the box, the top
 // result, the first songs, the rest by kind; a section's Show all is a page of its own
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
-import { useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
-import { act, go, toggleRecognize, tr, transferUsePick, useRecognize, usePlayer, useContent, useTransferPick, type Card, type PlayerState, type SearchScope, type Track, type TransferPick } from '../core';
+import { useEffect, useState } from 'react';
+import { Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import {
+  act,
+  go,
+  suggest,
+  toggleRecognize,
+  tr,
+  transferUsePick,
+  useRecognize,
+  usePlayer,
+  useContent,
+  useSuggestions,
+  useTransferPick,
+  type Card,
+  type PlayerState,
+  type SearchScope,
+  type Suggestions,
+  type Track,
+  type TransferPick,
+} from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { activeState, playTarget } from '../ui/Card';
 import { Cover } from '../ui/Cover';
 import { Chip, IconButton, Pill } from '../ui/controls';
-import { I } from '../ui/icon';
+import { I, Icon } from '../ui/icon';
 import { openMenu } from '../ui/Menu';
 import { PauseBars, Triangle } from '../ui/shapes';
 import { CardsShelf, GUTTER, useCardWidth, useRoom } from '../ui/Shelf';
@@ -160,14 +178,34 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   );
 }
 
-/** The search box: what's searched, searched again on Enter. */
+/** How long typing pauses before the suggestions are asked for (`shell::search_box`). */
+const SUGGEST_AFTER = 220;
+
+/** The search box: what's searched, searched again on Enter; while it's focused, the
+ * suggestions for what's typed under it (`shell::suggestions`). */
 function SearchBox({ query }: { query: string }) {
   const t = useTheme();
   const [text, setText] = useState(query);
+  const [focused, setFocused] = useState(!query);
   const recognizing = !!useRecognize()?.busy;
+  const s = useSuggestions(text);
   const c = t.color;
+  // Asked for once typing pauses, and as the box is focused.
+  useEffect(() => {
+    if (!focused) return;
+    const id = setTimeout(() => suggest(text), SUGGEST_AFTER);
+    return () => clearTimeout(id);
+  }, [text, focused]);
+  const search = (q: string) => {
+    if (!q.trim()) return;
+    setText(q);
+    Keyboard.dismiss();
+    setFocused(false);
+    go({ kind: 'Search', id: q.trim() });
+  };
+  const showing = focused && (s.terms.length > 0 || s.hits.length > 0);
   return (
-    <View style={{ marginHorizontal: GUTTER, marginVertical: 8, justifyContent: 'center' }}>
+    <View style={{ marginHorizontal: GUTTER, marginVertical: 8, justifyContent: 'center', zIndex: 10, elevation: showing ? 12 : 0 }}>
       <TextInput
         style={[
           t.font('regular', 14),
@@ -186,13 +224,76 @@ function SearchBox({ query }: { query: string }) {
         selectionColor={c.accent}
         value={text}
         onChangeText={setText}
-        onSubmitEditing={() => text.trim() && go({ kind: 'Search', id: text.trim() })}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onSubmitEditing={() => search(text)}
         returnKeyType="search"
       />
       {/* Recognize song, at the box's end: in the accent while it listens, and a tap stops it. */}
       <View style={{ position: 'absolute', right: 4 }}>
         <IconButton glyph={I.HEADPHONES} size={16} label={tr(recognizing ? 'recognize-cancel' : 'recognize-overline')} color={recognizing ? c.accent : c.textDim} onPress={() => void toggleRecognize()} />
       </View>
+      {showing ? (
+        <SuggestionList
+          s={s}
+          onTerm={search}
+          onHit={(card) => {
+            Keyboard.dismiss();
+            setFocused(false);
+            act({ type: 'Open', target: card.target });
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** The dropdown under the box: search terms, past searches first with their trash button,
+ * then the songs, videos, artists and albums the words most likely mean (a song plays,
+ * the rest open; a long press opens a hit's menu). */
+function SuggestionList({ s, onTerm, onHit }: { s: Suggestions; onTerm(q: string): void; onHit(c: Card): void }) {
+  const t = useTheme();
+  const { height } = useWindowDimensions();
+  const look = t.tokens.preset.app?.search_look ?? {};
+  const radius = Math.min(40, Math.max(0, look.drop_radius ?? 14));
+  const itemRadius = look.item_radius ?? 8;
+  const row = (pressed: boolean) => ({ borderRadius: itemRadius, backgroundColor: pressed ? t.glass(0.08) : 'transparent', flexDirection: 'row' as const, alignItems: 'center' as const });
+  return (
+    <View style={{ position: 'absolute', top: 48, left: 0, right: 0, borderRadius: radius, backgroundColor: t.color.menuSolid, padding: 6, elevation: 12, maxHeight: Math.max(160, height * 0.5) }}>
+      <ScrollView keyboardShouldPersistTaps="handled">
+        {s.terms.map((term) => (
+          <Pressable key={term.text} accessibilityRole="button" accessibilityLabel={term.text} onPress={() => onTerm(term.text)} style={({ pressed }) => [row(pressed), { height: 40 }]}>
+            <Icon glyph={term.forget ? I.HISTORY : I.SEARCH} size={15} color={t.color.textDim} style={{ width: 40, textAlign: 'center' }} />
+            <Text numberOfLines={1} style={{ flex: 1, marginLeft: 2 }}>
+              <Text style={[t.font('semibold', 15), { color: t.color.text }]}>{term.text.slice(0, term.bold)}</Text>
+              <Text style={[t.font('regular', 15), { color: t.color.textDim }]}>{term.text.slice(term.bold)}</Text>
+            </Text>
+            {/* A past search can be removed from the account's history. */}
+            {term.forget ? <IconButton glyph={I.TRASH_2} size={15} label={tr('nav-remove-recent-search')} color={t.color.textDim} onPress={() => act({ type: 'ForgetSearch', token: term.forget })} /> : null}
+          </Pressable>
+        ))}
+        {s.terms.length && s.hits.length ? <View style={{ height: 1, marginHorizontal: 12, marginVertical: 4, backgroundColor: t.glass(0.08) }} /> : null}
+        {s.hits.map(({ card, line }, i) => (
+          <Pressable
+            key={i}
+            accessibilityRole="button"
+            accessibilityLabel={card.title}
+            onPress={() => onHit(card)}
+            onLongPress={(e) => openMenu({ card }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+            style={({ pressed }) => [row(pressed), { height: 56 }]}
+          >
+            <Cover thumbs={card.thumbs} side={40} radius={card.round ? 20 : Math.min(6, t.tokens.radius.thumb)} style={{ marginLeft: 10 }} />
+            <View style={{ flex: 1, marginLeft: 12, marginRight: 12 }}>
+              <Text numberOfLines={1} style={[t.font('semibold', 14.5), { color: t.color.text }]}>
+                {card.title}
+              </Text>
+              <Text numberOfLines={1} style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 2 }]}>
+                {line}
+              </Text>
+            </View>
+          </Pressable>
+        ))}
+      </ScrollView>
     </View>
   );
 }

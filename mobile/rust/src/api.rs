@@ -581,6 +581,21 @@ pub fn related() -> Result<String, CoreError> {
     Ok(core.content.lock().unwrap().related(&video, hide).to_string())
 }
 
+/// The search box's text changed, or it was focused: its suggestions are asked for
+/// (`content::suggest`).
+#[uniffi::export]
+pub fn suggest(text: String) -> Result<(), CoreError> {
+    core()?.content.lock().unwrap().suggest(&text);
+    Ok(())
+}
+
+/// The search box's suggestions for `text`, as JSON (`content::suggestions_view`): none
+/// until they've come for it. Read again on `Event::Content`.
+#[uniffi::export]
+pub fn suggestions(text: String) -> Result<String, CoreError> {
+    Ok(core()?.content.lock().unwrap().suggestions_view(&text).to_string())
+}
+
 /// The Related panel's Try again.
 #[uniffi::export]
 pub fn related_retry() -> Result<(), CoreError> {

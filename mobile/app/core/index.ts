@@ -371,6 +371,21 @@ function readRelated(): Related | null {
 export const useRelated = () => useSyncExternalStore(subscribeComments, readRelated);
 export const relatedRetry = () => YtmCore.relatedRetry();
 
+/** The search box's suggestions (`shell::suggestions`): search terms, a past search with
+ * the token that removes it from the account's history, `bold` the typed part that starts
+ * each; then the songs, videos, artists and albums the words most likely mean. */
+export type Suggestions = { terms: { text: string; bold: number; forget: string | null }[]; hits: { card: Card; line: string }[] };
+let suggestionsView: { key: string; view: Suggestions } | null = null;
+function readSuggestions(text: string): Suggestions {
+  const key = `${revisions.get()}/${text}`;
+  if (suggestionsView?.key !== key) suggestionsView = { key, view: JSON.parse(YtmCore.suggestions(text)) };
+  return suggestionsView.view;
+}
+/** The suggestions for what's typed, read again as the pages change. */
+export const useSuggestions = (text: string) => useSyncExternalStore(revisions.subscribe, () => readSuggestions(text));
+/** Ask for the suggestions for what's typed. */
+export const suggest = (text: string) => YtmCore.suggest(text);
+
 /** "Play on" (mobile/rust/src/play_on.rs): this phone, and speakers on the network. */
 export type PlayOnSpeaker = { id: string; name: string; kind: string; glyph: string; picked: boolean; connecting: boolean; failed: string | null };
 export type PlayOn = {

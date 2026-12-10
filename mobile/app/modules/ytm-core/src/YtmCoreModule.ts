@@ -28,6 +28,11 @@ declare class YtmCoreModule extends NativeModule<Events> {
   related(): string;
   /** The Related panel's Try again. */
   relatedRetry(): void;
+  /** The search box's text changed, or it was focused: its suggestions are asked for. */
+  suggest(text: string): void;
+  /** The search box's suggestions for `text`, as JSON `{ terms: [{text, bold, forget}],
+   * hits: [{card, line}] }` (mobile/rust/src/content/suggest.rs). */
+  suggestions(text: string): string;
   /** Recognize song: `{ type: 'Toggle' | 'Close' | 'Play' | 'Playlist' | 'Denied' }`. Its
    * card comes as the player's `{ type: 'Recognize', card }` (mobile/rust/src/recognizing.rs). */
   recognize(json: string): void;

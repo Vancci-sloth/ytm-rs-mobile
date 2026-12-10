@@ -26,6 +26,7 @@ use crate::ytm::{HomePage, MoodPage, Scope};
 
 mod downloads;
 mod related;
+mod suggest;
 
 /// Offline, the page is asked for again quietly: first after this, then twice as long
 /// each time up to `ONLINE_WAIT_MOST` (the desktop's `ONLINE_WAIT_*`, #366).
@@ -143,6 +144,8 @@ pub(crate) struct Content {
     backend: Backend,
     /// Now playing's Related panel (`related.rs`).
     related: related::State,
+    /// The search box's suggestions (`suggest.rs`).
+    suggest: suggest::State,
     logged_in: bool,
     /// The sign-in page is open (`App::signing_in`).
     signing_in: Arc<AtomicBool>,
@@ -354,6 +357,7 @@ impl Content {
             dl,
             backend,
             related: related::State::default(),
+            suggest: suggest::State::default(),
             logged_in,
             signing_in: Arc::new(AtomicBool::new(false)),
             account_name: cache.name,
@@ -778,6 +782,7 @@ impl Content {
         self.history = None;
         self.uploads = None;
         self.scoped.clear();
+        self.suggest_reset();
         self.liked.clear();
         self.toast_after_unlike = None;
         // A question about adding to the last account's playlist goes with it.
@@ -1327,6 +1332,8 @@ impl Content {
                 self.changed();
             }
             Resp::Related { generation, epoch, shelves } => self.on_related(generation, epoch, shelves),
+            Resp::Suggest { query, round, terms, hits } => self.on_suggest(query, round, terms, hits, play.hide_explicit()),
+            Resp::SearchForgotten => self.on_search_forgotten(),
             Resp::Credits { video_id, credits: found } => {
                 if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
                     && track.id == video_id
@@ -2001,6 +2008,8 @@ impl Content {
                     self.dialog = None;
                 }
             }
+            // A past search out of the account's history, from the box's suggestions.
+            "ForgetSearch" => self.forget_search(str_of(&v, "token")?.to_owned()),
             "SongInfo" => {
                 let mut t: Track = of(&v, "track")?;
                 // Some home feed songs have no length until they play: then the stream's.

@@ -15,6 +15,7 @@ export const I = {
   CIRCLE_USER: '\u{e461}',
   USER: '\u{e19f}',
   SEARCH: '\u{e151}',
+  HISTORY: '\u{e1f5}',
   X: '\u{e1b2}',
   CHEVRON_LEFT: '\u{e06e}',
   CHEVRON_RIGHT: '\u{e06f}',
