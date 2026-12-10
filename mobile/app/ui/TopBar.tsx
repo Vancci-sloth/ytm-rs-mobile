@@ -1,5 +1,6 @@
 // The top of the screen on a phone (§1.13): back when there's a page behind, Home's
-// logo (the sidebar's), then search and the account. Forward has no
+// logo (the sidebar's), then the account (searching is a tab; its page has the box where
+// this bar would be). Forward has no
 // button: the way forward is kept, as the desktop keeps it, but a phone has no gesture
 // for it.
 import { useSyncExternalStore } from 'react';
@@ -32,6 +33,8 @@ const heroSubscribe = (f: () => void) => {
     heroSubs.delete(f);
   };
 };
+/** The search page has its box where the bar would be. */
+export const ownTopBar = (kind: string) => kind === 'Search';
 /** The pages drawn from the top of the screen, under the bar. */
 export const underTopBar = (kind: string) => kind === 'Album' || kind === 'Playlist' || kind === 'Artist';
 
@@ -134,10 +137,7 @@ export function TopBar({ inset }: { inset: number }) {
         )}
         <View style={{ flex: 1 }} />
         {frame.settingsOpen ? null : (
-          <>
-            <Button glyph={I.SEARCH} label={tr('nav-search-music')} onPress={() => go({ kind: 'Search', id: '' })} />
-            <AccountButton />
-          </>
+<AccountButton />
         )}
       </View>
     </View>

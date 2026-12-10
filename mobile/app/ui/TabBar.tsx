@@ -1,4 +1,4 @@
-// The sidebar's pages on a phone (§1.13): Home, Explore, Library and Listen together
+// The sidebar's pages on a phone (§1.13): Home, Search, Library and Listen together
 // along the bottom, with the same icons, lit in the sidebar's style (`shell::nav_bg`) on
 // a pill behind the icon. Tapping the page you're on reloads it, as clicking its row does.
 import { Pressable, Text, View } from 'react-native';
@@ -10,8 +10,9 @@ export const TAB_H = 64;
 
 const TABS: { glyph: string; label: string; page: Page; lit(p: Page): boolean }[] = [
   { glyph: I.HOUSE, label: 'settings-home', page: { kind: 'Home' }, lit: (p) => p.kind === 'Home' },
-  // A Moods & genres category is one of Explore's.
-  { glyph: I.COMPASS, label: 'nav-explore', page: { kind: 'Explore' }, lit: (p) => p.kind === 'Explore' || p.kind === 'Mood' },
+  // Search has Explore's shelves under its box, as YouTube Music's tab does; a Moods &
+  // genres category is one of them.
+  { glyph: I.SEARCH, label: 'settings-search', page: { kind: 'Search', id: '' }, lit: (p) => p.kind === 'Search' || p.kind === 'Explore' || p.kind === 'Mood' },
   { glyph: I.LIBRARY, label: 'nav-library', page: { kind: 'Library', id: 'Playlists' }, lit: (p) => p.kind === 'Library' },
   { glyph: I.USERS, label: 'nav-listen-together', page: { kind: 'Jam' }, lit: (p) => p.kind === 'Jam' },
 ];
@@ -59,14 +60,19 @@ export function TabBar({ inset }: { inset: number }) {
               // As Android's own navigation bar: the icon on a pill that's filled for the
               // page you're on, its name under it.
               <View style={{ alignItems: 'center' }}>
+                {/* Drawn anew as it's filled: a view that was clear and then gets a fill
+                    shows it without its corners. (Not as it's pressed: taking the view
+                    from under the finger ends the touch.) */}
                 <View
+                  key={s ? 'on' : 'off'}
                   style={{
                     width: 60,
                     height: 30,
                     borderRadius: 15,
                     alignItems: 'center',
                     justifyContent: 'center',
-                    backgroundColor: pressed && !s ? t.glass(item.hover ?? 0.05) : fill,
+                    backgroundColor: fill,
+                    opacity: pressed && !s ? 0.6 : 1,
                   }}
                 >
                   {style === 'bar' && s ? (

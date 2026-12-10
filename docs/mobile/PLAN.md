@@ -88,7 +88,14 @@ mobile/
    bar, tabs, the player bar with its seekable line and transport, the snackbar, Now
    playing sliding up behind the bar in the stacked layout with its Up next panel. The
    panel keeps 55% of the height where the desktop keeps 600 points. The background and
-   Lyrics came with 7)*
+   Lyrics came with 7. Since then the phone's frame follows YouTube Music's Android app,
+   which is what a thumb expects, with what's ours kept: Now playing is the big cover,
+   the title at its left with the heart, the song's actions as a row of pills, the seek
+   line and transport, and Up next / Lyrics / Related / Comments as tabs at the bottom
+   whose panel comes up while the cover shrinks beside the title; the player bar is the
+   mini player only; a song's or card's menu is a sheet from the bottom; an album, a
+   playlist or an artist starts with its picture under the top bar; the tabs are Home /
+   Search / Library / Listen together, Explore's shelves standing under Search's box)*
 6. **Content screens** — Home, Explore, Search, Library, album, artist, playlist,
    queue, with every menu action. *(done for what works signed out:
    `mobile/rust/src/content.rs` keeps what the pages load, page in and play as the

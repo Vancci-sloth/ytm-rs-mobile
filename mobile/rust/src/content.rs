@@ -1022,7 +1022,9 @@ impl Content {
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            // Opened to type in, there's nothing to search for yet (YouTube Music refuses it).
+            // Opened to type in, there's nothing to search for yet (YouTube Music refuses
+            // it): a phone shows Explore's shelves under the box meanwhile.
+            Page::Search(q) if q.trim().is_empty() => self.explore.is_none().then(|| Req::Explore(self.preferred_artist_ids())),
             Page::Search(q) if !q.trim().is_empty() && self.scope_for(q) == Scope::Everywhere && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(search_req(q)),
             // The Library or Uploads tab of a search: only asked for once it's picked.
             Page::Search(q) => {
@@ -1069,6 +1071,7 @@ impl Content {
             Page::Library(LibTab::History) => self.history.is_some(),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(_) => self.library.is_some(),
+            Page::Search(q) if q.trim().is_empty() => self.explore.is_some(),
             Page::Search(q) => self.shown_results(q).is_some(),
             _ => false,
         };

@@ -21,7 +21,7 @@ import { VideoFullLayer } from './ui/VideoFull';
 import { Snackbar } from './ui/Snackbar';
 import { useSwipe } from './ui/swipe';
 import { TAB_H, TabBar } from './ui/TabBar';
-import { TOP_H, TopBar, underTopBar } from './ui/TopBar';
+import { ownTopBar, TOP_H, TopBar, underTopBar } from './ui/TopBar';
 import { TransferCard } from './ui/TransferCard';
 
 // The core first: the look and the frame come from it.
@@ -88,6 +88,7 @@ function Frame() {
   const pageIn = usePageIn(frame.visits);
   const barRoom = track ? BAR_H : 0;
   const under = !frame.settingsOpen && underTopBar(frame.page.kind);
+  const own = !frame.settingsOpen && ownTopBar(frame.page.kind);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.color.bg }}>
@@ -97,15 +98,18 @@ function Frame() {
         <Backdrop light={t.light} />
         <View style={{ flex: 1, paddingBottom: TAB_H + insets.bottom + barRoom }}>
           {/* A page with a picture at its top (an album, an artist) starts at the top of
-              the screen, the bar over it; the rest start under the bar. */}
-          <Animated.View style={[{ flex: 1, paddingTop: under ? 0 : insets.top + TOP_H }, pageIn]}>
+              the screen, the bar over it; searching has its box for a bar; the rest start
+              under the bar. */}
+          <Animated.View style={[{ flex: 1, paddingTop: under ? 0 : own ? insets.top : insets.top + TOP_H }, pageIn]}>
             <PageView key={JSON.stringify(frame.page) + frame.settingsOpen} />
           </Animated.View>
           {/* A Spotify transfer's progress, above the player while browsing. */}
           <TransferCard />
-          <View style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
-            <TopBar inset={insets.top} />
-          </View>
+          {own ? null : (
+            <View style={{ position: 'absolute', left: 0, right: 0, top: 0 }}>
+              <TopBar inset={insets.top} />
+            </View>
+          )}
         </View>
         <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
           <TabBar inset={insets.bottom} />

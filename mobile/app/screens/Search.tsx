@@ -1,4 +1,6 @@
-// The search page (`pages::search`), stacked as a narrow window has it: the box, the top
+// The search page (`pages::search`), stacked as a narrow window has it: the box (where
+// the top bar would be, with the way back in it), then Explore's shelves until something
+// is searched for, or the top
 // result, the first songs, the rest by kind; a section's Show all is a page of its own
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
 import { useEffect, useState } from 'react';
@@ -6,12 +8,14 @@ import { Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimens
 import {
   act,
   go,
+  shell,
   suggest,
   toggleRecognize,
   tr,
   transferUsePick,
   useRecognize,
   usePlayer,
+  useShell,
   useContent,
   useSuggestions,
   useTransferPick,
@@ -33,7 +37,9 @@ import { PauseBars, Triangle } from '../ui/shapes';
 import { CardsShelf, GUTTER, useCardWidth, useRoom } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
 import { Linked, SongRow } from '../ui/SongRow';
+import { TOP_H } from '../ui/TopBar';
 import { PageScroll, PageTitle, Placeholder } from './common';
+import { Explore } from './Home';
 
 type Results = {
   empty: boolean;
@@ -165,7 +171,7 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   return (
     <PageScroll onNearEnd={() => a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
       {pick ? <View style={{ marginHorizontal: -GUTTER }}><PickBanner b={pick} /></View> : null}
-      <View style={{ height: 8 }} />
+      <View style={{ height: 10 }} />
       <View style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center' }}>
         <IconButton glyph={I.CHEVRON_LEFT} size={20} label={tr('nav-back')} onPress={() => act({ type: 'SearchAll', section: null })} />
         <Text style={[t.font('bold', 24), { color: t.color.text, flex: 1, marginLeft: 4 }]}>{a.title}</Text>
@@ -212,18 +218,20 @@ function SearchBox({ query }: { query: string }) {
     go({ kind: 'Search', id: q.trim() });
   };
   const showing = focused && (s.terms.length > 0 || s.hits.length > 0 || !!s.link);
+  const canGoBack = useShell().canGoBack;
+  // The box stands where the top bar would, the way back at its start.
   return (
-    <View style={{ marginHorizontal: GUTTER, marginVertical: 8, justifyContent: 'center', zIndex: 10, elevation: showing ? 12 : 0 }}>
+    <View style={{ marginHorizontal: GUTTER - 4, height: TOP_H, justifyContent: 'center', zIndex: 10, elevation: showing ? 12 : 0 }}>
       <TextInput
         style={[
-          t.font('regular', 14),
+          t.font('regular', 15),
           {
-            paddingLeft: 16,
+            paddingLeft: 46,
             paddingRight: 46,
-            height: 42,
+            height: 44,
             backgroundColor: t.glass(t.tokens.preset.app.search_alpha ?? 0.09),
             color: c.text,
-            borderRadius: t.tokens.preset.app.search_radius ?? t.tokens.radius.widget,
+            borderRadius: Math.max(t.tokens.preset.app.search_radius ?? t.tokens.radius.widget, 22),
           },
         ]}
         autoFocus={!query}
@@ -237,8 +245,17 @@ function SearchBox({ query }: { query: string }) {
         onSubmitEditing={() => search(text)}
         returnKeyType="search"
       />
+      <View style={{ position: 'absolute', left: 5 }}>
+        {canGoBack ? (
+          <IconButton glyph={I.CHEVRON_LEFT} size={20} label={tr('nav-back')} onPress={() => shell({ type: 'Back' })} />
+        ) : (
+          <View style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon glyph={I.SEARCH} size={17} color={c.textDim} />
+          </View>
+        )}
+      </View>
       {/* Recognize song, at the box's end: in the accent while it listens, and a tap stops it. */}
-      <View style={{ position: 'absolute', right: 4 }}>
+      <View style={{ position: 'absolute', right: 5 }}>
         <IconButton glyph={I.HEADPHONES} size={16} label={tr(recognizing ? 'recognize-cancel' : 'recognize-overline')} color={recognizing ? c.accent : c.textDim} onPress={() => void toggleRecognize()} />
       </View>
       {showing ? (
@@ -319,7 +336,7 @@ function SuggestionList({ s, onTerm, onHit, onLink }: { s: Suggestions; onTerm(q
   const itemRadius = look.item_radius ?? 8;
   const row = (pressed: boolean) => ({ borderRadius: itemRadius, backgroundColor: pressed ? t.glass(0.08) : 'transparent', flexDirection: 'row' as const, alignItems: 'center' as const });
   return (
-    <View style={{ position: 'absolute', top: 48, left: 0, right: 0, borderRadius: radius, backgroundColor: t.color.menuSolid, padding: 6, elevation: 12, maxHeight: Math.max(160, height * 0.5) }}>
+    <View style={{ position: 'absolute', top: TOP_H - 2, left: 0, right: 0, borderRadius: radius, backgroundColor: t.color.menuSolid, padding: 6, elevation: 12, maxHeight: Math.max(160, height * 0.5) }}>
       <ScrollView keyboardShouldPersistTaps="handled">
         {s.link ? <LinkRow link={s.link} onPress={onLink} /> : null}
         {s.terms.map((term) => (
@@ -390,7 +407,10 @@ export function Search({ query }: { query: string }) {
     <View style={{ flex: 1 }}>
       {pick ? <PickBanner b={pick} /> : null}
       <SearchBox query={query} />
-      {!query ? null : (
+      {/* Nothing searched for yet: what there is to explore, as YouTube Music's tab has. */}
+      {!query ? (
+        <Explore />
+      ) : (
         <PageScroll>
           {view.state.signedIn ? <ScopeTabs shown={view.state.scope ?? 'Everywhere'} /> : null}
           {!r ? (

@@ -33,6 +33,8 @@ export function PageScroll({ children, onNearEnd, hero }: { children: ReactNode;
       }}
       onContentSizeChange={() => onNearEnd && scroll.h > 0 && onNearEnd()}
       scrollEventThrottle={hero ? 16 : 32}
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}
       refreshControl={
         <RefreshControl refreshing={false} progressViewOffset={hero ? insets.top + TOP_H : 0} onRefresh={() => act({ type: 'Refresh' })} colors={[t.color.accent]} progressBackgroundColor={t.color.menuSolid} />
