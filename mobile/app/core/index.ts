@@ -44,6 +44,8 @@ export type PlayerState = {
    * crossfades to the next song's after `fade[0]` seconds, in `fade[1]`. */
   fullbleed?: { light: number; fade: [number, number] | null } | null;
   queue: Track[];
+  /** More songs are on their way to the queue's end (a radio asked for). */
+  moreComing?: boolean;
   index: number | null;
   generation: number;
   playing: boolean;

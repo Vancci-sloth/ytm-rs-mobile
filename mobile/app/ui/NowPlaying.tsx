@@ -27,6 +27,7 @@ import { RelatedPanel } from './Related';
 import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
 import { Equalizer } from './SongRow';
 import { ROOMY, SeekLine } from './SeekLine';
+import { SkeletonRows } from './skeleton';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
@@ -433,8 +434,15 @@ function UpNext({ onScroll }: { onScroll(): void }) {
     onScroll,
   );
   const movable = !state?.jam?.guest;
+  const { width } = useWindowDimensions();
+  // Scrolled by hand to its end, more songs like its last one are asked for (`Player::more`);
+  // not when it gets there by itself, following the song playing.
+  const dragged = useRef(false);
+  // When it last asked: the core is told once as the end comes, not at every step of the scroll.
+  const asked = useRef(0);
   // Scrolled to the song playing when it changes.
   useEffect(() => {
+    dragged.current = false;
     if (index != null && list.current) list.current.scrollToIndex({ index, animated: true, viewPosition: 0 });
   }, [index]);
   if (!state || state.queue.length === 0)
@@ -461,10 +469,21 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       keyExtractor={(tr, i) => `${i}:${tr.id}`}
       getItemLayout={(_, i) => ({ length: QUEUE_ROW, offset: QUEUE_ROW * i, index: i })}
       initialScrollIndex={index ?? 0}
-      onScrollBeginDrag={onScroll}
+      onScrollBeginDrag={() => {
+        dragged.current = true;
+        onScroll();
+      }}
       scrollEnabled={drag.scrollEnabled}
-      onScroll={drag.onScroll}
+      onScroll={(e) => {
+        drag.onScroll(e);
+        const n = e.nativeEvent;
+        if (dragged.current && !state.moreComing && n.contentSize.height - (n.contentOffset.y + n.layoutMeasurement.height) < 2 * QUEUE_ROW && Date.now() - asked.current > 1000) {
+          asked.current = Date.now();
+          act({ type: 'QueueMore' });
+        }
+      }}
       scrollEventThrottle={16}
+      ListFooterComponent={state.moreComing ? <SkeletonRows n={2} width={width} /> : undefined}
       renderItem={({ item, index: i }) => (
         <Row
           track={item}

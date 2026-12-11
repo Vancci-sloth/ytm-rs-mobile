@@ -1004,6 +1004,8 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
         "resumeAtMs": p.resume_at.map(|d| d.as_millis() as u64),
         "sleep": sleep,
         "ended": p.ended,
+        // A radio is on its way: Up next's end shows songs coming.
+        "moreComing": p.radio_pending.is_some(),
         "backupOffered": p.backup_prompt == crate::player::BackupPrompt::Open,
         "settings": settings_json(&p.settings),
         // Settings › Playback › Keep screen on, while playing (`awake::Keep::of`).

@@ -770,6 +770,23 @@ impl Player {
         }
     }
 
+    /// Up next was scrolled to its end: songs like its last one join it, as autoplay's do
+    /// once the song playing is the last. Once for each last song: a radio with nothing
+    /// new isn't asked for over and over.
+    #[cfg_attr(not(ytm_mobile), allow(dead_code))]
+    pub fn more(&mut self) {
+        if !self.settings.autoplay || self.radio_pending.is_some() || self.jam.guest() || self.queue.fill.is_some() || self.queue.repeat == Repeat::All {
+            return;
+        }
+        let Some(last) = self.queue.entries.last().map(|e| e.track.clone()) else { return };
+        if self.radio_more.as_deref() == Some(last.id.as_str()) {
+            return;
+        }
+        self.radio_more = Some(last.id.clone());
+        self.ask_radio(last, None);
+        self.radio_top_up = Some(self.radio_asks);
+    }
+
     /// A radio came (`Resp::Radio`): Smart shuffle's, to mix in, or one for the queue.
     pub fn on_radio(&mut self, seed: String, tracks: Vec<Track>, smart: bool, ask: u64) {
         // Smart shuffle's: only the latest one asked for, while the queue is still
@@ -816,7 +833,10 @@ impl Player {
 
     /// A radio couldn't come (its error is shown already).
     pub fn radio_failed(&mut self, ask: u64) {
-        self.radio_pending.take_if(|p| *p == ask);
+        // Up next's end may ask for it again.
+        if self.radio_pending.take_if(|p| *p == ask).is_some() {
+            self.radio_more = None;
+        }
     }
 
     /// What play `generation` of `listed` turned out to play: its song version, or (`None`)

@@ -166,6 +166,9 @@ pub struct Player {
     /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
     /// Start radio: unchecking Autoplay before it comes drops it (#648).
     radio_top_up: Option<u64>,
+    /// The queue's last song when Up next's end last asked for more like it (`more`): not
+    /// asked again for the same song, whose radio had nothing new.
+    radio_more: Option<String>,
     /// The song whose radio is on its way for Smart shuffle.
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
@@ -211,6 +214,7 @@ impl Player {
             radio_pending: None,
             radio_asks: 0,
             radio_top_up: None,
+            radio_more: None,
             smart_seed: None,
             ended: false,
             handoff: false,

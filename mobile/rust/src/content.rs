@@ -2437,6 +2437,8 @@ impl Content {
             "QueueNext" => self.queue_next(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueRemove" => self.queue_remove(v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize, play),
             "QueueClear" => self.queue_clear(play),
+            // Up next scrolled to its end: more songs like its last one.
+            "QueueMore" => play.with(|p| p.more()),
             // A queued song dragged to `gap`, checked to still be the song it was.
             "QueueMove" => {
                 let n = |k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
