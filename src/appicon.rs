@@ -88,17 +88,14 @@ impl Variant {
 
     /// Side, in px of the 256 px canvas, of the square the artwork is shrunk to for the Dock.
     fn dock_body(&self) -> u32 {
-        if self.id == CLASSIC { CLASSIC_BODY } else { DOCK_BODY }
+        DOCK_BODY
     }
 }
 
 const ICON_CANVAS: u32 = 256;
-/// Apple's icon grid puts the body at about 80% of the canvas (824 of 1024 px); the other icons
-/// are full-bleed squares, so they shrink to this.
+/// Apple's icon grid puts the body at about 80% of the canvas (824 of 1024 px); the icons are
+/// full-bleed squares, so they shrink to this.
 const DOCK_BODY: u32 = 208;
-/// The classic logo is already padded inside its canvas and wider than tall (about 242 px of 256
-/// wide), so it shrinks by 0.85 to land at the same visible width as the others.
-const CLASSIC_BODY: u32 = 218;
 
 /// `img` shrunk to `body` px square and centered on a transparent canvas of its own size.
 fn inset(img: &image::RgbaImage, body: u32) -> image::RgbaImage {
@@ -790,7 +787,7 @@ mod tests {
     const MACOS_ICON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon-macos.png");
 
     fn macos_icon() -> image::RgbaImage {
-        inset(&get(CLASSIC).rgba(ICON_CANVAS).unwrap(), CLASSIC_BODY)
+        inset(&get(CLASSIC).rgba(ICON_CANVAS).unwrap(), DOCK_BODY)
     }
 
     /// The app bundle's icon (macos/bundle.sh) is the classic icon shrunk for the Dock, drawn

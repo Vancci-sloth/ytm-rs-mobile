@@ -899,27 +899,22 @@ fn appearance() -> Section {
     )
 }
 
-/// The launcher's icons (`appicon::ALL`), with their names.
-const APP_ICONS: [&str; 10] = ["classic", "official", "smilering", "gear", "wave", "vinyl", "lyrics", "duet", "kawarp", "fluent"];
+/// The launcher's icons: Onii-Sound's mark in its three colourways, the first the one a
+/// new install has (the app's plugins/withAppIcons.js makes a launcher entry of each).
+const APP_ICONS: [&str; 3] = ["sumi", "washi", "shu"];
 
+/// A colourway's name, the brand's own for the colour behind the mark: ink, paper, red.
 fn app_icon_name(id: &str) -> &'static str {
     match id {
-        "official" => "YT Music",
-        "smilering" => tr!("settings-app-icon-smile-ring"),
-        "gear" => tr!("settings-app-icon-rust-gear"),
-        "wave" => tr!("settings-app-icon-waveform"),
-        "vinyl" => tr!("settings-app-icon-record"),
-        "lyrics" => tr!("settings-app-icon-lit-line"),
-        "duet" => tr!("settings-app-icon-duet"),
-        "kawarp" => tr!("settings-app-icon-warp"),
-        "fluent" => "Fluent",
-        _ => tr!("settings-app-icon-classic"),
+        "washi" => "Washi",
+        "shu" => "Shu",
+        _ => "Sumi",
     }
 }
 
-/// The launcher's icon picked (`app_icon`): the classic one until another is.
+/// The launcher's icon picked (`app_icon`): the first until another is.
 pub(crate) fn app_icon_id() -> String {
-    get("app_icon").filter(|id| APP_ICONS.contains(&id.as_str())).unwrap_or_else(|| "classic".to_owned())
+    get("app_icon").filter(|id| APP_ICONS.contains(&id.as_str())).unwrap_or_else(|| APP_ICONS[0].to_owned())
 }
 
 /// Settings › App icon (`settings_app_icon`): the launcher's icon, a tile each. There's
@@ -1233,8 +1228,9 @@ pub(crate) fn cache_known() -> Option<u64> {
 /// files to open: Android keeps the app's log.
 fn about() -> Section {
     let version = crate::update::build_version();
-    let mut rows = vec![row("version", &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), pills(vec![pill(tr!("settings-copy"), Some("COPY"), false, "copy")]))];
+    let mut rows = vec![row("version", &format!("Onii-Sound {version}"), Some(tr!("settings-about-tagline")), pills(vec![pill(tr!("settings-copy"), Some("COPY"), false, "copy")]))];
     for (title, desc) in [
+        (tr!("settings-about-based-on"), tr!("settings-about-based-on-credit")),
         (tr!("settings-lyrics"), tr!("settings-about-lyrics-sources")),
         (tr!("settings-themes"), tr!("settings-about-themes-credit")),
         (tr!("settings-background"), tr!("settings-about-background-credit")),
@@ -1264,7 +1260,7 @@ fn sign_off() -> Section {
         }
         None => tr!("settings-counting-downloads").to_owned(),
     };
-    let mut sec = section("", vec![row("sign_off", "ytm-rs", Some(&text), json!({ "kind": "signoff", "icon": app_icon_id() }))]);
+    let mut sec = section("", vec![row("sign_off", "Onii-Sound", Some(&text), json!({ "kind": "signoff", "icon": app_icon_id() }))]);
     sec.title.clear();
     sec
 }

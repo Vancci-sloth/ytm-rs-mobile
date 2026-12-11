@@ -1,16 +1,21 @@
 {
   "expo": {
-    "name": "YT Music",
+    "name": "Onii-Sound",
     "slug": "ytm-rs-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/appicons/classic.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "predictiveBackGestureEnabled": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundColor": "#0A0A0B"
+      },
       "package": "io.github.vanccisloth.ytmrsmobile",
       "intentFilters": [
         {

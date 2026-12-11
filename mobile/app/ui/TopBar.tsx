@@ -1,11 +1,10 @@
 // The top of the screen on a phone (§1.13): back when there's a page behind, Home's
-// logo (the sidebar's), then the account (searching is a tab; its page has the box where
+// logo, then the account (searching is a tab; its page has the box where
 // this bar would be). Forward has no
 // button: the way forward is kept, as the desktop keeps it, but a phone has no gesture
 // for it.
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Animated, Image, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
-import { Triangle } from './shapes';
 import { go, shell, tr, useAccount, useShell } from '../core';
 import { openAccount } from './Account';
 import { useTheme } from '../theme';
@@ -74,16 +73,22 @@ export const underTopBar = (kind: string) => kind === 'Album' || kind === 'Playl
 /** The tabs' pages, and what the bar calls them ('' for Home: its logo says it). */
 const ROOTS: Record<string, string | undefined> = { Home: '', Library: 'nav-library', Jam: 'nav-listen-together' };
 
-/** The sidebar's logo mark: a red disc with a white ring and play triangle (`shell.rs:599`). */
+const MARK_BARS = require('../assets/brand/mark-bars.png');
+const MARK_THREADS = require('../assets/brand/mark-threads.png');
+const WORDMARK = require('../assets/brand/wordmark.png');
+
+/** Onii-Sound's logo: the disc of bars in the text's colour with its red threads over
+ * it, then the wordmark (mobile/tools/app-icons.py draws the three pictures). The mark's
+ * box is the threads', so the disc is 26 points across in its 32. */
 function Logo() {
-  // 26 points across, as YouTube Music's: the sidebar's 32-point mark, scaled.
-  const k = 26 / 32;
+  const t = useTheme();
   return (
-    <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgb(255,0,51)' }}>
-      <View style={{ position: 'absolute', left: 13 - 10.3 * k, top: 13 - 10.3 * k, width: 20.6 * k, height: 20.6 * k, borderRadius: 10.3 * k, borderWidth: 1.4, borderColor: '#ffffff' }} />
-      <View style={{ position: 'absolute', left: 0.4, top: 0, width: 26, height: 26 }}>
-        <Triangle r={4.6 * k} color="#ffffff" box={26} />
+    <View accessible accessibilityRole="header" accessibilityLabel="Onii-Sound" style={{ flexDirection: 'row', alignItems: 'center', marginLeft: -3 }}>
+      <View style={{ width: 32, height: 32 }}>
+        <Image source={MARK_BARS} fadeDuration={0} style={{ position: 'absolute', width: 32, height: 32, tintColor: t.color.text }} />
+        <Image source={MARK_THREADS} fadeDuration={0} style={{ position: 'absolute', width: 32, height: 32 }} />
       </View>
+      <Image source={WORDMARK} fadeDuration={0} style={{ width: 13 * (1046 / 96), height: 13, marginLeft: 5, tintColor: t.color.text }} />
     </View>
   );
 }
@@ -141,7 +146,6 @@ export function TopBar({ inset }: { inset: number }) {
   const over = useSyncExternalStore(heroSubscribe, () => hero);
   const name = useSyncExternalStore(heroSubscribe, () => named);
   const page = frame.page;
-  const logo = t.tokens.preset.app.top_bar ?? {};
   // The pages the tabs lead to have no way back shown (Android's Back still goes back):
   // they say what they are instead, Home with the logo.
   // What was played is a page of its own, come to from Library or the account.
@@ -161,10 +165,6 @@ export function TopBar({ inset }: { inset: number }) {
         {page.kind === 'Home' && !frame.settingsOpen ? (
           <Pressable onPress={() => go({ kind: 'Home' })} style={{ flexDirection: 'row', alignItems: 'center' }}>
             <Logo />
-            {/* The wordmark: bold and narrow, close against the mark. */}
-            <Text allowFontScaling={false} style={[t.font('bold', logo.logo_text ? 17 : 21), { color: t.color.text, marginLeft: 3, letterSpacing: -0.8, lineHeight: 26, transform: [{ scaleX: 0.86 }], transformOrigin: 'left' }]}>
-              {logo.logo_text || 'Music'}
-            </Text>
           </Pressable>
         ) : filled && over ? (
           <Animated.Text numberOfLines={1} style={[t.font('regular', 20), { color: t.color.text, flexShrink: 1, opacity: filled }]}>

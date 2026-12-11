@@ -369,7 +369,7 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" files/* --clobber
             gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$([ -n "$HOLD_LATEST" ] && echo false || echo true)"
           else
-            gh release create "$GITHUB_REF_NAME" files/* --draft --title "ytm-rs ${GITHUB_REF_NAME#v}" --notes ""
+            gh release create "$GITHUB_REF_NAME" files/* --draft --title "Onii-Sound ${GITHUB_REF_NAME#v}" --notes ""
           fi
 
   nightly:
@@ -411,7 +411,7 @@ jobs:
             fi
           } > notes.md
           cat notes.md
-          gh release create "$tag" files/* --draft --prerelease --target "$GITHUB_SHA" --title "ytm-rs $VERSION" --notes-file notes.md
+          gh release create "$tag" files/* --draft --prerelease --target "$GITHUB_SHA" --title "Onii-Sound $VERSION" --notes-file notes.md
           gh release edit "$tag" --draft=false --prerelease
 
       # The newest few nightlies are plenty; delete the rest, tags too.

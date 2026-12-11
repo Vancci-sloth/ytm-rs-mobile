@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
 install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .rpm. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
+echo "Installed from the .rpm. This file has Onii-Sound tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
 chmod 644 "$pkg/usr/lib/ytm-rs/rpm.txt"
 mkdir -p "$pkg/usr/bin"
 ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"

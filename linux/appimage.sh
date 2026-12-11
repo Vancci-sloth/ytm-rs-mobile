@@ -36,7 +36,7 @@ install -Dm644 "$root/linux/LICENSE-openssl.txt" "$app/usr/share/licenses/ytm-rs
     echo
     cat "$APPIMAGE_RUNTIME_LICENSE"
 } > "$app/usr/share/licenses/ytm-rs/runtime.txt"
-echo "Run from the AppImage. This file has ytm-rs update by replacing the AppImage file it was started from." > "$app/usr/lib/ytm-rs/appimage.txt"
+echo "Run from the AppImage. This file has Onii-Sound update by replacing the AppImage file it was started from." > "$app/usr/lib/ytm-rs/appimage.txt"
 # The AppImage starts AppRun; the app beside its marker, wherever the image is mounted.
 cat > "$app/AppRun" <<'EOF'
 #!/bin/sh

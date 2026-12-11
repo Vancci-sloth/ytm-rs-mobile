@@ -1,6 +1,6 @@
-# ytm-rs mobile port: UI specification
+# Onii-Sound mobile port: UI specification
 
-This document specifies the desktop egui interface of ytm-rs so it can be rebuilt as an Android app in Expo / React Native + react-native-skia + Reanimated, with the Rust networking and audio core reused through FFI. The goal is a faithful recreation: the same screens, behavior, look and motion, changed only where a phone forces it (touch instead of a pointer, a narrow portrait screen, no window chrome).
+This document specifies the desktop egui interface of Onii-Sound so it can be rebuilt as an Android app in Expo / React Native + react-native-skia + Reanimated, with the Rust networking and audio core reused through FFI. The goal is a faithful recreation: the same screens, behavior, look and motion, changed only where a phone forces it (touch instead of a pointer, a narrow portrait screen, no window chrome).
 
 It was written from the source at commit `3a53a75` (main, 2026-12-06), including the uncommitted changes in the working tree at that time. Every claim cites `file:line`. When the Rust code changes, the line numbers drift. Search for the cited function name instead.
 
@@ -166,7 +166,7 @@ The refresh arrow (Lucide `rotate-cw`) is not in the font. It is drawn by hand (
 | Sidebar width while animating | `side_w = full − (full − rail) · collapse` | `mod.rs:2355-2357` |
 | Sidebar frame margins | left 14, right 14, top `top_margin(16, 32)` (+56 on macOS), bottom 16 | `mod.rs:2338-2341` |
 | Sidebar style | Glass: fill `panel(0.28)`, alpha × `clamp(page_scrolled / 40, 0, 1)` when `scroll_fill`. Transparent / Solid / Floating: floating adds outer margin L10 R4 T10 B10, inner 12×14, radius `max(panel_radius, 12)`, stroke `glass_panel(0.08)` | `mod.rs:2335-2353` |
-| Player bar | 86 (ytm-rs; struct default 72). Floating: + `bar_margin[1]` (14), side margins 14 | `mod.rs:1902-1905, 2288-2290` |
+| Player bar | 86 (Onii-Sound; struct default 72). Floating: + `bar_margin[1]` (14), side margins 14 | `mod.rs:1902-1905, 2288-2290` |
 | Player bar fill (docked) | `bar_fill(flat, look, bar_alpha = 0.55)` → `theme::panel(0.55)`; `bar_np_alpha` while NP is open; 1 px border `glass(bar_border_alpha or 0.1)` when the theme asks | `mod.rs:2291-2300`, `shell.rs:205-213` |
 | Up next widths | `QUEUE_W = (min 300, default 340, max 720)`; page keeps `QUEUE_PAGE_MIN = 480` | `shell.rs:2689-2691` |
 | Toast position | centre-bottom at `screen.bottom − 104` (18 pt above an 86 pt bar), rising from 14 pt lower | `shell.rs:2915` |
@@ -223,7 +223,7 @@ The row is `interact_size.y` tall, laid out left to right.
   - Label at `x0 + 48 + slide·h`: semibold 15 when selected, regular 15 otherwise (`shell.rs:640, 673, 684`).
   - On a labelled rail (`t > 0.5`), the label is regular 10.5 under the icon (icon at cy−9, label at cy+14), elided with "…" (`shell.rs:645, 672-676`).
 - **Selected/hover background** (`nav_bg`, `shell.rs:380-424`), by style:
-  - `Pill` (ytm-rs): fill `glass(hover·h + selected·s)` = `glass(0.05h + 0.10s)`.
+  - `Pill` (Onii-Sound): fill `glass(hover·h + selected·s)` = `glass(0.05h + 0.10s)`.
   - `Text`: accent label.
   - `Inverse`: text-colour fill.
   - `Accent`: `accent @ 0.22·s`.
@@ -298,7 +298,7 @@ The list's height = available − bottom block. The bottom block = `nav_h + 8 + 
    - Fill `accent @ (0.22 + 0.12h)`, radius `corner(12)`.
    - SPARKLES icon 18.
    - Title semibold 13.5 at (46, 17): "Restart to update" or "Update available".
-   - Second line regular 12 at (46, 35): "ytm-rs {v}" at 0.75 alpha.
+   - Second line regular 12 at (46, 35): "Onii-Sound {v}" at 0.75 alpha.
    - Click when Available → release notes dialog. When Ready → `restart_to_update()`.
    - Desktop only.
 
@@ -1445,7 +1445,7 @@ Works signed out and offline. Data: `app.downloads: Option<Vec<Track>>` read fro
 ### 2.16 Notes (release notes dialog and "Updated" card) (notes.rs)
 - Markdown subset parser: `#` headings, paragraphs, `- `/`* ` bullets (continuation lines join), inline `**bold**`, `` `code` `` (backticks dropped), `[text](url)`, bare http(s) URLs (trailing punctuation trimmed) (notes.rs:11-113).
 - Render (`show`, size 14): heading semibold size+1 (12 space before except first, 4 after); paragraph regular, line height 1.5×, colour gray225 (dark) / text (light), 6 after; bullet: dot r2.2 at (left+6, top+0.75·size), text indented 18, 4 after; links blue (62,166,255 dark / 0,102,204 light), hand cursor + underline on hover, click opens browser (notes.rs:115-207, 229-232).
-- **Dialog** (`dialog`, notes.rs:268-358): modal, width `min(540, screen-48)`, surface = menu colour (gray28 dark, alpha ≥0.85) with 1-px rule border, radius menu_radius, shadow (0,24) blur 70 `shade(0.55)`, backdrop `shade(0.55)`. Header margins 28/28/24/18: SPARKLES 15 accent + UPPERCASE semibold 12 dim letter-spaced 1 (`window-update-available` / `window-update-ready` / `settings-whats-new`); 8; "ytm-rs {version}" bold 26; 6; status line regular 13.5 dim. Rule. Scroll body max height `clamp(screen_h-330, 160, 460)` margins 28/28/18/18: notes (or loader + `window-loading-notes`), 8, GitHub link `window-release-notes-github` regular 13. Rule. Footer margins 28/16, right-aligned pills spacing 10: Download+Later / Close / Restart to update+Later / Close.
+- **Dialog** (`dialog`, notes.rs:268-358): modal, width `min(540, screen-48)`, surface = menu colour (gray28 dark, alpha ≥0.85) with 1-px rule border, radius menu_radius, shadow (0,24) blur 70 `shade(0.55)`, backdrop `shade(0.55)`. Header margins 28/28/24/18: SPARKLES 15 accent + UPPERCASE semibold 12 dim letter-spaced 1 (`window-update-available` / `window-update-ready` / `settings-whats-new`); 8; "Onii-Sound {version}" bold 26; 6; status line regular 13.5 dim. Rule. Scroll body max height `clamp(screen_h-330, 160, 460)` margins 28/28/18/18: notes (or loader + `window-loading-notes`), 8, GitHub link `window-release-notes-github` regular 13. Rule. Footer margins 28/16, right-aligned pills spacing 10: Download+Later / Close / Restart to update+Later / Close.
 - **"Updated" card** (`card`, notes.rs:360-427): bottom-right, 24 from right, 20 above the player bar, slides up 16 px and fades in (anim 0.35); width 330, margins L18 R12 T14 B16; title semibold 15 `window-updated`, 3, subtitle regular 13 dim `window-what-changed`; × icon 16 `window-dismiss`; 10; up to 3 summary items (feature headings + first sentence of bullets, "Fixes" heading skipped) each a 318×22 line with dot r2.2 and regular 13.5 text one row, plus faint "+N more" (`window-more-changes`); 12; pills `window-all-notes` (primary → opens dialog) and `window-got-it` (spacing 8).
 - **Phone**: dialog → bottom sheet or full-screen modal; card → snackbar-like card above the mini player. (Self-update/Restart doesn't apply on Android; keep "What's new" only.)
 
@@ -2639,7 +2639,7 @@ In-window shortcuts list (`settings_shortcuts`, pages.rs:3864-3906):
 ### 4.20 Advanced (pages.rs:2364-2369)
 
 Section "Advanced" (`settings_advanced`, pages.rs:3513-3560). **Every row is desktop-only; drop the section on Android.**
-- Linux only: `settings-title-bar` dropdown 120: Automatic / ytm-rs's / System's. Saved to the **file** `titlebar` (titlebar.rs:52-86). Restart.
+- Linux only: `settings-title-bar` dropdown 120: Automatic / Onii-Sound's / System's. Saved to the **file** `titlebar` (titlebar.rs:52-86). Restart.
 - `settings-draw-with` {api}: toggle, description `extra-renderer-desc`. Saved via `renderer::save` (**file**). Restart.
 - Windows only: `settings-disable-rtss`. Saved via `rtss::save` (**file**). Restart.
 
@@ -2676,7 +2676,7 @@ Section "Updates" (`settings_updates`, pages.rs:3746-3861). **Android:** keep th
 Status strings: `settings-updates-dev-build`, `-checking-for-updates`, `-up-to-date{version}`, `-update-downloading{version,percent}`, `-update-ready`, `-update-available{version,step}`, `-update-rate-limited{minutes}` (plural), `-update-failed{error}`, `-version{version}`.
 
 Section "About" (`settings_about`, pages.rs:3909-3960):
-- Row "ytm-rs {build_version}" with description `settings-about-tagline`. Control: pill "Copy" (COPY).
+- Row "Onii-Sound {build_version}" with description `settings-about-tagline`. Control: pill "Copy" (COPY).
   - **Double-clicking the row** (not on the pill; both clicks must land on the row) also copies. Tooltip `settings-copy-version-tip`. Toast `settings-version-copied`.
   - **Android:** use long-press instead of double-click.
 - Row "Log files" (`settings-log-files`): pill "Open" opens the data dir. **Android:** share the log file through the share sheet.
@@ -2689,7 +2689,7 @@ Section "About" (`settings_about`, pages.rs:3909-3960):
 Sign-off (`settings_sign_off`, pages.rs:3963-3975; not shown while searching):
 - 40 px space, then a 96 px block, all centered:
   - the app icon 44×44 at top+22
-  - "ytm-rs" `bold 17` at top+58
+  - "Onii-Sound" `bold 17` at top+58
   - `settings-downloads-and-counting{count,shown}` (thousands with commas) or "Counting downloads…" in `regular 13 text_dim` at top+82
 
 ### 4.22 Desktop-only summary for Android
@@ -3010,7 +3010,7 @@ Shared parts:
 
 #### Lobby (not in a jam) — src/ui/jam.rs:838-902
 
-1. `jam-intro` "Start a jam and friends hear what you play, at the same moment. Everyone listens on their own ytm-rs, and anyone can add songs." (dim).
+1. `jam-intro` "Start a jam and friends hear what you play, at the same moment. Everyone listens on their own Onii-Sound, and anyone can add songs." (dim).
 2. `section_label` "Start a jam" (`jam-start`), then a card:
    - `setting_row` "Your name" (`jam-name`), "What others in the jam see." (`jam-name-desc`). Control: a 200×36 field, fill `glass(0.08)`, radius `corner(10)`, inset (12, 4). TextEdit `regular 14`, `char_limit(32)`, hint = account name or "Guest" (`jam-guest`). It binds to `app.jam.name` (saved, `pub name`).
    - divider
@@ -3575,7 +3575,7 @@ These are the values when a theme leaves a field out. The default theme `ytm-rs`
 | uniform buffer | 48 bytes = 12 f32 | WGSL `U` layout | shader.rs:117-129, 345 |
 | `INSTRUMENTAL_GAP_MS` | 5000 ms | Gaps longer than 5 s become instrumental lines | lyrics.rs:1335 |
 | `Background::default` | mode CoverStatic, intensity 1.0, saturation 1.5, speed 1.0, scale 1.2, np_dim 0.25, page_dim 0.5, reactive 1.0, audio_speed 0, scrim 0, crossfade_secs 1.4, crossfade_delay 0, beat_threshold 0, auto_dim 0, dither 0.006, blur_passes 6, np_contrast 1.0 | theme background defaults | preset.rs:144-177 |
-| ytm-rs background | mode **kawarp**, solid #0c0a0e, **np_dim 0.85**, **scrim 0.3** | default theme | ytm-rs.json |
+| Onii-Sound background | mode **kawarp**, solid #0c0a0e, **np_dim 0.85**, **scrim 0.3** | default theme | ytm-rs.json |
 
 ---
 
@@ -3664,7 +3664,7 @@ rounded = max(round(size * own.scale), 1); rem *= rounded/size; size = rounded  
 - `active` colour = `paint(sung_color, accent)` with alpha `active_alpha` (karaoke.rs:339). `glow` = `paint(glow_color, accent)` (karaoke.rs:342). `paint()` maps `"accent"|"cover"` to the accent colour, `"white"|""` to white, and `"#rrggbb"` to that hex (preset.rs:2050-2056).
 - `ink` (compact views) replaces every colour (karaoke.rs:332-385).
 
-**ytm-rs at text scale 1 on a wide window:**
+**Onii-Sound at text scale 1 on a wide window:**
 
 | Value | Amount |
 |---|---|
@@ -4339,8 +4339,8 @@ Params { time: bg_time, blend, intensity: CoverStatic ? 0 : intensity,
          dim, scale: scale + min(level, 0.5)·0.12, contrast: np_contrast,
          dither: (video ? video.dither : None) ?? dither, rotate: 0, alpha }
 ```
-- **ytm-rs**: intensity 1.0, saturation 1.5, scale 1.2 (+ up to 0.06 pulse), dim 0.85, dither 0.006.
-- **Scrim** after it: `k = scrim/0.3`. ytm-rs (scrim 0.3) gets a vertical black gradient from `min(0.18k, 0.95)` = 0.18 at the top to `min(0.42k, 0.95)` = 0.42 at the bottom. `scrim_gradient [from, to]` (with `scrim_across` horizontal) replaces it (nowplaying.rs:221-230).
+- **Onii-Sound**: intensity 1.0, saturation 1.5, scale 1.2 (+ up to 0.06 pulse), dim 0.85, dither 0.006.
+- **Scrim** after it: `k = scrim/0.3`. Onii-Sound (scrim 0.3) gets a vertical black gradient from `min(0.18k, 0.95)` = 0.18 at the top to `min(0.42k, 0.95)` = 0.42 at the bottom. `scrim_gradient [from, to]` (with `scrim_across` horizontal) replaces it (nowplaying.rs:221-230).
 - Then `overlays` (soft ellipses) and, when enabled, the visualizer: bars at accent 0.35 alpha, max 22 % height, 30 fps (nowplaying.rs:231-261).
 - **Optional `layer`** (CoverLayer) is drawn first: an unwarped cover pass with `time 0, intensity 0`, `scale = scale·(rotate ? 1.45 : 1) + pulse`, where `pulse = sin(2π·layer_time/pulse_secs)·pulse` and `rotate = 2π·frac(layer_time/rotate_secs)`. Its `dim = min(opacity·brightness·auto_dim, 1)·readable` (nowplaying.rs:145-158).
 
@@ -4373,7 +4373,7 @@ The warp **freezes while paused**, and the dither, keyed by `floor(time·30)`, f
    - `brightness` = mean luma (0-1).
    - Tint: the accent is scaled so its luma ≤ 110. Each pixel gets `p += (tint - p)·(1 - smoothstep(0, 0.5, luma))·0.45·colour`, so dark regions are washed toward the accent in proportion to how colourful the cover is.
    - Then **3 passes** of a separable box blur with radius 6, edge-clamped.
-4. **Extra softening**: `soften(art, blur_passes - 6)` runs more box passes with radius 3, at most 6 (art.rs:156-166; called at responses.rs:472, nowplaying.rs:2038, 2102). ytm-rs uses the default `blur_passes 6`, so there are no extra passes.
+4. **Extra softening**: `soften(art, blur_passes - 6)` runs more box passes with radius 3, at most 6 (art.rs:156-166; called at responses.rs:472, nowplaying.rs:2038, 2102). Onii-Sound uses the default `blur_passes 6`, so there are no extra passes.
 5. **UI accent** = `readable(accent)`: washed toward white until luma ≥ 90 (art.rs:349-355). The backdrop tint uses the raw accent.
 6. **No cover**: the `idle()` gradient. Per texel (fx, fy ∈ [0,1)): `r = 40 + 70(1-fy)fx`, `g = 18 + 10fy`, `b = 46 + 60fy(1-fx)`. The accent is the theme red and the brightness 0 (art.rs:359-371).
 7. **Video frames** (`video_backdrop` themes): nearest-sampled to 64×64, 2 box passes radius 4, no tint, at most 4 per second, uploaded with **no crossfade** (`set_live`) (art.rs:169-187; nowplaying.rs:2096-2107).
@@ -4653,8 +4653,8 @@ RN: run this in the Rust core (FFI) on the 64×64 image and return `{accent, bri
 #### 7.2.1 Loading, merging, selection
 
 - Embedded at compile time: `build.rs:60-76` writes `OUT_DIR/theme_presets.rs` = `&[(id, include_str!(path))]` sorted by path; covers likewise (`build.rs:78+`, `assets/themes/covers/<id>.jpg`, JPEG).
-- Parse: `serde_json::from_str::<Preset>` (preset.rs:2071-2092). **Every struct is `#[serde(default, deny_unknown_fields)]`**: a missing field at any depth takes that struct's `Default` (so a partially given nested object merges field-by-field with defaults); an unknown field rejects the whole file (logged, skipped). `Vec`/`HashMap` fields replace wholesale; `Option` defaults to `None`. Defaults = "stock YouTube Music + Better Lyrics", **not** ytm-rs (preset.rs:1-3).
-- Order: `ytm-rs` first, `classic` second, rest by lowercase name (preset.rs:2084-2089). `get(id)` falls back to `all()[0]` = ytm-rs; `DEFAULT_ID = "ytm-rs"` (preset.rs:14, 2094-2096).
+- Parse: `serde_json::from_str::<Preset>` (preset.rs:2071-2092). **Every struct is `#[serde(default, deny_unknown_fields)]`**: a missing field at any depth takes that struct's `Default` (so a partially given nested object merges field-by-field with defaults); an unknown field rejects the whole file (logged, skipped). `Vec`/`HashMap` fields replace wholesale; `Option` defaults to `None`. Defaults = "stock YouTube Music + Better Lyrics", **not** Onii-Sound (preset.rs:1-3).
+- Order: `ytm-rs` first, `classic` second, rest by lowercase name (preset.rs:2084-2089). `get(id)` falls back to `all()[0]` = Onii-Sound; `DEFAULT_ID = "Onii-Sound"` (preset.rs:14, 2094-2096).
 - Active preset = global index (`set_active`, `active()`, preset.rs:2098-2108), synced once per frame from the saved `theme_id` (ui/mod.rs:1852-1856). `apply_chrome` (theme.rs:1683-1691) pushes: `GLASS ← chrome.glass`, `DIM ← app.text_dim`, `TEXT_OVER ← app.text_color`, `FADE ← ui_fade_secs/0.18` clamp 0.3..3, egui style, fonts (`app.font`, plus `lyrics.font` of the theme and of the picked lyric look). Re-applied when the key `"{theme_id}|{lyric_look}"` changes (ui/mod.rs:2199-2206).
 - Validation (test, preset.rs `themes_are_complete`): id == file stem, non-empty name/creators/blurb/source, accent ∈ {cover, system, #hex}, `background.solid` and `app.text_dim` valid hex, `lyrics.font_rem` ascending and non-empty (or `font_vw`), `spin_secs > 0`, `rem > 0`. Every non-`ytm-rs` source has a cover.
 - Colour strings: `hex("#rrggbb")` only 6-digit (preset.rs:2059-2066). `paint(name, accent)`: `"accent"|"cover"` → accent, `"white"|""` → white, else hex else white (preset.rs:2050-2056).
@@ -4670,7 +4670,7 @@ RN proposal: ship the 29 JSON files as assets; implement `mergeDefaults(DEFAULT_
 | `name` | string | `""` | gallery title |
 | `creators` | string[] | `[]` | |
 | `blurb` | string | `""` | |
-| `source` | string | `""` | `"ytm-rs"` for built-ins |
+| `source` | string | `""` | `"Onii-Sound"` for built-ins |
 | `accent` | string | `"#ff0033"` | `"cover"`, `"system"` or `#rrggbb` (7.1.5) |
 | `background` | Background | 7.2.3 | |
 | `lyrics` | LyricStyle | 7.2.4 | |
@@ -4930,9 +4930,9 @@ Sub-structs:
 
 #### 7.2.9 Built-in looks, resolved
 
-`ytm-rs` (default, assets/themes/presets/ytm-rs.json:1-27) and `classic` (classic.json:1-27) are identical except: ytm-rs `accent "cover"`, `background.mode "kawarp"`, `np_dim 0.85`, `app.page_bg "same"`; classic `accent "#ff3048"`, `mode "accent_gradient"`, `page_bg "accent"`. Shared overrides: `background.solid #0c0a0e`, `scrim 0.3`; `lyrics.rem 16`, `opacity_transition.secs 0.195`, `blur_transition.secs 0.35`; `cover.radius 12`, `shadow 0.55`, `shadow_blur 60`; `now_playing.title_align left`, `title_px 28`, `artist_px 17`; `chrome.bar_height 86`, `bar_radius 18`, `bar_margin [14,14]`; `app.sidebar glass`, `bar_alpha 0.55`, `card_radius 8`, `thumb_radius 5`, `panel_radius 14`, `search_radius 21`, `text_dim #b2acba`.
+`ytm-rs` (default, assets/themes/presets/ytm-rs.json:1-27) and `classic` (classic.json:1-27) are identical except: Onii-Sound `accent "cover"`, `background.mode "kawarp"`, `np_dim 0.85`, `app.page_bg "same"`; classic `accent "#ff3048"`, `mode "accent_gradient"`, `page_bg "accent"`. Shared overrides: `background.solid #0c0a0e`, `scrim 0.3`; `lyrics.rem 16`, `opacity_transition.secs 0.195`, `blur_transition.secs 0.35`; `cover.radius 12`, `shadow 0.55`, `shadow_blur 60`; `now_playing.title_align left`, `title_px 28`, `artist_px 17`; `chrome.bar_height 86`, `bar_radius 18`, `bar_margin [14,14]`; `app.sidebar glass`, `bar_alpha 0.55`, `card_radius 8`, `thumb_radius 5`, `panel_radius 14`, `search_radius 21`, `text_dim #b2acba`.
 
-Resolved ytm-rs tokens (dark): accent = cover accent (fallback `#ff3048`); text `#f2f0f5`, dim `#b2acba`, faint `#827c8c`; bg `#0c0a0e`; surface `#1c1820`; menu `#26222a` @ 1.0; widget radius 18; chip radius 9.9; card 8; thumb 5; panel 14; menu 14 (max(14,12)); menu item/row radius 8 (14-6); `corner(px) = px` (14/14); search 21; row 56/40/8; nav item 42; chip 34; glass ×1.
+Resolved Onii-Sound tokens (dark): accent = cover accent (fallback `#ff3048`); text `#f2f0f5`, dim `#b2acba`, faint `#827c8c`; bg `#0c0a0e`; surface `#1c1820`; menu `#26222a` @ 1.0; widget radius 18; chip radius 9.9; card 8; thumb 5; panel 14; menu 14 (max(14,12)); menu item/row radius 8 (14-6); `corner(px) = px` (14/14); search 21; row 56/40/8; nav item 42; chip 34; glass ×1.
 
 Other presets (all fields not listed are defaults; `app.font`/`lyrics.font` resolution per 7.3.3):
 
@@ -5043,7 +5043,7 @@ Semantic roles (widgets + presets):
 | Dropdown value / option | regular 14 (semibold when selected) | | | pages.rs:4714, 4749 |
 | Slider value / ends | semibold 13 / regular 12 | | text / text_dim | pages.rs:4967-4983 |
 | Keycap | semibold | 12.5 | | pages.rs:5025-5034 |
-| Now playing title / artist | NP title_weight bold / regular | 24 / 16 (ytm-rs 28 / 17) | | preset.rs:1074 |
+| Now playing title / artist | NP title_weight bold / regular | 24 / 16 (Onii-Sound 28 / 17) | | preset.rs:1074 |
 | Player bar title / byline | bar_title_weight semibold / regular | 15 / 13.5 | | preset.rs:1272-1275 |
 
 Letter spacing: 0 everywhere except section headings (`heading_tracking_em × heading_px`, widgets.rs:2044) and lyrics (`letter_spacing_em`). Line height: font-intrinsic (7.3.1); `selectable_labels = false` (theme.rs:1741). Text truncation: single line with "…" (`galley`, widgets.rs:37-60; RTL handled via `bidi`); wrapped with `max_rows` and "…" (`galley_wrapped`, widgets.rs:122-159); elided text gets a hover tooltip with the full text if `color.a >= 16` (widgets.rs:247-258). `faded_text_at` fades the cut end over `fade` px instead of "…" (widgets.rs:81-119). Tabular digits emulated by centring each digit in the widest digit's cell (`time_galley`, widgets.rs:1903-1935) → RN `fontVariant: ['tabular-nums']` (Inter supports tnum).
@@ -5114,7 +5114,7 @@ Legend: `h` = hover progress (0..1) via `anim_bool(id, hovered, secs)`; `s` = se
 - Fill = `lerp(off, on, s)`; fg = `lerp(off_fg, on_fg, s)`. `h` 0.15 s, `s` 0.2 s.
 - Strokes: `border` 1 px `glass(border)`; Outline style 1 px `glass(0.3 × (1−s))`; Ghost 1 px `glass(0.2)`.
 - Press: scale to `press_chips` around centre; hover lift `−hover_lift × h` px.
-- `default_chip`: always ytm-rs look, dark: radius 9.9, off white @ (0.09+0.06h), on `TEXT` with fg gray 15.
+- `default_chip`: always Onii-Sound look, dark: radius 9.9, off white @ (0.09+0.06h), on `TEXT` with fg gray 15.
 
 #### 7.4.4 Card `card` (widgets.rs:869-965)
 - Size `width × (width + 58)`; image square `width` at top, radius `card_radius` (≤ width/2) or circle if `c.round` (artists).
@@ -5209,7 +5209,7 @@ Swatch: 30×30 hit, circle r11 = colour, ring r14 1.5 px `glass(0.18 + 0.27h)` (
 
 #### 7.4.19 Corner tokens summary
 
-| Token | Formula | ytm-rs value | file:line |
+| Token | Formula | Onii-Sound value | file:line |
 |---|---|---|---|
 | widget (egui) | chrome.radius clamp 2..28 | 18 | theme.rs:1765 |
 | chip | chip_radius ?? clamp(chrome.radius·0.55, 4, 17) | 9.9 | widgets.rs:655 |
