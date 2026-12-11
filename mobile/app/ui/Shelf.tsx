@@ -84,16 +84,21 @@ function StrapThumb({ url }: { url: string }) {
 
 /** How long after a shelf shows the items past its first screenful wait to be built. */
 const BUILD_AFTER = 1200;
+/** How far past the screen's edges a shelf's items are drawn, in screens. */
+const AHEAD_X = 0.5;
 
 /** Items `itemW` wide, `gap` apart, scrolling sideways from edge to edge of the screen,
  * the next one's edge showing. `snap`: a swipe goes one item on or back, as YouTube
  * Music's columns of songs do, and rides there slowing down (`snapScroll`); without it
  * the shelf coasts as any list. `onEnd` when the end is reached. Only what shows at first
- * is built with the page; the rest once it has settled, so the first swipe builds nothing. */
+ * is built with the page; the rest once it has settled, so the first swipe builds nothing.
+ * Only the items on screen and `AHEAD_X` past its edges are drawn (`useFar` has why): the
+ * view itself is that much wider than the screen, each side. */
 export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: number; itemW: number; gap: number; onEnd?(): void; item(i: number): ReactNode; snap?: boolean }) {
   const { width } = useWindowDimensions();
   const step = itemW + gap;
   const content = count * step - gap + 2 * GUTTER;
+  const ahead = Math.round(width * AHEAD_X);
   const max = Math.max(0, content - width);
   const ended = useRef(false);
   const view = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -122,14 +127,15 @@ export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: numbe
       horizontal
       showsHorizontalScrollIndicator={false}
       overScrollMode="never"
+      removeClippedSubviews
       onScrollBeginDrag={() => setWhole(true)}
       onMomentumScrollEnd={(e) => {
         const at = e.nativeEvent.contentOffset.x >= max - 1;
         if (at && !ended.current) onEnd?.();
         ended.current = at;
       }}
-      style={{ marginHorizontal: -GUTTER, flexGrow: 0 }}
-      contentContainerStyle={{ flexDirection: 'row', width: Math.max(content, 0), paddingHorizontal: GUTTER }}
+      style={{ marginHorizontal: -GUTTER - ahead, flexGrow: 0 }}
+      contentContainerStyle={{ flexDirection: 'row', width: Math.max(content, 0) + 2 * ahead, paddingHorizontal: GUTTER + ahead }}
     >
       {items}
     </ScrollView>

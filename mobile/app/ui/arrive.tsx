@@ -17,6 +17,8 @@ const SLOWEST = 1.5;
 const SEEN = 24;
 /** How far below the screen a `Later` starts drawing what it holds, in screens. */
 const AHEAD = 1.5;
+/** How far from the screen what a `Later` holds lets go of its pictures, in screens. */
+const FAR = 2.5;
 
 /** Where the page's scroll is, and who wants to know when it moves. */
 class Scroll {
@@ -34,6 +36,14 @@ const ScrollContext = createContext<Scroll | null>(null);
 const GroupContext = createContext<number | null>(0);
 /** Where the view a group is laid out in starts in the page's scroll content. */
 const OffsetContext = createContext(0);
+/** Whether what's drawn here is far from showing. */
+const FarContext = createContext(false);
+
+/** Whether this is far from showing, in a `Later`: a picture isn't drawn then. Android
+ * hands the graphics card every picture a page holds, shown or not, each frame it draws:
+ * a long page's worth doesn't fit there, and each frame then waits on pictures going
+ * back in. */
+export const useFar = () => useContext(FarContext);
 
 /** What the page's scroll view reports, for its groups to know when they show. */
 export function usePageScroll() {
@@ -86,26 +96,44 @@ export function ArriveGroup({ children, style }: { children: ReactNode; style?: 
 
 /** What it holds is drawn once it's within `AHEAD` screens of showing, and kept: till
  * then, room `height` tall. A long page (a mood's dozens of shelves) comes in at once
- * without building every card it has. Laid out straight in the page's scroll content. */
+ * without building every card it has. Its pictures go while it's `FAR` from showing
+ * (`useFar`) and are back before it shows. Laid out straight in the page's scroll content. */
 export function Later({ height, children }: { height: number; children: ReactNode }) {
   const scroll = useContext(ScrollContext);
   const offset = useContext(OffsetContext);
   const [top, setTop] = useState<number | null>(null);
   const [near, setNear] = useState(!scroll);
+  const [far, setFar] = useState(false);
+  const tall = useRef(height);
   useEffect(() => {
-    if (!scroll || near || top == null) return;
+    if (!scroll || top == null) return;
     const check = () => {
-      if (scroll.h > 0 && top <= scroll.y + scroll.h * (1 + AHEAD)) setNear(true);
+      if (scroll.h <= 0) return;
+      if (top <= scroll.y + scroll.h * (1 + AHEAD)) setNear(true);
+      // How far it is from showing: under the screen's end, or over its start.
+      const away = Math.max(top - (scroll.y + scroll.h), scroll.y - (top + tall.current)) / scroll.h;
+      if (away > FAR) setFar(true);
+      else if (away <= AHEAD) setFar(false);
     };
     scroll.subs.add(check);
     check();
     return () => {
       scroll.subs.delete(check);
     };
-  }, [scroll, near, top]);
+  }, [scroll, top]);
   return (
-    <View style={near ? undefined : { height }} onLayout={(e) => setTop(offset + e.nativeEvent.layout.y)}>
-      {near ? <OffsetContext.Provider value={top ?? offset}>{children}</OffsetContext.Provider> : null}
+    <View
+      style={near ? undefined : { height }}
+      onLayout={(e) => {
+        tall.current = e.nativeEvent.layout.height;
+        setTop(offset + e.nativeEvent.layout.y);
+      }}
+    >
+      {near ? (
+        <OffsetContext.Provider value={top ?? offset}>
+          <FarContext.Provider value={far}>{children}</FarContext.Provider>
+        </OffsetContext.Provider>
+      ) : null}
     </View>
   );
 }
