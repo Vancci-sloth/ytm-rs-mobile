@@ -3613,10 +3613,11 @@ fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizont
 
 // ------------------------------------------------------------------ instrumental
 
-/// The music note (Material Symbols `music_note`, 24-unit viewBox) as a polygon.
+/// The music note as a polygon, in a 24-unit box: Onii-Sound's own (`music_note` of
+/// mobile/tools/onii_icons, from `build.py --path music_note`).
 fn note_polygon() -> &'static [Pos2] {
     static NOTE: std::sync::OnceLock<Vec<Pos2>> = std::sync::OnceLock::new();
-    NOTE.get_or_init(|| svg_path("M10 21q-1.65 0-2.825-1.175T6 17t1.175-2.825T10 13q.575 0 1.063.138t.937.412V4q0-.425.288-.712T13 3h4q.425 0 .713.288T18 4v2q0 .425-.288.713T17 7h-3v10q0 1.65-1.175 2.825T10 21"))
+    NOTE.get_or_init(|| svg_path("M9.2 2.4H11.5V2.43L18.6 4.2V8.4L11.5 6.62V16.7Q11.69 17.05 11.71 17.47Q11.74 18.1 11.37 18.71Q11.01 19.33 10.35 19.77Q9.69 20.21 8.91 20.35Q8.13 20.49 7.44 20.3Q6.75 20.11 6.34 19.64Q5.92 19.16 5.89 18.53Q5.86 17.9 6.23 17.29Q6.59 16.67 7.25 16.23Q7.91 15.79 8.69 15.65Q8.95 15.6 9.2 15.59Z"))
 }
 
 /// A minimal SVG path reader (M L H V Q T Z, absolute and relative) into a polyline.

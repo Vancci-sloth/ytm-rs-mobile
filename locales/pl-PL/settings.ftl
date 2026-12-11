@@ -489,7 +489,7 @@ settings-about-themes-credit = Zaadaptowane ze sklepu z motywami Better Lyrics. 
 settings-background = Tło
 settings-about-background-credit = Port Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Czcionki i ikony
-settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = { $count ->
     [one] Już { $shown } pobranie

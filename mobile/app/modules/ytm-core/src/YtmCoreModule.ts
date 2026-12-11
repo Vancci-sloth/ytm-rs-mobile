@@ -60,15 +60,12 @@ declare class YtmCoreModule extends NativeModule<Events> {
   setLook(json: string): void;
   /** The themes, as JSON: `[{ id, name, creators, blurb, source, hasCover }]`. */
   themeList(): string;
-  /** The desktop's drawn heart or dislike ("heart", "heartFill", "dislike", "dislikeFill"),
-   * `px` square in white, as a `data:` URI to tint; `density` sets the heart's outline. */
+  /** A shape the core draws ("spotify", the logo's arcs), `px` square in white, as a
+   * `data:` URI to tint. */
   shapePng(kind: string, px: number, density: number): string | null;
   /** Song ratings, as JSON: of `rows` (the songs on show, which are asked about) and of
    * the song heard, with Settings › Song ratings' switches (mobile/rust/src/content.rs). */
   ratings(rows: string[]): string;
-  /** A Lucide outline the icon font hasn't got, drawn `px` pixels square in white, as a
-   * `data:` URI to tint. */
-  iconPng(path: string, px: number): string | null;
   /** A sideways ScrollView (its node) of `count` items `step` points apart goes one a
    * swipe, riding there from the finger's speed and slowing all the way; a step of 0 lets
    * it coast again. */

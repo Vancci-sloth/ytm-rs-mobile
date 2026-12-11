@@ -487,7 +487,7 @@ settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op el
 settings-background = Achtergrond
 settings-about-background-credit = Een port van Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Lettertypen en pictogrammen
-settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = { $count ->
     [one] Al { $shown } download

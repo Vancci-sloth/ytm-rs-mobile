@@ -491,7 +491,7 @@ export const suggest = (text: string) => YtmCore.suggest(text);
 /** "Play on" (mobile/rust/src/play_on.rs): this phone, and speakers on the network. */
 export type PlayOnSpeaker = { id: string; name: string; kind: string; glyph: string; picked: boolean; connecting: boolean; failed: string | null };
 export type PlayOn = {
-  phone: { label: string; path: string; picked: boolean };
+  phone: { label: string; glyph: string; picked: boolean };
   network: string;
   switch: { label: string; glyph: string; on: boolean };
   speakers: PlayOnSpeaker[];
@@ -571,7 +571,7 @@ export type SettingControl =
   | { kind: 'none' };
 export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl; badge?: 'spotify' | null };
 export type SettingSection = { title: string; heading: boolean; value: string | null; note: string | null; rows: SettingRow[]; below: string | null };
-export type SettingsTabRow = { id: string; label: string; icon: { glyph: string } | { path: string } };
+export type SettingsTabRow = { id: string; label: string; icon: { glyph: string } };
 export type SettingsView =
   | { kind: 'list'; groups: { title: string; tabs: SettingsTabRow[] }[]; restart: string[] }
   | { kind: 'page'; tab: string; title: string; sections: SettingSection[]; restart: string[] }

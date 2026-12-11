@@ -589,7 +589,7 @@ settings-about-themes-credit = 改編自 Better Lyrics 主題商店；每張卡�
 settings-background = 背景
 settings-about-background-credit = 移植 Kawarp，MIT © Better Lyrics
 settings-fonts-and-icons = 字型和圖示
-settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans (SIL OFL 1.1)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = 已下載 { $shown } 首，還在計算。
 settings-counting-downloads = 正在數下載量…

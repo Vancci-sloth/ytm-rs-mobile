@@ -169,7 +169,7 @@ fn offline(app: &mut App, ui: &mut Ui) {
     let top = ui.cursor().top();
     ui.vertical_centered(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-        super::vector::lucide(ui, super::vector::WIFI_OFF, rect.center(), 56.0, theme::text_dim());
+        widgets::icon_at(ui, rect.center(), icon::WIFI_OFF, 56.0, theme::text_dim());
         ui.add_space(18.0);
         let heading = if crate::proxy::in_use() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
         ui.label(RichText::new(heading).font(theme::bold(20.0)).color(theme::text()));
@@ -1165,7 +1165,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             let h = theme::anim_bool(ui.ctx(), resp.id.with("edit"), resp.hovered() || resp.has_focus(), 0.15);
             if h > 0.0 {
                 ui.painter().rect_filled(img, theme::card_radius() + 2.0, theme::shade(0.45 * h));
-                super::vector::pencil(ui, img.center(), 36.0, theme::with_alpha(Color32::WHITE, h));
+                widgets::icon_at(ui, img.center(), icon::PENCIL, 36.0, theme::with_alpha(Color32::WHITE, h));
             }
             if resp.clicked() {
                 acts.push(Action::EditPlaylist);
@@ -1803,14 +1803,6 @@ pub(super) enum SettingsTab {
     About,
 }
 
-/// What a category's row shows beside its name: one of the icon font's glyphs, or a Lucide
-/// outline the font hasn't got.
-enum TabIcon {
-    Glyph(char),
-    Path(&'static str),
-}
-
-
 impl SettingsTab {
     /// In the order they're listed.
     pub(super) const ALL: [Self; 18] = [
@@ -1869,35 +1861,31 @@ impl SettingsTab {
         }
     }
 
-    fn icon(self) -> TabIcon {
-        use TabIcon::{Glyph, Path};
+    fn icon(self) -> char {
         match self {
-            Self::Playback => Glyph(icon::PLAY),
-            Self::Sound => Glyph(icon::VOLUME_2),
-            Self::Equalizer => Path(theme::lucide::SLIDERS),
-            Self::Lyrics => Glyph(icon::MIC_VOCAL),
-            Self::Videos => Path(theme::lucide::CLAPPERBOARD),
-            Self::Content => Path(theme::lucide::SHIELD),
-            Self::Themes => Path(theme::lucide::PALETTE),
-            Self::Appearance => Path(theme::lucide::PAINTBRUSH),
-            Self::Mini => Glyph(icon::PICTURE_IN_PICTURE),
-            Self::AppIcon => Path(theme::lucide::IMAGE),
-            Self::Account => Glyph(icon::CIRCLE_USER),
-            Self::Connections => Glyph(icon::LINK),
-            Self::Discord => Path(theme::lucide::GAMEPAD),
-            Self::General => Glyph(icon::SETTINGS),
-            Self::Downloads => Glyph(icon::DOWNLOAD),
-            Self::Shortcuts => Path(theme::lucide::KEYBOARD),
-            Self::Advanced => Path(theme::lucide::WRENCH),
-            Self::About => Path(theme::lucide::INFO),
+            Self::Playback => icon::PLAY,
+            Self::Sound => icon::VOLUME_2,
+            Self::Equalizer => icon::SLIDERS,
+            Self::Lyrics => icon::MIC_VOCAL,
+            Self::Videos => icon::CLAPPERBOARD,
+            Self::Content => icon::SHIELD,
+            Self::Themes => icon::PALETTE,
+            Self::Appearance => icon::PAINTBRUSH,
+            Self::Mini => icon::PICTURE_IN_PICTURE,
+            Self::AppIcon => icon::IMAGE,
+            Self::Account => icon::CIRCLE_USER,
+            Self::Connections => icon::LINK,
+            Self::Discord => icon::GAMEPAD,
+            Self::General => icon::SETTINGS,
+            Self::Downloads => icon::DOWNLOAD,
+            Self::Shortcuts => icon::KEYBOARD,
+            Self::Advanced => icon::WRENCH,
+            Self::About => icon::INFO,
         }
     }
 
     fn paint_icon(self, ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
-        match self.icon() {
-            TabIcon::Glyph(g) => widgets::icon_at(ui, center, g, size, color),
-            TabIcon::Path(d) => super::vector::lucide(ui, d, center, size, color),
-        }
+        widgets::icon_at(ui, center, self.icon(), size, color);
     }
 }
 

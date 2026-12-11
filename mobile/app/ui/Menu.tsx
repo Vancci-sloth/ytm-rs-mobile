@@ -65,12 +65,12 @@ function RowGlyph({ it, size, color }: { it: Row; size: number; color: string })
   const glyph = glyphOf(it.glyph) ?? (typeOf(it) === 'Share' ? I.LINK : null);
   const symbol = t.tokens.preset.app?.icon_set === 'material' ? (symbolOf(it) ?? symbolFor(glyph)) : null;
   if (symbol) return <MIcon glyph={symbol} size={size} color={color} />;
-  // Lucide's glyphs fill more of their box.
+  // The first set's glyphs are drawn smaller than the second's.
   if (glyph) return <Icon glyph={glyph} size={size > 20 ? size - 2 : size} color={color} />;
   return it.choice ? null : <Text style={[t.font('semibold', size + 1), { color }]}>↗</Text>;
 }
 
-/** YouTube Music's icon for what a row does, where Lucide's glyph says something else. */
+/** YouTube Music's icon for what a row does, where the core's glyph says something else. */
 function symbolOf(it: Row): string | null {
   const a = it.act as { type?: string; next?: boolean; target?: Record<string, unknown> | null };
   switch (a.type) {

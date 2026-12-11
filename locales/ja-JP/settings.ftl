@@ -484,7 +484,7 @@ settings-about-themes-credit = Better Lyrics のテーマ ストアから移植�
 settings-background = 背景
 settings-about-background-credit = Kawarp の移植版、MIT © Better Lyrics
 settings-fonts-and-icons = フォントとアイコン
-settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans（SIL OFL 1.1）• Lucide（ISC） • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans（SIL OFL 1.1）
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = これまでに { $shown } 件のダウンロード
 settings-counting-downloads = ダウンロード数を集計中…

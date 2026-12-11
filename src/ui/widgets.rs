@@ -411,33 +411,51 @@ pub fn linked_text(
     rect
 }
 
+/// An icon and its seal as one piece of text: the glyph in `color`, then the seal (which
+/// the font draws over the glyph before it) in its red.
+pub fn icon_galley(ui: &Ui, glyph: char, size: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let font = theme::icon_font(size);
+    let Some(seal) = theme::icon::seal_of(glyph) else { return ui.painter().layout_no_wrap(glyph.to_string(), font, color) };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    job.append(&glyph.to_string(), 0.0, egui::TextFormat::simple(font.clone(), color));
+    job.append(&seal.to_string(), 0.0, egui::TextFormat::simple(font, theme::seal_color(color, theme::text())));
+    ui.painter().layout_job(job)
+}
+
+/// Where an icon's text goes for its drawing to be centred on `center`: egui places these
+/// glyphs by their box, and the drawing isn't in the middle of it. The seal isn't counted.
+fn icon_ink(ui: &Ui, glyph: char, size: f32) -> Vec2 {
+    let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), Color32::WHITE);
+    if g.mesh_bounds.is_positive() { g.mesh_bounds.center().to_vec2() } else { g.size() / 2.0 }
+}
+
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     // A theme's own icon for it. Most have none.
     if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
         return;
     }
-    // The same sharp heart a liked song shows, not the font's: menus show both (#505).
-    if glyph == theme::icon::HEART {
-        heart(ui, center, size, 0.0, color, color);
-        return;
-    }
-    // Centred on the drawn shape: egui places these glyphs flush left in their box
-    // (dropping the font's side bearing) and a little high, so box-centring is off.
-    let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
-    let ink = g.mesh_bounds;
-    let pos = if ink.is_positive() { center - ink.center().to_vec2() } else { center - g.size() / 2.0 };
+    let pos = center - icon_ink(ui, glyph, size);
     // Play is a triangle: centred on its box, its weight sits left. Centre its centroid.
-    let pos = if glyph == theme::icon::PLAY { pos + vec2(0.083 * size, 0.0) } else { pos };
-    ui.painter().galley(pos, g, color);
+    let pos = if glyph == theme::icon::PLAY { pos + vec2(0.122 * size, 0.0) } else { pos };
+    ui.painter().galley(pos, icon_galley(ui, glyph, size, color), color);
 }
 
-/// Heart drawn from its parametric curve: an outline, filled by `fill` (0..1). The
-/// icon font only has the outline, and a liked song needs to read at a glance.
+/// The heart: its outline, filled by `fill` (0..1), so a liked song reads at a glance.
 pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32) {
-    if fill > 0.0 {
-        super::vector::heart(ui, center, size, true, theme::with_alpha(fill_color, fill * fill_color.a() as f32 / 255.0));
+    // The drawing is 20 of the font's 24 units wide; `size` is the heart's own width.
+    let em = size * 1.13;
+    if fill < 1.0 {
+        icon_at(ui, center, theme::icon::HEART, em, outline);
     }
-    super::vector::heart(ui, center, size, false, outline);
+    if fill > 0.0 {
+        icon_at(ui, center, theme::icon::HEART_FILL, em, theme::with_alpha(fill_color, fill * fill_color.a() as f32 / 255.0));
+    }
+}
+
+/// The thumbs-down, `filled` once the song is disliked, as the heart fills once it's liked.
+pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
+    icon_at(ui, center, if filled { theme::icon::THUMBS_DOWN_FILL } else { theme::icon::THUMBS_DOWN }, size, color);
 }
 
 pub use super::loader::loader;
@@ -521,12 +539,10 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
 
 /// A font icon turned about its middle.
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
-    let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
-    let ink = if g.mesh_bounds.is_positive() { g.mesh_bounds.center().to_vec2() } else { g.size() / 2.0 };
     let angle = degrees.to_radians();
     // Text turns about the corner it's placed by.
-    let pos = center - egui::emath::Rot2::from_angle(angle) * ink;
-    ui.painter().add(egui::epaint::TextShape::new(pos, g, color).with_angle(angle));
+    let pos = center - egui::emath::Rot2::from_angle(angle) * icon_ink(ui, glyph, size);
+    ui.painter().add(egui::epaint::TextShape::new(pos, icon_galley(ui, glyph, size, color), color).with_angle(angle));
 }
 
 /// Dark or light text, whichever reads on `bg`.
@@ -1471,32 +1487,23 @@ pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
 
 /// Round button glyph: pause bars while `active` is playing, otherwise a play triangle.
 pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: bool) {
-    if playing {
-        for dx in [-0.45, 0.45] {
-            let bar = Rect::from_center_size(center + vec2(dx * r, 0.0), vec2(r * 0.42, r * 1.7));
-            ui.painter().rect_filled(bar, r * 0.1, color);
-        }
-    } else {
-        play_triangle(ui, center, r, color);
-    }
+    if playing { pause_bars(ui, center, r, color) } else { play_triangle(ui, center, r, color) }
 }
 
-/// A play triangle `r` tall each way from `center`, with its centroid (not its box) there,
+/// The font's size for a drawing `units` of its 24 tall to stand `height` tall, in half
+/// points: these grow and shrink, and every new size is new glyphs in the font's atlas.
+fn glyph_em(height: f32, units: f32) -> f32 {
+    (height * 24.0 / units * 2.0).round() / 2.0
+}
+
+/// The play icon `r` tall each way from `center`, with its centroid (not its box) there,
 /// so in a round button it looks centred rather than leaning left.
 pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
-    let pts = vec![
-        center + vec2(-r * 0.6 + r / 15.0, -r),
-        center + vec2(r + r / 15.0, 0.0),
-        center + vec2(-r * 0.6 + r / 15.0, r),
-    ];
-    ui.painter().add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+    icon_at(ui, center, theme::icon::PLAY, glyph_em(2.0 * r, 20.0), color);
 }
 
 pub fn pause_bars(ui: &Ui, center: Pos2, r: f32, color: Color32) {
-    for dx in [-r * 0.45, r * 0.45] {
-        let bar = Rect::from_center_size(center + vec2(dx, 0.0), vec2(r * 0.42, r * 1.7));
-        ui.painter().rect_filled(bar, 1.5, color);
-    }
+    icon_at(ui, center, theme::icon::PAUSE, glyph_em(1.8 * r, 19.4), color);
 }
 
 /// The playing row's bars: three rounded bars rising and falling at their own slow
@@ -1795,7 +1802,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
                 if highlighted && theme::light() {
                     ui.painter().circle_filled(slot.center(), 11.0, theme::shade(0.68));
                 }
-                super::vector::dislike(ui, slot.center(), 14.0, true, if highlighted { Color32::WHITE } else { dim });
+                dislike(ui, slot.center(), 14.0, true, if highlighted { Color32::WHITE } else { dim });
             } else {
                 // The heart itself shows the pointer's on it: an empty one fills grey, as a
                 // ring of colour round it looked like part of the row (#505).

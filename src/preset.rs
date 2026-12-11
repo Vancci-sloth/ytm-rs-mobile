@@ -1500,8 +1500,8 @@ pub struct AppStyle {
     pub top_songs_cols: u32,
     /// The theme's own icons, by name: home, explore, library, previous, next, up_next, lyrics, song, video.
     pub icons: std::collections::HashMap<String, VectorIcon>,
-    /// The icon font on a phone: Lucide, or "material" for Google's Material Symbols
-    /// (rounded), outlined and filled for what's on.
+    /// The icon set on a phone: the desktop's, or "material" for the second one (at the
+    /// codepoints of the Material Symbols it replaced), drawn solid for what's on.
     pub icon_set: String,
 }
 

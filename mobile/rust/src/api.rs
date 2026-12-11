@@ -365,27 +365,14 @@ pub fn theme_list() -> String {
     crate::look::list().to_string()
 }
 
-/// A Lucide outline the icon font hasn't got (path data in its 24-unit box), drawn `px`
-/// pixels square as the desktop draws it (`vector::lucide`): a white PNG to tint.
+/// A drawn shape, `px` pixels square, as a white PNG to tint: "spotify", the logo's arcs.
+/// (The heart and the thumbs-down are the icon font's now.)
 #[uniffi::export]
-pub fn icon_png(path: String, px: u32) -> Option<Vec<u8>> {
-    let icon = crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: path, flip: false, stroke: 2.0 };
-    png(crate::ui::vector::rasterize(&icon, (px as usize).clamp(8, 256)))
-}
-
-/// The desktop's drawn shapes, `px` pixels square, as white PNGs to tint (`vector::heart`,
-/// `vector::dislike`): "heart" and "heartFill" (the heart takes `vector::HEART_ROOM` of
-/// the square, its outline 1.7 points at `density`), "dislike" and "dislikeFill".
-#[uniffi::export]
-pub fn shape_png(kind: String, px: u32, density: f32) -> Option<Vec<u8>> {
-    use crate::ui::vector::{DISLIKE_CUFF, DISLIKE_HAND, heart_image, rasterize};
+pub fn shape_png(kind: String, px: u32, _density: f32) -> Option<Vec<u8>> {
+    use crate::ui::vector::rasterize;
     let px = (px as usize).clamp(8, 320);
     let icon = |d: String, stroke| crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d, flip: false, stroke };
     png(match kind.as_str() {
-        "heart" => heart_image(px, false, 1.7 * density),
-        "heartFill" => heart_image(px, true, 0.0),
-        "dislike" => rasterize(&icon(format!("{DISLIKE_CUFF}{DISLIKE_HAND}"), 2.0), px),
-        "dislikeFill" => rasterize(&icon(DISLIKE_HAND.to_owned(), 0.0), px),
         // The Spotify logo's three arcs, without its green square (`transfer::badge`).
         "spotify" => {
             let mut out: Option<egui::ColorImage> = None;

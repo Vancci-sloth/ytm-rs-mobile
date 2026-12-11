@@ -322,7 +322,7 @@ pub(super) fn player_button(app: &mut App, ui: &Ui, rect: Rect, track: &Track, s
     let a = theme::anim_bool(ui.ctx(), resp.id.with("show"), visible || disliked || resp.has_focus(), 0.15);
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, theme::glass(0.1 * h));
     let color = if disliked { theme::RED } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
-    super::vector::dislike(ui, rect.center(), size, disliked, theme::with_alpha(color, a));
+    widgets::dislike(ui, rect.center(), size, disliked, theme::with_alpha(color, a));
     widgets::focus_ring(ui, &resp, rect, rect.width() / 2.0);
     if resp.clicked() {
         app.actions.push(if disliked { Action::RemoveDislike(track.id.clone()) } else { Action::Dislike(track.clone()) });
@@ -568,11 +568,10 @@ mod tests {
                     played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
                 });
                 output.textures_delta.clear();
-                // The heart is a texture of its own, the thumbs-down another.
-                let textures = ctx.tex_manager();
+                // The heart is a glyph of the icon font, the thumbs-down another.
                 let heart = output.shapes.iter().any(|s| {
-                    matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds().center().distance(slot) < 1.0
-                        && textures.read().meta(m.texture_id).is_some_and(|m| m.name.starts_with("icon-heart")))
+                    matches!(&s.shape, Shape::Text(t) if t.galley.text().starts_with([crate::theme::icon::HEART, crate::theme::icon::HEART_FILL])
+                        && (t.pos + t.galley.mesh_bounds.center().to_vec2()).distance(slot) < 1.0)
                 });
                 (slot, row_middle, heart, played, acts)
             };

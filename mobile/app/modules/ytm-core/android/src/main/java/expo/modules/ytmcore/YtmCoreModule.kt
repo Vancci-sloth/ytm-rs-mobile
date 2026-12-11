@@ -206,10 +206,6 @@ class YtmCoreModule : Module() {
       uniffi.ytm_mobile.ratings(rows)
     }
 
-    Function("iconPng") { path: String, px: Int ->
-      uniffi.ytm_mobile.iconPng(path, px.toUInt())?.let { "data:image/png;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
-    }
-
     // A sideways shelf of `count` items `step` points apart goes one a swipe and slows
     // into place (`ShelfSnap`); a step of 0 lets it coast again.
     AsyncFunction("snapScroll") { view: android.view.View, step: Double, count: Int ->

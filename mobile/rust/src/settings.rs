@@ -336,25 +336,24 @@ impl Tab {
         }
     }
 
-    /// A glyph of the icon font by its name, or a Lucide outline the font hasn't got.
+    /// A glyph of the icon font, by its name.
     fn icon(self) -> Value {
-        use crate::theme::lucide;
         match self {
             Self::Playback => json!({ "glyph": "PLAY" }),
             Self::Sound => json!({ "glyph": "VOLUME_2" }),
-            Self::Equalizer => json!({ "path": lucide::SLIDERS }),
+            Self::Equalizer => json!({ "glyph": "SLIDERS" }),
             Self::Lyrics => json!({ "glyph": "MIC_VOCAL" }),
-            Self::Videos => json!({ "path": lucide::CLAPPERBOARD }),
-            Self::Content => json!({ "path": lucide::SHIELD }),
-            Self::Themes => json!({ "path": lucide::PALETTE }),
-            Self::Appearance => json!({ "path": lucide::PAINTBRUSH }),
-            Self::AppIcon => json!({ "path": lucide::IMAGE }),
+            Self::Videos => json!({ "glyph": "CLAPPERBOARD" }),
+            Self::Content => json!({ "glyph": "SHIELD" }),
+            Self::Themes => json!({ "glyph": "PALETTE" }),
+            Self::Appearance => json!({ "glyph": "PAINTBRUSH" }),
+            Self::AppIcon => json!({ "glyph": "IMAGE" }),
             Self::Account => json!({ "glyph": "CIRCLE_USER" }),
             Self::Connections => json!({ "glyph": "LINK" }),
             Self::General => json!({ "glyph": "SETTINGS" }),
             Self::Downloads => json!({ "glyph": "DOWNLOAD" }),
-            Self::Advanced => json!({ "path": lucide::WRENCH }),
-            Self::About => json!({ "path": lucide::INFO }),
+            Self::Advanced => json!({ "glyph": "WRENCH" }),
+            Self::About => json!({ "glyph": "INFO" }),
         }
     }
 }

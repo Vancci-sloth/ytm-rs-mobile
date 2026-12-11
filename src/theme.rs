@@ -1014,22 +1014,9 @@ pub fn icon_font(size: f32) -> FontId {
     FontId::new(size, ICONS.clone())
 }
 
-/// Lucide icons (ISC), subset to the glyphs used here.
-/// Lucide 0.460's outlines (ISC, as the icon font) the font hasn't got, as path data in
-/// its 24-unit box: Settings' categories.
-pub mod lucide {
-    pub const SLIDERS: &str = "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4";
-    pub const CLAPPERBOARD: &str = "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3ZM6.2 5.3l3.1 3.9M12.4 3.4l3.1 4M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z";
-    pub const SHIELD: &str = "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z";
-    pub const PALETTE: &str = "M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2zM13 6.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M17 10.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M8 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M6 12.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0";
-    pub const PAINTBRUSH: &str = "M14.622 17.897l-10.68-2.913M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0zM9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15";
-    pub const IMAGE: &str = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21";
-    pub const GAMEPAD: &str = "M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z";
-    pub const KEYBOARD: &str = "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
-    pub const WRENCH: &str = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
-    pub const INFO: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 16v-4M12 8h.01";
-}
-
+/// Onii-Sound's own icons (assets/fonts/OniiIcons.ttf, built by mobile/tools/onii_icons), at
+/// the codepoints of the Lucide subset they replaced, and from U+EE00 on for the ones
+/// that used to be drawn from path data.
 pub mod icon {
     pub const HOUSE: char = '\u{e0f5}';
     pub const COMPASS: char = '\u{e09b}';
@@ -1052,7 +1039,6 @@ pub mod icon {
     pub const HEART: char = '\u{e0f2}';
     pub const THUMBS_DOWN: char = '\u{e189}';
     pub const LIST_MUSIC: char = '\u{e2e0}';
-    /// Lucide 0.460's, added to the subset with `airplay` (the font's own codepoints).
     pub const MONITOR_SPEAKER: char = '\u{e210}';
     pub const AIRPLAY: char = '\u{e039}';
     pub const CAST: char = '\u{e06a}';
@@ -1087,6 +1073,45 @@ pub mod icon {
     pub const PIN_OFF: char = '\u{e2b6}';
     pub const PICTURE_IN_PICTURE: char = '\u{e3af}';
     pub const MAXIMIZE_2: char = '\u{e113}';
+    pub const THUMBS_UP: char = '\u{e18a}';
+    pub const SLIDERS: char = '\u{ee00}';
+    pub const CLAPPERBOARD: char = '\u{ee01}';
+    pub const SHIELD: char = '\u{ee02}';
+    pub const PALETTE: char = '\u{ee03}';
+    pub const PAINTBRUSH: char = '\u{ee04}';
+    pub const IMAGE: char = '\u{ee05}';
+    pub const GAMEPAD: char = '\u{ee06}';
+    pub const KEYBOARD: char = '\u{ee07}';
+    pub const WRENCH: char = '\u{ee08}';
+    pub const INFO: char = '\u{ee09}';
+    pub const PENCIL: char = '\u{ee0a}';
+    pub const SLIDERS_HORIZONTAL: char = '\u{ee0b}';
+    pub const WIFI_OFF: char = '\u{ee0c}';
+    /// The phone's own, in its "Play on" menu.
+    #[cfg_attr(not(ytm_mobile), allow(dead_code))]
+    pub const SMARTPHONE: char = '\u{ee0d}';
+    /// The solid drawings of three that are also drawn as lines: what's liked or disliked.
+    pub const HEART_FILL: char = '\u{ee0e}';
+    pub const THUMBS_DOWN_FILL: char = '\u{ee0f}';
+    pub const THUMBS_UP_FILL: char = '\u{ee10}';
+    pub const ROTATE_CW: char = '\u{ee11}';
+
+    /// An icon's seal: the small red square each one carries, as its own glyph (the font
+    /// has it at U+F0000 plus the icon's place in the private use area). It takes no room
+    /// and is drawn over the glyph before it, so the two are laid out as one piece of text.
+    pub fn seal_of(glyph: char) -> Option<char> {
+        let c = glyph as u32;
+        if (0xE000..=0xF8FF).contains(&c) { char::from_u32(0xF0000 + c - 0xE000) } else { None }
+    }
+}
+
+/// The seal's red (Onii-Sound's), unless the icon itself is drawn in a red: then the seal
+/// takes `other`, to stay a second colour. It fades with the icon.
+pub fn seal_color(icon: Color32, other: Color32) -> Color32 {
+    const SEAL: Color32 = Color32::from_rgb(0xF0, 0x41, 0x2E);
+    let [r, g, b, a] = icon.to_srgba_unmultiplied();
+    let reddish = r > 180 && g < 110 && b < 110;
+    with_alpha(if reddish { other } else { SEAL }, f32::from(a) / 255.0)
 }
 
 /// Inter (SIL OFL 1.1), the default face: regular / semibold / extra bold, subset to
@@ -1099,7 +1124,7 @@ const INTER: [&[u8]; 5] = [
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../assets/fonts/Inter-Light.ttf"),
 ];
-const LUCIDE: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
+const ONII_ICONS: &[u8] = include_bytes!("../assets/fonts/OniiIcons.ttf");
 
 /// Lyric typefaces used by theme presets (all SIL OFL 1.1), as static
 /// regular / semibold / bold instances. They cover Latin only (their upstream has no
@@ -1671,8 +1696,8 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut defs = FontDefinitions::default();
     let egui_default = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    defs.font_data.insert("lucide".into(), Arc::new(FontData::from_static(LUCIDE).tweak(egui::FontTweak { y_offset_factor: 0.0, ..Default::default() })));
-    defs.families.insert(FontFamily::Name("icons".into()), vec!["lucide".to_owned()]);
+    defs.font_data.insert("onii-icons".into(), Arc::new(FontData::from_static(ONII_ICONS).tweak(egui::FontTweak { y_offset_factor: 0.0, ..Default::default() })));
+    defs.families.insert(FontFamily::Name("icons".into()), vec!["onii-icons".to_owned()]);
 
     // Mapped once for the life of the process, however often fonts are installed:
     // the fallback list at each weight.
