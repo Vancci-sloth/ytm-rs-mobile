@@ -40,6 +40,17 @@ Run lint and typecheck before declaring any task done.
 - Layout: `core/` (the core's state for React), `ui/` (the frame and shared widgets),
   `screens/` (pages), `theme/` (the look).
 
+## Speed
+
+- What the core says is read through `share` (`core/`): a part that didn't change is the
+  very same object as before, so `memo` and a hook's dependencies hold. Keep it so for a
+  new reader.
+- Something drawn many times (a row, a card) doesn't call `usePlayer()` or `useRatings()`:
+  it takes the one thing it needs with `usePlayerOf`, `useRatingsOf` or `useActive`, and
+  reads the rest on a tap with `getPlayer()`.
+- What moves on its own (the equalizer, the skeleton's sweep) is an `Animated` loop with
+  `useNativeDriver`, not state set every frame.
+
 ## Building with EAS
 
 Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.

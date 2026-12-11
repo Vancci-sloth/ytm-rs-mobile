@@ -1,10 +1,11 @@
 // A song in a list (`widgets::track_row`, narrow): its cover (or its number on an album),
 // title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
 // a long press opens the menu, as a right click does on the desktop.
-import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
-import { act, tr, usePlayer, useRatings, useRowShown, type Track } from '../core';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Animated, Easing, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
+import { act, tr, usePlayerOf, useRatingsOf, useRowShown, type Track } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
+import { useFar } from './arrive';
 import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { I, Icon, M, MIcon } from './icon';
@@ -13,34 +14,53 @@ import { DropLine } from './rowDrag';
 import { Heart, Shape } from './Rating';
 import { fmtTime } from './time';
 
-/** The bars of a song playing (`widgets::equalizer`): two slow waves each, resting when paused. */
+/** Each bar's two waves: their speeds (turns of a radian a second) and where it starts. */
+const WAVES: [number, number, number][] = [
+  [4.1, 2.3, 0],
+  [3.3, 5.2, 1.9],
+  [4.7, 2.9, 3.7],
+];
+const REST = [0.35, 0.6, 0.45];
+/** Every speed is so many tenths, so the waves come round again after this many seconds. */
+const EQ_LOOP = 20 * Math.PI;
+/** How many points of a loop are worked out: a dozen to the quickest wave's turn. */
+const EQ_STEPS = 600;
+const EQ_AT = Array.from({ length: EQ_STEPS + 1 }, (_, k) => k / EQ_STEPS);
+/** How tall each bar stands through a loop, 0.3 to 1 of the square. */
+let eqHeights: number[][] | null = null;
+function eqCurves(): number[][] {
+  eqHeights ??= WAVES.map(([a, b, off]) =>
+    EQ_AT.map((x) => {
+      const time = x * EQ_LOOP;
+      const wave = 0.5 + 0.3 * Math.sin(time * a + off) + 0.2 * Math.sin(time * b + off * 1.7);
+      return 0.3 + 0.7 * Math.min(1, Math.max(0, wave));
+    }),
+  );
+  return eqHeights;
+}
+
+/** The bars of a song playing (`widgets::equalizer`): two slow waves each, resting when
+ * paused. The waves are handed to the system once, which moves the bars itself: nothing
+ * is drawn anew here as they go. Each bar is a whole one slid down behind its own foot. */
 export function Equalizer({ side, playing, color }: { side: number; playing: boolean; color: string }) {
-  const [time, setTime] = useState(() => Date.now() / 1000);
+  const clock = useState(() => new Animated.Value(0))[0];
   useEffect(() => {
     if (!playing) return;
-    let frame = 0;
-    const tick = () => {
-      setTime(Date.now() / 1000);
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [playing]);
+    clock.setValue(0);
+    const a = Animated.loop(Animated.timing(clock, { toValue: 1, duration: EQ_LOOP * 1000, easing: Easing.linear, useNativeDriver: true }));
+    a.start();
+    return () => a.stop();
+  }, [playing, clock]);
   const barW = Math.max(side * 0.22, 2);
   const gap = barW * 0.75;
-  const WAVES: [number, number, number][] = [
-    [4.1, 2.3, 0],
-    [3.3, 5.2, 1.9],
-    [4.7, 2.9, 3.7],
-  ];
-  const REST = [0.35, 0.6, 0.45];
+  const drops = useMemo(() => (playing ? eqCurves().map((h) => clock.interpolate({ inputRange: EQ_AT, outputRange: h.map((amp) => side - Math.max(side * amp, barW)) })) : null), [playing, clock, side, barW]);
   return (
     <View style={{ width: side, height: side, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
-      {WAVES.map(([a, b, off], i) => {
-        const wave = 0.5 + 0.3 * Math.sin(time * a + off) + 0.2 * Math.sin(time * b + off * 1.7);
-        const amp = playing ? 0.3 + 0.7 * Math.min(1, Math.max(0, wave)) : REST[i];
-        return <View key={i} style={{ width: barW, height: Math.max(side * amp, barW), borderRadius: barW / 2, backgroundColor: color, marginLeft: i ? gap : 0 }} />;
-      })}
+      {WAVES.map((_, i) => (
+        <View key={i} style={{ width: barW, height: side, borderRadius: barW / 2, overflow: 'hidden', marginLeft: i ? gap : 0 }}>
+          <Animated.View style={{ width: barW, height: side, borderRadius: barW / 2, backgroundColor: color, transform: [{ translateY: drops ? drops[i] : side - Math.max(side * REST[i], barW) }] }} />
+        </View>
+      ))}
     </View>
   );
 }
@@ -141,9 +161,10 @@ function PickMark({ on }: { on: boolean }) {
 
 export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line, big, preview }: RowProps) {
   const t = useTheme();
-  const p = usePlayer();
-  const current = p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id);
-  const playing = !!p?.playing;
+  // Whether it's the song in the player, and playing: all a row wants of the player.
+  const state = usePlayerOf((p) => (p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id) ? (p.playing ? 2 : 1) : 0));
+  const current = state > 0;
+  const playing = state === 2;
   const look = t.tokens.preset.app?.row_look ?? {};
   const height = big ? 72 : 64;
   const thumb = big ? 56 : 48;
@@ -160,12 +181,15 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
   const titleColor = current ? c.accent : c.text;
   // Its rating (`ratings::row`): what's rated is the video a song version stands in for.
   const rated = track.stands_for ?? track.id;
-  useRowShown(rated);
-  const ratings = useRatings();
-  const rating = ratings?.rows[rated] ?? 'none';
-  const showRating = !!ratings?.icons && rating !== 'none';
+  // Asked for while it's near showing, not for a whole page's worth at once.
+  useRowShown(rated, !useFar());
+  // Its own rating and the switches it's shown by, and nothing of the other rows'.
+  const rating = useRatingsOf((r) => r?.rows[rated] ?? 'none');
+  const showRating = useRatingsOf((r) => !!r?.icons) && rating !== 'none';
   // A disliked song's row dims (Settings › Song ratings › Dim disliked).
-  const opacity = ratings?.dim && rating === 'dislike' ? 0.58 : 1;
+  const opacity = useRatingsOf((r) => !!r?.dim) && rating === 'dislike' ? 0.58 : 1;
+  const confirm = useRatingsOf((r) => !!r?.confirm);
+  const holdMs = useRatingsOf((r) => r?.holdMs ?? 600);
   return (
     <View style={{ height, flexDirection: 'row', alignItems: 'center', opacity: lifted ? 0.35 : 1 }}>
       <Pressable
@@ -231,8 +255,8 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
           rating === 'like' ? (
             <Heart
               liked
-              confirm={!!ratings?.confirm}
-              holdMs={ratings?.holdMs ?? 600}
+              confirm={confirm}
+              holdMs={holdMs}
               size={14}
               hit={28}
               color={c.textDim}

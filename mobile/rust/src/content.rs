@@ -47,6 +47,47 @@ const PREVIEWS_AT_ONCE: usize = 2;
 /// Last launch's name, picture and playlists, kept in the data folder (the desktop's
 /// `account_cache`).
 const ACCOUNT_CACHE: &str = "account.json";
+/// Where last launch's Home is kept, as the desktop keeps its own.
+const HOME_CACHE: &str = "home.json";
+
+/// The last unfiltered Home feed, shown at launch until the new one arrives (the desktop's
+/// `HomeCache`).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct HomeCache {
+    logged_in: bool,
+    /// The content language and country it came in.
+    hl: String,
+    gl: String,
+    chips: Vec<Chip>,
+    shelves: Vec<Shelf>,
+}
+
+impl HomeCache {
+    /// Writes it (`None` removes it) off the core's thread. A write started later always
+    /// wins, and a half-written file is never left behind.
+    fn store(dir: &std::path::Path, cache: Option<Self>) {
+        static STARTED: AtomicU64 = AtomicU64::new(0);
+        static WRITTEN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+        let n = STARTED.fetch_add(1, Ordering::Relaxed) + 1;
+        let path = dir.join(HOME_CACHE);
+        std::thread::spawn(move || {
+            let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+            if *written > n {
+                return;
+            }
+            *written = n;
+            match cache.and_then(|c| serde_json::to_vec(&c).ok()) {
+                Some(json) => {
+                    let tmp = path.with_extension("json.tmp");
+                    let _ = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path));
+                }
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        });
+    }
+}
 
 /// Counts changes to the pages, for the app to know a page may have changed: also from
 /// outside the pages' lock (a sign-in page closing).
@@ -394,7 +435,14 @@ impl Content {
         let dl = downloads::Downloads::new(&backend);
         uploads::clear_waiting(&backend);
         let pinned = std::fs::read(backend_pinned(&backend)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self {
+        // Last launch's Home, so it shows at once; the one asked for replaces it.
+        let locale = crate::settings::locale();
+        let home = std::fs::read(backend.data_dir().join(HOME_CACHE))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
+            .filter(|c| c.logged_in == logged_in && c.hl == locale.hl && c.gl == locale.gl && !c.shelves.is_empty())
+            .map(|c| HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
+        let mut content = Self {
             dl,
             backend,
             related: related::State::default(),
@@ -429,7 +477,7 @@ impl Content {
             offline: false,
             online_wait: ONLINE_WAIT_FIRST,
             online_check: None,
-            home: None,
+            home,
             home_loading: false,
             home_mood: false,
             explore: None,
@@ -455,7 +503,10 @@ impl Content {
             song_ratings: Default::default(),
             rows_shown: Vec::new(),
             ratings_wake: None,
-        }
+        };
+        // Its panels' first songs aren't kept: asked for again.
+        content.want_previews();
+        content
     }
 
     /// Something the pages show changed outside them (the Comments panel): read again.
@@ -970,6 +1021,8 @@ impl Content {
         self.home = None;
         self.home_loading = true;
         self.home_mood = false;
+        // The last account's: the next launch waits for this one's.
+        HomeCache::store(self.backend.data_dir(), None);
         self.request_home(None);
         if v {
             self.backend.request(Req::Library);
@@ -1496,7 +1549,10 @@ impl Content {
             Resp::LoggedIn(v) => self.on_logged_in(v, play),
             Resp::SongRating { video_id, round, rating } => {
                 self.song_ratings.finish(video_id, round, rating, self.clock());
-                self.changed();
+                // Only the ratings changed, and a page's rows ask for hundreds: the app reads
+                // those again (`ratings`), not every page it shows.
+                emit(Event::Player { json: json!({ "type": "Ratings" }).to_string() });
+                return;
             }
             Resp::Related { generation, epoch, shelves } => self.on_related(generation, epoch, shelves),
             Resp::Suggest { query, round, terms, hits } => self.on_suggest(query, round, terms, hits, play.hide_explicit()),
@@ -1757,6 +1813,12 @@ impl Content {
         self.home_loading = false;
         if self.page == Page::Home {
             self.loading = false;
+        }
+        // Kept for the next launch, unless a mood filters it.
+        if let Some(h) = self.home.as_ref().filter(|h| !self.home_mood && !h.shelves.is_empty() && !h.chips.iter().any(|c| c.selected)) {
+            let locale = crate::settings::locale();
+            let cache = HomeCache { logged_in: self.logged_in, hl: locale.hl.to_owned(), gl: locale.gl.to_owned(), chips: h.chips.clone(), shelves: h.shelves.clone() };
+            HomeCache::store(self.backend.data_dir(), Some(cache));
         }
         self.want_previews();
     }

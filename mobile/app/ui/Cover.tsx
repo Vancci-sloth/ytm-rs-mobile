@@ -3,7 +3,7 @@
 // 16:9 picture, or one letterboxed in 4:3), YouTube's 720p picture laid over it when the
 // one listed is smaller than drawn; a glass square with a note until it has loaded.
 // A picture is kept at the size it's drawn, and isn't drawn far from showing (`useFar`).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, PixelRatio, View, type StyleProp, type ViewStyle } from 'react-native';
 import YtmCore from '../modules/ytm-core';
 import type { Thumb } from '../core';
@@ -13,14 +13,35 @@ import { I, Icon } from './icon';
 
 type Picked = { url: string; uv: [number, number, number, number]; big: string | null };
 
+/** A list of thumbnails as text, worked out once for each list. */
+const keys = new WeakMap<Thumb[], string>();
+function keyOf(thumbs: Thumb[]): string {
+  let k = keys.get(thumbs);
+  if (k === undefined) {
+    k = JSON.stringify(thumbs);
+    keys.set(thumbs, k);
+  }
+  return k;
+}
+/** What the core picked for each list at each size: asked once, however often and in
+ * however many places the cover is drawn (asking takes the time of drawing the cover). */
+const picks = new Map<string, Picked | null>();
+function pick(key: string, px: number): Picked | null {
+  const at = `${px}|${key}`;
+  let p = picks.get(at);
+  if (p === undefined) {
+    const json = YtmCore.coverImage(key, px);
+    p = json ? (JSON.parse(json) as Picked) : null;
+    if (picks.size >= 4000) picks.clear();
+    picks.set(at, p);
+  }
+  return p;
+}
+
 export function Cover({ thumbs, side, radius, style }: { thumbs: Thumb[]; side: number; radius: number; style?: StyleProp<ViewStyle> }) {
   const t = useTheme();
   const px = Math.round(side * PixelRatio.get());
-  const key = JSON.stringify(thumbs);
-  const picked = useMemo<Picked | null>(() => {
-    const json = YtmCore.coverImage(key, px);
-    return json ? JSON.parse(json) : null;
-  }, [key, px]);
+  const picked = pick(keyOf(thumbs), px);
   const [loaded, setLoaded] = useState<string | null>(null);
   const [bigLoaded, setBigLoaded] = useState<string | null>(null);
   const far = useFar();

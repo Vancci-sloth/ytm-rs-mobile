@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
-import { act, go, shell, tr, usePlayer, useContent, type Card as CardData, type LibTab, type Page } from '../core';
+import { act, go, shell, tr, useContent, type Card as CardData, type LibTab, type Page } from '../core';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Card } from '../ui/Card';
 import { Chip, Pill, TOUCH_DELAY } from '../ui/controls';
@@ -198,13 +198,12 @@ function NewButton() {
 
 /** Liked songs and Songs: Play and Shuffle, find and sort, then the songs. */
 function Songs({ tab, d }: { tab: LibTab; d: ListData }) {
-  const p = usePlayer();
   const header = (
     <View>
       <Head tab={tab} />
       {d.tracks.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          <PlayPill p={p} target={d.target} tracks={d.tracks} sorted={d.sorted} />
+          <PlayPill target={d.target} tracks={d.tracks} sorted={d.sorted} />
           <Pill label={tr('ui-shuffle')} glyph={I.SHUFFLE} onPress={() => act({ type: 'Shuffle', tracks: d.tracks })} />
         </View>
       ) : null}

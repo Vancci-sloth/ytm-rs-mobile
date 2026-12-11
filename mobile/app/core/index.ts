@@ -116,12 +116,47 @@ export type Shell = {
  * Music once the toast goes). */
 export type Toast = { text: string; at: number; undo?: boolean };
 
-/** One value React can watch. */
+/** `next`, a value just parsed, with every part of it that says what `prev` already said
+ * being `prev`'s own: what watches a part that didn't change (a shelf, a row) is handed the
+ * very same thing again, and React leaves it as it is. Writes into `next`. */
+export function share<T>(prev: unknown, next: T): T {
+  if (prev === next || typeof prev !== 'object' || typeof next !== 'object' || prev === null || next === null) return next;
+  const list = Array.isArray(next);
+  if (Array.isArray(prev) !== list) return next;
+  let same = true;
+  if (list) {
+    const p = prev as unknown[];
+    const n = next as unknown[];
+    if (p.length !== n.length) same = false;
+    for (let i = 0; i < n.length; i++) {
+      if (i < p.length) n[i] = share(p[i], n[i]);
+      if (i >= p.length || n[i] !== p[i]) same = false;
+    }
+    return (same ? prev : next) as T;
+  }
+  const p = prev as Record<string, unknown>;
+  const n = next as Record<string, unknown>;
+  let count = 0;
+  for (const k in n) {
+    count++;
+    if (!(k in p)) {
+      same = false;
+      continue;
+    }
+    n[k] = share(p[k], n[k]);
+    if (n[k] !== p[k]) same = false;
+  }
+  if (same && Object.keys(p).length !== count) same = false;
+  return (same ? prev : next) as T;
+}
+
+/** One value React can watch: told only when it changes. */
 class Store<T> {
   private subs = new Set<() => void>();
   constructor(private value: T) {}
   get = () => this.value;
   set(v: T) {
+    if (v === this.value) return;
     this.value = v;
     this.subs.forEach((f) => f());
   }
@@ -133,7 +168,7 @@ class Store<T> {
   };
 }
 
-const readShell = (): Shell => JSON.parse(YtmCore.shell());
+const readShell = (): Shell => share(shells?.get(), JSON.parse(YtmCore.shell()) as Shell);
 
 const players = new Store<PlayerState | null>(null);
 let shells: Store<Shell>;
@@ -190,12 +225,13 @@ function readRatingsSoon() {
   if (ratingsSoon) return;
   ratingsSoon = setTimeout(() => {
     ratingsSoon = null;
-    ratingsStore.set(JSON.parse(YtmCore.ratings([...rowsShown.keys()])));
-  }, 150);
+    ratingsStore.set(share(ratingsStore.get(), JSON.parse(YtmCore.ratings([...rowsShown.keys()]))));
+  }, 250);
 }
-/** A song's row is on show while mounted: its rating is asked for. */
-export function useRowShown(id: string) {
+/** A song's row is on show while mounted and `shown`: its rating is asked for. */
+export function useRowShown(id: string, shown = true) {
   useEffect(() => {
+    if (!shown) return;
     rowsShown.set(id, (rowsShown.get(id) ?? 0) + 1);
     readRatingsSoon();
     return () => {
@@ -203,9 +239,15 @@ export function useRowShown(id: string) {
       if (n > 0) rowsShown.set(id, n);
       else rowsShown.delete(id);
     };
-  }, [id]);
+  }, [id, shown]);
 }
 export const useRatings = () => useSyncExternalStore(ratingsStore.subscribe, ratingsStore.get);
+/** One thing about the ratings (a row's own, a switch): what draws with it is drawn again
+ * only when that changes, not at every answer about some other row. `pick` gives a plain
+ * value. */
+export function useRatingsOf<T extends string | number | boolean | null | undefined>(pick: (r: Ratings | null) => T): T {
+  return useSyncExternalStore(ratingsStore.subscribe, () => pick(ratingsStore.get()));
+}
 
 /** Counts what changed in Settings that the app didn't ask for (a measure, a test). */
 const settingsChanges = new Store(0);
@@ -218,11 +260,12 @@ export function startCore() {
   YtmCore.addListener('onCoreEvent', (e: CoreEvent) => {
     if (e.kind === 'player') {
       const p = JSON.parse(e.json);
-      if (p.type === 'State' || p.type === 'Settings') readRatingsSoon();
+      playerEvents.forEach((f) => f(p));
+      if (p.type === 'State' || p.type === 'Settings' || p.type === 'Ratings') readRatingsSoon();
       if (p.type === 'State') {
         // Settings › Playback › Keep screen on, while playing.
         if (!!p.keepScreenOn !== !!players.get()?.keepScreenOn) YtmCore.keepScreenOn(!!p.keepScreenOn);
-        players.set(p);
+        players.set(share(players.get(), p));
         // No song any more: Now playing has nothing to show (`OpenNowPlaying` needs one).
         if (p.index == null && shells.get().npOpen) shell({ type: 'OpenNowPlaying', open: false });
       } else if (p.type === 'Toast') {
@@ -233,6 +276,7 @@ export function startCore() {
         // The core went to a page itself (a playlist just made).
         shells.set(readShell());
       } else if (p.type === 'Settings') {
+        trs.clear();
         settingsChanges.set(settingsChanges.get() + 1);
       } else if (p.type === 'ToastGone') {
         if (toasts.get()?.undo) toasts.set(null);
@@ -270,7 +314,27 @@ export function startCore() {
 
 export const player = (cmd: object) => YtmCore.player(JSON.stringify(cmd));
 export const request = (req: object) => YtmCore.request(JSON.stringify(req));
-export const tr = (id: string) => YtmCore.tr(id);
+
+/** The interface's strings as the core has worded them, each asked for once: a page asks
+ * for the same few hundreds of times as it's drawn. A new language starts the app again. */
+const trs = new Map<string, string>();
+export function tr(id: string): string {
+  let s = trs.get(id);
+  if (s === undefined) {
+    s = YtmCore.tr(id);
+    trs.set(id, s);
+  }
+  return s;
+}
+
+const playerEvents = new Set<(p: any) => void>();
+/** What the player says, as it says it (the look listens for its own). */
+export function onPlayerEvent(f: (p: any) => void) {
+  playerEvents.add(f);
+  return () => {
+    playerEvents.delete(f);
+  };
+}
 
 /** Tell the frame something; whether it did anything (Back with nowhere to go doesn't). */
 export function shell(cmd: object): boolean {
@@ -361,7 +425,7 @@ export type Comments = {
 let commentsView: { key: string; view: Comments | null } | null = null;
 function readComments(): Comments | null {
   const key = `${revisions.get()}/${players.get()?.generation ?? ''}`;
-  if (commentsView?.key !== key) commentsView = { key, view: JSON.parse(YtmCore.comments()) };
+  if (commentsView?.key !== key) commentsView = { key, view: share(commentsView?.view, JSON.parse(YtmCore.comments())) };
   return commentsView.view;
 }
 const subscribeComments = (f: () => void) => {
@@ -383,7 +447,7 @@ export type Related = { load: 'loading' | 'empty' | 'failed' | 'ready'; text: st
 let relatedView: { key: string; view: Related | null } | null = null;
 function readRelated(): Related | null {
   const key = `${revisions.get()}/${players.get()?.generation ?? ''}`;
-  if (relatedView?.key !== key) relatedView = { key, view: JSON.parse(YtmCore.related()) };
+  if (relatedView?.key !== key) relatedView = { key, view: share(relatedView?.view, JSON.parse(YtmCore.related())) };
   return relatedView.view;
 }
 /** The Related panel, asked for as the song changes and read again as the pages change. */
@@ -396,7 +460,7 @@ let playingFromView: { key: string; view: PlayingFrom | null } | null = null;
 function readPlayingFrom(): PlayingFrom | null {
   const p = players.get();
   const key = `${revisions.get()}/${p?.generation ?? ''}/${p?.index ?? ''}/${JSON.stringify(p?.source ?? null)}`;
-  if (playingFromView?.key !== key) playingFromView = { key, view: JSON.parse(YtmCore.playingFrom()) };
+  if (playingFromView?.key !== key) playingFromView = { key, view: share(playingFromView?.view, JSON.parse(YtmCore.playingFrom())) };
   return playingFromView.view;
 }
 /** What the queue plays from, read again as the pages and the player change. */
@@ -414,7 +478,7 @@ export type Suggestions = {
 let suggestionsView: { key: string; view: Suggestions } | null = null;
 function readSuggestions(text: string): Suggestions {
   const key = `${revisions.get()}/${text}`;
-  if (suggestionsView?.key !== key) suggestionsView = { key, view: JSON.parse(YtmCore.suggestions(text)) };
+  if (suggestionsView?.key !== key) suggestionsView = { key, view: share(suggestionsView?.view, JSON.parse(YtmCore.suggestions(text))) };
   return suggestionsView.view;
 }
 /** The suggestions for what's typed, read again as the pages change. */
@@ -438,7 +502,7 @@ export const readPlayOn = (opened: boolean): PlayOn => JSON.parse(YtmCore.playOn
 let transferView: { revision: number; view: any } | null = null;
 function readTransfer(): any {
   const revision = revisions.get();
-  if (transferView?.revision !== revision) transferView = { revision, view: JSON.parse(YtmCore.transfer()) };
+  if (transferView?.revision !== revision) transferView = { revision, view: share(transferView?.view, JSON.parse(YtmCore.transfer())) };
   return transferView.view;
 }
 export const useTransfer = () => useSyncExternalStore(revisions.subscribe, readTransfer);
@@ -454,7 +518,7 @@ export type TransferCard = { title: string; status: string; frac: number; review
 let cardView: { revision: number; view: TransferCard | null } | null = null;
 function readCard(): TransferCard | null {
   const revision = revisions.get();
-  if (cardView?.revision !== revision) cardView = { revision, view: JSON.parse(YtmCore.transferCard()) };
+  if (cardView?.revision !== revision) cardView = { revision, view: share(cardView?.view, JSON.parse(YtmCore.transferCard())) };
   return cardView.view;
 }
 export const useTransferCard = () => useSyncExternalStore(revisions.subscribe, readCard);
@@ -463,7 +527,7 @@ export type TransferPick = { heading: string; song: string; thumbs: Thumb[]; hin
 let pickView: { revision: number; view: TransferPick | null } | null = null;
 function readPick(): TransferPick | null {
   const revision = revisions.get();
-  if (pickView?.revision !== revision) pickView = { revision, view: JSON.parse(YtmCore.transferPick()) };
+  if (pickView?.revision !== revision) pickView = { revision, view: share(pickView?.view, JSON.parse(YtmCore.transferPick())) };
   return pickView.view;
 }
 export const useTransferPick = () => useSyncExternalStore(revisions.subscribe, readPick);
@@ -514,7 +578,7 @@ export type SettingsView =
 let settingsCache: { key: string; view: SettingsView } | null = null;
 function readSettings(tab: string | null, query: string): SettingsView {
   const key = `${revisions.get()}/${settingsChanges.get()}/${players.get()?.index ?? ''}/${tab}/${query}`;
-  if (settingsCache?.key !== key) settingsCache = { key, view: JSON.parse(YtmCore.settingsView(tab, query)) };
+  if (settingsCache?.key !== key) settingsCache = { key, view: share(settingsCache?.view, JSON.parse(YtmCore.settingsView(tab, query))) };
   return settingsCache.view;
 }
 const subscribeSettings = (f: () => void) => {
@@ -541,6 +605,7 @@ export function setSetting(key: string, value: unknown) {
   // The launcher's icon switches once the app is in the background: Android closes the
   // app when the icon it was opened from goes.
   if (out.appIcon) appIconSoon = { id: out.appIcon, ids: out.appIcons };
+  trs.clear();
   settingsChanges.set(settingsChanges.get() + 1);
   readRatingsSoon();
   // What a page shows may have changed with it (Song info, podcasts).
@@ -564,13 +629,24 @@ export function useContent<T = any>(page: Page): Content<T> {
   return useSyncExternalStore(revisions.subscribe, () => readContent(key));
 }
 
-/** Each page's view, read once per revision of the pages. */
+/** `next`, or `prev` when all that differs is the pages' revision it was read at. */
+function keep<T extends { revision?: number }>(prev: T | undefined, next: T): T {
+  if (!prev) return next;
+  const at = next.revision;
+  next.revision = prev.revision;
+  const kept = share(prev, next);
+  if (kept !== prev) next.revision = at;
+  return kept;
+}
+
+/** Each page's view, read once per revision of the pages: the same one again when the
+ * page isn't what changed, and what did change of it keeping the rest (`share`). */
 const views = new Map<string, { revision: number; view: Content<any> }>();
 function readContent(key: string): Content<any> {
   const revision = revisions.get();
   let v = views.get(key);
   if (!v || v.revision !== revision) {
-    v = { revision, view: JSON.parse(YtmCore.content(key)) };
+    v = { revision, view: keep(v?.view, JSON.parse(YtmCore.content(key))) };
     views.delete(key);
     views.set(key, v);
     // The pages shown lately, no more.
@@ -586,7 +662,7 @@ export type Account = { signedIn: boolean; signingIn: boolean; name: string | nu
 let accountView: { revision: number; view: Account } | null = null;
 function readAccount(): Account {
   const revision = revisions.get();
-  if (!accountView || accountView.revision !== revision) accountView = { revision, view: JSON.parse(YtmCore.account()) };
+  if (!accountView || accountView.revision !== revision) accountView = { revision, view: keep(accountView?.view, JSON.parse(YtmCore.account())) };
   return accountView.view;
 }
 export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAccount);
@@ -616,13 +692,21 @@ export type Credit = { role: string; names: string[] };
 let dialogView: { revision: number; query: string; view: Dialog } | null = null;
 function readDialog(query: string): Dialog {
   const revision = revisions.get();
-  if (!dialogView || dialogView.revision !== revision || dialogView.query !== query) dialogView = { revision, query, view: JSON.parse(YtmCore.dialog(query)) };
+  if (!dialogView || dialogView.revision !== revision || dialogView.query !== query) dialogView = { revision, query, view: share(dialogView?.view, JSON.parse(YtmCore.dialog(query))) };
   return dialogView.view;
 }
 /** The dialog open, its playlists the ones `query` finds. */
 export const useDialog = (query: string) => useSyncExternalStore(revisions.subscribe, () => readDialog(query));
 
 export const usePlayer = () => useSyncExternalStore(players.subscribe, players.get);
+/** The player as it stands now, for what's done on a tap. */
+export const getPlayer = () => players.get();
+/** One thing about the player (whether this row's song is the one playing): what draws
+ * with it is drawn again only when that changes, not whenever the player says anything.
+ * `pick` gives a plain value. */
+export function usePlayerOf<T extends string | number | boolean | null | undefined>(pick: (p: PlayerState | null) => T): T {
+  return useSyncExternalStore(players.subscribe, () => pick(players.get()));
+}
 export const useShell = () => useSyncExternalStore(shells.subscribe, shells.get);
 export const useToast = () => useSyncExternalStore(toasts.subscribe, toasts.get);
 /** The toast went (its time ran out): an Undo it had is gone, and the core is told. */
@@ -656,19 +740,23 @@ export function useResponses(f: (r: any) => void) {
 export type Position = { pos: number; total: number; playing: boolean; buffering: boolean };
 
 /** Where the song is, read about 30 times a second while `on` (the desktop bar repaints
- * at that rate while playing); once otherwise. */
-export function usePosition(on: boolean): Position {
+ * at that rate while playing); once otherwise. `px`: it's for a line that many screen
+ * pixels long, and read only as often as the line gains one (a three-minute song's, the
+ * screen's width long, moves a pixel six times a second), half a second apart at most (the time beside it
+ * counts seconds). */
+export function usePosition(on: boolean, px?: number): Position {
   const [p, setP] = useState<Position>(() => JSON.parse(YtmCore.position()));
   const state = usePlayer();
+  const every = px && p.total > 0 ? Math.round(Math.min(500, Math.max(33, (p.total * 1000) / px))) : 33;
   useEffect(() => {
-    const read = () => setP(JSON.parse(YtmCore.position()));
+    const read = () => setP((was) => share(was, JSON.parse(YtmCore.position())));
     const first = setTimeout(read, 0);
-    const id = on ? setInterval(read, 33) : undefined;
+    const id = on ? setInterval(read, every) : undefined;
     return () => {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, [on, state]);
+  }, [on, state, every]);
   return p;
 }
 

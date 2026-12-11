@@ -8,7 +8,7 @@
 // width behind the title; a swipe down takes the panel back down, then closes Now playing.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, FlatList, PixelRatio, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
 import { colorOf, css, ForceDark, lerpColor, useTheme } from '../theme';
@@ -307,7 +307,7 @@ function Controls({ onTake }: { onTake(): void }) {
   const t = useTheme();
   const state = usePlayer();
   const frame = useShell();
-  const p = usePosition(!!state?.playing || frame.npOpen);
+  const p = usePosition(!!state?.playing || frame.npOpen, useWindowDimensions().width * PixelRatio.get());
   const [shownPos, hold] = useHeldSeek(p.pos);
   const chrome = t.tokens.preset.chrome ?? {};
   const seek = (secs: number) => {

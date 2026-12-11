@@ -1,7 +1,7 @@
 // Things arriving on a page in a cascade (`ui::arrive`): each comes in from a little
 // below, fading in, a moment after the one before it, as its group first shows on the
 // page. Going to the page plays it again (the page is drawn anew).
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme';
 import { curve } from './anim';
@@ -109,7 +109,9 @@ export function Later({ height, children }: { height: number; children: ReactNod
     if (!scroll || top == null) return;
     const check = () => {
       if (scroll.h <= 0) return;
-      if (top <= scroll.y + scroll.h * (1 + AHEAD)) setNear(true);
+      // Built in the gaps between what the listener does: a shelf's worth of cards would
+      // otherwise hold up a tap or a scroll's next answer till it's all drawn.
+      if (top <= scroll.y + scroll.h * (1 + AHEAD)) startTransition(() => setNear(true));
       // How far it is from showing: under the screen's end, or over its start.
       const away = Math.max(top - (scroll.y + scroll.h), scroll.y - (top + tall.current)) / scroll.h;
       if (away > FAR) setFar(true);

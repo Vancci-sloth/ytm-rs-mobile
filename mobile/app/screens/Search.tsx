@@ -14,13 +14,12 @@ import {
   tr,
   transferUsePick,
   useRecognize,
-  usePlayer,
+  getPlayer,
   useShell,
   useContent,
   useSuggestions,
   useTransferPick,
   type Card,
-  type PlayerState,
   type SearchScope,
   type Suggestions,
   type Track,
@@ -28,7 +27,7 @@ import {
 } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
-import { activeState, playTarget } from '../ui/Card';
+import { activeState, playTarget, useActive } from '../ui/Card';
 import { Cover } from '../ui/Cover';
 import { Chip, Pill } from '../ui/controls';
 import { I, M, MIcon, symbolFor } from '../ui/icon';
@@ -61,9 +60,9 @@ type All = { all: 'Songs' | 'Videos'; title: string; tracks: Track[]; more: bool
 
 /** A search's song: choosing a transfer match picks it; the one playing pauses or goes on;
  * another starts its radio (`search_play`). */
-function searchPlay(p: PlayerState | null, t: Track, pick: boolean) {
+function searchPlay(t: Track, pick: boolean) {
   if (pick) transferUsePick(t);
-  else if (activeState(p, { Song: t }) != null) act({ type: 'TogglePlay' });
+  else if (activeState(getPlayer(), { Song: t }) != null) act({ type: 'TogglePlay' });
   else act({ type: 'Open', target: { Song: t } });
 }
 
@@ -139,8 +138,7 @@ function Rows({ tracks, onPress, rise = 10 }: { tracks: Track[]; onPress(i: numb
  * the row's end, and Play under it. */
 function TopResult({ card, pick }: { card: Card; pick: boolean }) {
   const t = useTheme();
-  const p = usePlayer();
-  const active = activeState(p, card.target);
+  const active = useActive(card.target);
   return (
     <Pressable
       onPress={() => (pick && 'Song' in card.target ? transferUsePick(card.target.Song) : act({ type: 'Open', target: card.target }))}
@@ -166,7 +164,7 @@ function TopResult({ card, pick }: { card: Card; pick: boolean }) {
               <MIcon glyph={M.MORE_VERT} size={24} filled />
             </Pressable>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={active ? tr('ui-pause') : tr('ui-play')} onPress={() => playTarget(p, card.target)} style={{ marginTop: 16 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={active ? tr('ui-pause') : tr('ui-play')} onPress={() => playTarget(card.target)} style={{ marginTop: 16 }}>
             {({ pressed: down }) => (
               <View style={{ height: 36, borderRadius: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: t.light ? t.color.text : '#ffffff', opacity: down ? 0.85 : 1 }}>
                 <MIcon glyph={active ? M.PAUSE : M.PLAY} size={20} color={t.light ? t.color.bg : '#0f0f0f'} filled />
@@ -182,7 +180,6 @@ function TopResult({ card, pick }: { card: Card; pick: boolean }) {
 
 function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   const t = useTheme();
-  const p = usePlayer();
   const room = useRoom();
   return (
     <PageScroll onNearEnd={() => a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
@@ -196,7 +193,7 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
         </Text>
         {a.all === 'Songs' && a.tracks.length ? <Pill label={tr('ui-play')} glyph={I.PLAY} primary onPress={() => act({ type: 'PlayFound', tracks: a.tracks, index: 0 })} /> : null}
       </View>
-      <Rows tracks={a.tracks} onPress={(i) => searchPlay(p, a.tracks[i], !!pick)} />
+      <Rows tracks={a.tracks} onPress={(i) => searchPlay(a.tracks[i], !!pick)} />
       {a.more ? <SkeletonRows n={2} width={room} /> : null}
     </PageScroll>
   );
@@ -430,7 +427,6 @@ function ScopeTabs({ shown }: { shown: SearchScope }) {
 
 export function Search({ query }: { query: string }) {
   const view = useContent<Results | All>({ kind: 'Search', id: query });
-  const p = usePlayer();
   const card = useCardWidth();
   const pick = useTransferPick();
   const box = useBox(query);
@@ -472,7 +468,7 @@ export function Search({ query }: { query: string }) {
                 <>
                   <View style={{ height: 8 }} />
                   <ShelfHeader title={tr('nav-songs')} action={{ label: tr('ui-play-all'), onPress: () => act({ type: 'PlayFound', tracks: r.allSongs, index: 0 }) }} />
-                  <Rows tracks={r.songs} onPress={(i) => searchPlay(p, r.songs[i], !!pick)} />
+                  <Rows tracks={r.songs} onPress={(i) => searchPlay(r.songs[i], !!pick)} />
                   {r.songsShowAll ? <More onPress={() => act({ type: 'SearchAll', section: 'Songs' })} /> : null}
                 </>
               ) : null}
@@ -483,7 +479,7 @@ export function Search({ query }: { query: string }) {
                   <View style={{ height: 8 }} />
                   <Heading text={tr('nav-videos')} showAll={r.videosShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Videos' })} />
                   {r.videos.map((v) => (
-                    <SongRow key={v.id} track={v} onPress={() => searchPlay(p, v, !!pick)} />
+                    <SongRow key={v.id} track={v} onPress={() => searchPlay(v, !!pick)} />
                   ))}
                 </>
               ) : null}
@@ -491,7 +487,7 @@ export function Search({ query }: { query: string }) {
                 <>
                   <View style={{ height: 8 }} />
                   <Heading text={tr('nav-more-songs')} showAll={r.moreSongsShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Songs' })} />
-                  <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(p, r.moreSongs[i], !!pick)} />
+                  <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(r.moreSongs[i], !!pick)} />
                 </>
               ) : null}
               <CardsShelf title={tr('nav-playlists')} cards={r.playlists} />
