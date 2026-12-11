@@ -10,7 +10,7 @@ from fontTools.pens.recordingPen import RecordingPen
 from pathops import Path, PathOp, op
 
 # The set's measures: the heavy end of a stroke, a lighter one, a hairline, and the
-# side of the red seal.
+# side of a square dot.
 W = 2.5
 M = 1.8
 T = 1.0

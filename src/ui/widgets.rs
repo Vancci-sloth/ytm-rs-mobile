@@ -411,21 +411,13 @@ pub fn linked_text(
     rect
 }
 
-/// An icon and its seal as one piece of text: the glyph in `color`, then the seal (which
-/// the font draws over the glyph before it) in its red.
+/// An icon laid out as text: its glyph of the icon font, in `color`.
 pub fn icon_galley(ui: &Ui, glyph: char, size: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
-    let font = theme::icon_font(size);
-    let Some(seal) = theme::icon::seal_of(glyph) else { return ui.painter().layout_no_wrap(glyph.to_string(), font, color) };
-    let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = f32::INFINITY;
-    job.append(&glyph.to_string(), 0.0, egui::TextFormat::simple(font.clone(), color));
-    job.append(&seal.to_string(), 0.0, egui::TextFormat::simple(font, theme::seal_color(color, theme::text())));
-    ui.painter().layout_job(job)
+    ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color)
 }
 
 /// Where an icon's text goes for its drawing to be centred on `center`: egui places these
-/// glyphs by their box, and the drawing isn't in the middle of it. The seal is part of the
-/// drawing (a folder's tab, a lid's handle), so it counts.
+/// glyphs by their box, and the drawing isn't in the middle of it.
 fn icon_ink(ui: &Ui, glyph: char, size: f32) -> Vec2 {
     let g = icon_galley(ui, glyph, size, Color32::WHITE);
     if g.mesh_bounds.is_positive() { g.mesh_bounds.center().to_vec2() } else { g.size() / 2.0 }

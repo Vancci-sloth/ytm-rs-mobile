@@ -1095,23 +1095,6 @@ pub mod icon {
     pub const THUMBS_DOWN_FILL: char = '\u{ee0f}';
     pub const THUMBS_UP_FILL: char = '\u{ee10}';
     pub const ROTATE_CW: char = '\u{ee11}';
-
-    /// An icon's seal: the small red square each one carries, as its own glyph (the font
-    /// has it at U+F0000 plus the icon's place in the private use area). It takes no room
-    /// and is drawn over the glyph before it, so the two are laid out as one piece of text.
-    pub fn seal_of(glyph: char) -> Option<char> {
-        let c = glyph as u32;
-        if (0xE000..=0xF8FF).contains(&c) { char::from_u32(0xF0000 + c - 0xE000) } else { None }
-    }
-}
-
-/// The seal's red (Onii-Sound's), unless the icon itself is drawn in a red: then the seal
-/// takes `other`, to stay a second colour. It fades with the icon.
-pub fn seal_color(icon: Color32, other: Color32) -> Color32 {
-    const SEAL: Color32 = Color32::from_rgb(0xF0, 0x41, 0x2E);
-    let [r, g, b, a] = icon.to_srgba_unmultiplied();
-    let reddish = r > 180 && g < 110 && b < 110;
-    with_alpha(if reddish { other } else { SEAL }, f32::from(a) / 255.0)
 }
 
 /// Inter (SIL OFL 1.1), the default face: regular / semibold / extra bold, subset to

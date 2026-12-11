@@ -1,5 +1,5 @@
-// Onii-Sound's icons, from the fonts mobile/tools/onii_icons builds: each a drawing in the
-// text's colour and a small red seal. `I` is the desktop's set, by the codepoints
+// Onii-Sound's icons, from the fonts mobile/tools/onii_icons builds, drawn in the text's
+// colour. `I` is the desktop's set, by the codepoints
 // `theme::icon` names them with (src/theme.rs).
 import { Text, type StyleProp, type TextStyle } from 'react-native';
 import { useTheme } from '../theme';
@@ -264,33 +264,11 @@ const useSymbols = () => useTheme().tokens.preset.app?.icon_set === 'material';
 /** The font of `I`'s glyphs (assets/fonts/OniiIcons.ttf). */
 export const ICONS = 'OniiIcons';
 
-/** The seal's red, Onii-Sound's. */
-const SEAL = '#f0412e';
-
-/** An icon's seal: the font has it at U+F0000 plus the icon's place in the private use
- * area, a glyph that takes no room and is drawn over the one before it. */
-function sealOf(glyph: string): string {
-  const c = glyph.codePointAt(0) ?? 0;
-  return c >= 0xe000 && c <= 0xf8ff ? String.fromCodePoint(0xf0000 + c - 0xe000) : '';
-}
-
-/** The seal's colour beside an icon in `color`: its red, fading with the icon; `other`
- * where the icon itself is drawn in a red, so it stays a second colour. */
-function sealColor(color: string, other: string): string {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/i.exec(color);
-  if (!m) return SEAL;
-  const [r, g, b] = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-  const base = r > 180 && g < 110 && b < 110 ? other : SEAL;
-  return m[4] && /^#[0-9a-f]{6}$/i.test(base) ? base + m[4] : base;
-}
-
-/** One glyph of an icon font in a square `size` across, with its seal. */
+/** One glyph of an icon font in a square `size` across. */
 export function Glyph({ font, glyph, size, color, style }: { font: string; glyph: string; size: number; color: string; style?: StyleProp<TextStyle> }) {
-  const t = useTheme();
   return (
     <Text allowFontScaling={false} style={[{ fontFamily: font, fontSize: size, lineHeight: size, width: size, height: size, includeFontPadding: false, textAlign: 'center', color }, style]}>
       {glyph}
-      <Text style={{ color: sealColor(color, t.color.text) }}>{sealOf(glyph)}</Text>
     </Text>
   );
 }
@@ -320,7 +298,6 @@ export function MIcon({ glyph, size, color, filled, style }: { glyph: string; si
       ]}
     >
       {shown}
-      <Text style={{ color: sealColor(ink, t.color.text) }}>{sealOf(shown)}</Text>
     </Text>
   );
 }
@@ -344,7 +321,6 @@ export function Icon({ glyph, size, color, style }: { glyph: string; size: numbe
       ]}
     >
       {glyph}
-      <Text style={{ color: sealColor(ink, t.color.text) }}>{sealOf(glyph)}</Text>
     </Text>
   );
 }
