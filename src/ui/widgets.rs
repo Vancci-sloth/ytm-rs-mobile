@@ -424,9 +424,10 @@ pub fn icon_galley(ui: &Ui, glyph: char, size: f32, color: Color32) -> std::sync
 }
 
 /// Where an icon's text goes for its drawing to be centred on `center`: egui places these
-/// glyphs by their box, and the drawing isn't in the middle of it. The seal isn't counted.
+/// glyphs by their box, and the drawing isn't in the middle of it. The seal is part of the
+/// drawing (a folder's tab, a lid's handle), so it counts.
 fn icon_ink(ui: &Ui, glyph: char, size: f32) -> Vec2 {
-    let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), Color32::WHITE);
+    let g = icon_galley(ui, glyph, size, Color32::WHITE);
     if g.mesh_bounds.is_positive() { g.mesh_bounds.center().to_vec2() } else { g.size() / 2.0 }
 }
 

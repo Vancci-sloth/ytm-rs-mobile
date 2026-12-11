@@ -1,5 +1,11 @@
 """Onii-Sound's icons, drawn in the style called Sello: a few heavy strokes cut to a blade's
-point, and one small red square (the seal) on what the icon is about.
+point, and one small red square (the seal).
+
+The seal is never an extra beside the drawing: it is a piece of it. It is a real part of
+the thing (the door, the record's label, the pupil, a knob, the collar of a person), the
+joint where strokes meet or turn (a chevron's point, the corner of the repeat loop), or
+the spot a stroke starts from or points at (an arrow's origin, the tray a download lands
+in). Taken away, the drawing is missing something.
 
 Each icon is a function giving `line` (the drawing), optionally `solid` (drawn where the
 app wants an icon filled: what is on, what is liked) and `dot`, the seal's middle
@@ -91,16 +97,17 @@ def _roof():
 def home():
     body = poly([(5, 12.4), (12, 5.9), (19, 12.4), (19, 21.6), (5, 21.6)])
     chimney = rect(16.4, 3.4, 18.6, 9)
-    door = rect(12 - SQ / 2 - 0.5, 15.5, 12 + SQ / 2 + 0.5, 22)
     walls = body - poly([(7, 13.3), (12, 8.6), (17, 13.3), (17, 19.6), (7, 19.6)])
-    return I(_roof() | chimney | walls, (12, 17.2), solid=(_roof() | chimney | body) - door)
+    # The seal is the door, standing on the ground line.
+    return I(_roof() | chimney | walls, (12, 20.35), solid=_roof() | chimney | body)
 
 
 @icon('search')
 def search():
-    lens = ring((10, 10), 7.7, 0, off=(-0.55, -0.55), r_in=5.5)
-    handle = blade((22, 22), (14.2, 14.2), 3.0, tip=0.8, side=-1, ca=0.9)
-    return I(lens | handle, (20.4, 10.6))
+    lens = ring((8.8, 8.8), 7.1, 0, off=(-0.5, -0.5), r_in=5.0)
+    handle = blade((16.6, 16.6), (22.9, 22.9), 3.4, tip=0.32, side=1)
+    # The seal is the collar where the handle takes the lens.
+    return I(lens | handle, (14.75, 14.75))
 
 
 def _vinyl(label=3.5):
@@ -119,12 +126,14 @@ def album():
 
 @icon('play')
 def play():
-    return I(tri((4, 2), (21.6, 12), (4, 22)), (20.3, 20.3))
+    return I(tri((4, 2), (21.6, 12), (4, 22), slit=0), (5.25, 20.75))
 
 
 @icon('pause')
 def pause():
-    return I(blade((7.2, 2.4), (7.2, 21.8), 2.9, tip=0.42, side=-1) | blade((16.8, 2.4), (16.8, 21.8), 2.9, tip=0.42, side=-1), (12, 12.4))
+    bars = blade((7.2, 2.4), (7.2, 21.8), 2.9, tip=0.42, side=-1) | blade((16.8, 2.4), (16.8, 21.8), 2.9, tip=0.42, side=-1)
+    # The seal is the head of the first bar.
+    return I(bars - rect(5, 0, 9.4, 5.6), (7.2, 3.85), moat=0)
 
 
 def _skip():
@@ -152,21 +161,24 @@ def shuffle():
     return I(a | a.flipy(), (11.4, 12))
 
 
-def _repeat_half():
-    return pline([(3.2, 11.2), (3.2, 6.6), (17.6, 6.6)], [0.5, 2.0, 2.2]) | arrowhead((22.4, 6.6), 0, 4.8, 42)
+def _repeat_half(tail=11.2):
+    return pline([(3.2, tail), (3.2, 6.6), (17.6, 6.6)], [0.5, 2.0, 2.2]) | arrowhead((22.4, 6.6), 0, 4.8, 42)
+
+
+def _repeat():
+    # The seal is the corner the loop turns on.
+    return _repeat_half(13.2) | _repeat_half().rot(180)
 
 
 @icon('repeat')
 def repeat():
-    a = _repeat_half()
-    return I(a | a.rot(180), (12, 12))
+    return I(_repeat(), (3.2, 6.6))
 
 
 @icon('repeat_one')
 def repeat_one():
-    a = _repeat_half()
-    one = blade((11, 9), (11, 15.2), 1.9, tip=0.5, side=1) | poly([(10.05, 9), (10.05, 10.9), (8.4, 10.9)])
-    return I(a | a.rot(180) | one, (14.4, 13.9))
+    one = (blade((11, 9), (11, 15.2), 1.9, tip=0.5, side=1) | poly([(10.05, 9), (10.05, 10.9), (8.4, 10.9)])).mv(1.7, 0)
+    return I(_repeat() | one, (3.2, 6.6))
 
 
 @icon('heart')
@@ -175,18 +187,20 @@ def heart():
     return I(h - h.sc(0.76, (12, 14.6)), (12, 7.9, 45), solid=h)
 
 
+def _tray():
+    return blade((2.4, 20.6), (21.8, 20.6), 2.4, tip=0.5, side=1)
+
+
 @icon('download')
 def download():
-    arrow = blade((12, 13.5), (12, 1.8), 2.4, tip=1.0, side=0) | arrowhead((12, 17.4), 90, 5.6, 46)
-    tray = blade((2.4, 20.6), (21.8, 20.6), 2.4, tip=0.62, side=1)
-    return I(arrow | tray, (19.4, 15.9))
+    arrow = blade((12, 13.3), (12, 1.8), 2.4, tip=1.0, side=0) | arrowhead((12, 17.2), 90, 5.6, 46)
+    return I(arrow | _tray(), (12, 20.6))
 
 
 @icon('upload')
 def upload():
-    arrow = blade((12, 5.6), (12, 17.6), 2.4, tip=1.0, side=0) | arrowhead((12, 1.8), -90, 5.6, 46)
-    tray = blade((2.4, 20.6), (21.8, 20.6), 2.4, tip=0.62, side=1)
-    return I(arrow | tray, (19.4, 15.9))
+    arrow = blade((12, 5.6), (12, 18.2), 2.4, tip=1.0, side=0) | arrowhead((12, 1.8), -90, 5.6, 46)
+    return I(arrow | _tray(), (12, 20.6))
 
 
 def _rows(ys=(6, 12, 18), x0=2.4, x1=21.8, w=2.5, tip=0.62):
@@ -202,10 +216,9 @@ def queue_music():
 @icon('mic')
 def mic():
     cap = union(disc((12, 6.4), 3.9), rect(8.1, 6.4, 15.9, 11), disc((12, 11), 3.9))
-    hole = union(disc((12.3, 6.9), 2.2), rect(10.1, 6.9, 14.5, 10.6), disc((12.3, 10.6), 2.2))
     cradle = pline([(4.6, 9.4), (4.6, 13.2), (9.4, 18), (14.6, 18), (19.4, 13.2), (19.4, 9.4)], [0.5, 1.9, 2.2, 2.2, 1.9, 0.5])
     stand = rect(11, 17.6, 13, 20.4) | blade((6.2, 21), (18.6, 21), 1.9, tip=0.6, side=1)
-    return I((cap - hole) | cradle | stand, (12, 10.3), solid=cap | cradle | stand)
+    return I(cap | cradle | stand, (12, 8.7))
 
 
 @icon('settings')
@@ -222,9 +235,10 @@ def share():
 
 @icon('headphones')
 def headphones():
-    band = (disc((12, 12.6), 10.2) - disc((12, 13.5), 7.6)) & rect(0, 0, 24, 12.9)
+    # The seal is the band's keystone: the two halves meet in it.
+    band = ((disc((12, 12.6), 10.2) - disc((12, 13.5), 7.6)) & rect(0, 0, 24, 12.9)) - rect(10.25, 0, 13.75, 8)
     cup = chamf(2, 13.4, 3.2, 20.2, 0.0) | poly([(4.1, 13.4), (7.2, 13.4), (7.2, 21.8), (4.1, 20.4)])
-    return I(band | cup | cup.flipx(), (12, 17.4))
+    return I(band | cup | cup.flipx(), (12, 4.15), moat=0)
 
 
 # --- shared pieces -------------------------------------------------------------------
@@ -277,7 +291,7 @@ def pinwheel(c, r, w=2.8, turn=0):
 
 @icon('check')
 def check():
-    return I(pline([(3, 12.2), (9.2, 18.6), (21.6, 4.6)], [1.0, 2.9, 0.5]), (19.6, 19.2))
+    return I(pline([(3, 12.2), (9.2, 18.6), (21.6, 4.6)], [1.0, 2.9, 0.5]) - rect(7.45, 18.5, 10.95, 24), (9.2, 18.5))
 
 
 @icon('chevron_down')
@@ -385,7 +399,7 @@ def _corner(deg, r=9.3, arm=6.4):
 
 @icon('fullscreen')
 def fullscreen():
-    return I(union(*[_corner(a) for a in (45, 135, 225, 315)]), (12, 12))
+    return I(union(*[_corner(a) for a in (45, 135, 225, 315)]), (21.3, 2.7))
 
 
 @icon('fullscreen_exit')
@@ -393,7 +407,7 @@ def fullscreen_exit():
     def inner(deg):
         c = pt((12, 12), 3.3 * math.sqrt(2), deg)
         return pline([pt(c, 6.6, deg + 45), c, pt(c, 6.6, deg - 45)], [0.7, 2.7, 0.7])
-    return I(union(*[inner(a) for a in (45, 135, 225, 315)]), (12, 12))
+    return I(union(*[inner(a) for a in (45, 135, 225, 315)]), (15.3, 8.7))
 
 
 @icon('open_full')
@@ -416,8 +430,8 @@ def open_in_new():
 
 @icon('swap')
 def swap():
-    up = arrow((7.2, 1.8), -90, 18.6, 6.4)
-    return I(up | up.rot(180), (12, 12))
+    up = arrow((7.2, 1.8), -90, 16.4, 6.4)
+    return I(up | arrow((16.8, 22.2), 90, 18.6, 6.4), (7.2, 20.3))
 
 
 def _turn(a0=35, a1=300, head=True):
@@ -430,14 +444,14 @@ def _turn(a0=35, a1=300, head=True):
 
 @icon('refresh')
 def refresh():
-    return I(_turn(), (12, 12))
+    return I(_turn(20), pt((12, 12), 8.5, 6))
 
 
 @icon('sync')
 def sync():
     c = (12, 12)
     half = arc(c, 8.8, 196, 306, 0.5, 2.5) | arrowhead(pt(c, 8.8, 340), 340 + 78, 5.6, 46)
-    return I(half | half.rot(180), c)
+    return I(half | half.rot(180), pt(c, 8.8, -2))
 
 
 @icon('loader')
@@ -461,7 +475,7 @@ def timer():
 @icon('trending')
 def trending():
     line = pline([(1.8, 17.8), (8.4, 11.2), (12.4, 15.2), (18.2, 9.4)], [0.5, 1.9, 2.3, 2.5])
-    return I(line | arrowhead((22.2, 5.4), -45, 6.4, 44), (19.6, 18.6))
+    return I(line | arrowhead((22.2, 5.4), -45, 6.4, 44), (12.4, 15.2))
 
 
 @icon('stop')
@@ -479,17 +493,17 @@ def _horn():
 
 @icon('volume')
 def volume():
-    return I(_horn() | lens((11.2, 12), 5.6, 0, 52, 2.1) | lens((11.2, 12), 10.4, 0, 50, 2.4), (3.9, 12))
+    return I(_horn() | lens((11.2, 12), 5.6, 0, 52, 2.1) | lens((11.2, 12), 10.4, 0, 50, 2.4), (4.85, 12), moat=0)
 
 
 @icon('volume_low')
 def volume_low():
-    return I(_horn() | lens((11.2, 12), 5.6, 0, 52, 2.1), (3.9, 12))
+    return I(_horn() | lens((11.2, 12), 5.6, 0, 52, 2.1), (4.85, 12), moat=0)
 
 
 @icon('volume_off')
 def volume_off():
-    return I(_horn() | (pinwheel((18.6, 12), 5.2, 2.3, 45) - sq((18.6, 12), 1.2)), (3.9, 12))
+    return I(_horn() | (pinwheel((18.6, 12), 5.2, 2.3, 45) - sq((18.6, 12), 1.2)), (4.85, 12), moat=0)
 
 
 def _box(x0, y0, x1, y1, w=2.1, c=1.4):
@@ -544,7 +558,7 @@ def cast_connected():
 @icon('airplay')
 def airplay():
     frame = pline([(6.2, 17.4), (2.9, 17.4), (2.9, 3.8), (21.1, 3.8), (21.1, 17.4), (17.8, 17.4)], [0.6, 2.2, 2.2, 2.2, 2.2, 0.6])
-    return I(frame | poly([(6.4, 22.2), (12, 14.4), (17.6, 22.2)]), (12, 9.6))
+    return I(frame | poly([(5.4, 22.4), (12, 13.4), (18.6, 22.4)]), (12, 19.6))
 
 
 @icon('radio')
@@ -563,9 +577,10 @@ def podcasts():
 
 @icon('equalizer')
 def equalizer():
-    bars = [(3.2, 5), (7.6, 14), (12, 20), (16.4, 10)]
+    bars = [(4.2, 6), (9.4, 14), (14.6, 20), (19.8, 9)]
     shape = union(*[blade((x, 12 - h / 2), (x, 12 + h / 2), 2.5, tip=0.4, side=-1) for x, h in bars])
-    return I(shape, (20.8, 12))
+    # The seal is the peak, held over the last band.
+    return I(shape, (19.8, 5.75))
 
 
 def _note(head, top, w=2.1):
@@ -576,20 +591,21 @@ def _note(head, top, w=2.1):
 @icon('music')
 def music():
     beam = poly([(6.6, 5.6), (20.8, 2.6), (20.8, 6.2), (6.6, 9.2)])
-    return I(_note((6, 18.2), 5.6) | _note((18.1, 15.6), 3) | beam, (13.2, 12.6))
+    return I(_note((6, 18.2), 5.6) | _note((18.1, 15.6), 3) | beam, (7.65, 7.1))
 
 
 @icon('music_note')
 def music_note():
     flag = poly([(11.4, 2.4), (18.6, 4.2), (18.6, 8.4), (11.4, 6.6)])
-    return I(_note((8.8, 18), 2.4, 2.3) | flag, (17.4, 17.4))
+    return I(_note((8.8, 18), 2.4, 2.3) | flag, (10.35, 3.65))
 
 
 @icon('library')
 def library():
-    books = blade((4, 21.6), (4, 2.6), 2.6, tip=0.3, side=-1) | blade((8.9, 21.6), (8.9, 2.6), 2.6, tip=0.3, side=-1) | rect(12.5, 9.6, 15.1, 21.6)
+    books = blade((4, 21.6), (4, 2.6), 2.6, tip=0.3, side=-1) | blade((8.9, 21.6), (8.9, 2.6), 2.6, tip=0.3, side=-1) | rect(12.55, 3.6, 15.05, 21.6)
     lean = bar((17.6, 6.2), (21, 20.9), 2.5, ca=0.3, cb=0.3)
-    return I(books | lean, (13.8, 5.6))
+    # The seal is the label on a spine.
+    return I(books | lean, (13.8, 7.35))
 
 
 @icon('mic_vocal')
@@ -603,7 +619,7 @@ def mic_vocal():
 @icon('quote')
 def quote():
     one = poly([(3.4, 5), (9.6, 5), (9.6, 11.6), (5.6, 18.6), (3.6, 17.4), (6.2, 11.6), (3.4, 11.6)])
-    return I(one | one.mv(9.4, 0), (20.4, 17))
+    return I(one | one.mv(9.4, 0), (6.5, 8.3))
 
 
 @icon('pip')
@@ -616,14 +632,15 @@ def pip():
 def video():
     box = chamf(2.4, 3.8, 21.6, 20.2, 1.6)
     tri_ = poly([(9.4, 7.6), (16.8, 12), (9.4, 16.4)])
-    return I(_box(2.4, 3.8, 21.6, 20.2, 2.1, 1.6) | tri_, (17.4, 16), solid=box - poly([(8.8, 6.6), (17.6, 12), (8.8, 17.4)]), solid_dot=(18, 16.6))
+    return I(_box(2.4, 3.8, 21.6, 20.2, 2.1, 1.6) | tri_, (20.35, 5.05), solid=box - poly([(8.8, 6.6), (17.6, 12), (8.8, 17.4)]))
 
 
 @icon('clapperboard')
 def clapperboard():
-    stick = bar((3, 8.4), (20.6, 3.4), 3.2)
-    cuts = union(*[bar((x, 9.6), (x + 2.2, 2), 0.9) for x in (6.6, 11.4, 16.2)])
-    return I((stick - cuts) | _box(2.8, 10.4, 21.2, 21.4, 2.1, 1.2), (12, 15.9))
+    stick = bar((3, 8.1), (20.6, 3.1), 3.2)
+    cuts = union(*[bar((x, 9.6), (x + 2.2, 1.6), 0.9) for x in (6.6, 11.4, 16.2)])
+    # The seal is the hinge.
+    return I((stick - cuts) | _box(2.8, 10.4, 21.2, 21.4, 2.1, 1.2), (4.05, 11.65))
 
 
 @icon('image')
@@ -688,7 +705,7 @@ def add_to_queue():
 # --- people ---------------------------------------------------------------------------
 
 def _person(cx=12, head=3.8, top=6.6, r=8.6, base=21.8, line=True):
-    """A head, and shoulders as an arch; the seal goes on the chest."""
+    """A head, and shoulders as an arch; the seal goes between them, as a collar."""
     c = (cx, base + 1.2)
     body = disc(c, r) & rect(cx - r - 1, 0, cx + r + 1, base)
     if line:
@@ -698,49 +715,52 @@ def _person(cx=12, head=3.8, top=6.6, r=8.6, base=21.8, line=True):
 
 @icon('person')
 def person():
-    return I(_person(), (12, 19.4), solid=_person(line=False), solid_dot=(12, 18.2))
+    return I(_person(), (12, 12.4), solid=_person(line=False))
 
 
 @icon('account')
 def account():
     c = (12, 12)
     inner = disc(c, 8.1)
-    who = (disc((12, 9), 3.1) | disc((12, 22.4), 7.6)) & inner
-    return I(ring(c, 10.3, 1.8) | who, (12, 17.9))
+    who = (disc((12, 8.4), 2.9) | disc((12, 23.1), 7.8)) & inner
+    return I(ring(c, 10.3, 1.8) | who, (12, 13.3))
 
 
 @icon('account_box')
 def account_box():
     inner = chamf(4.5, 4.5, 19.5, 19.5, 0.6)
-    who = (disc((12, 9.4), 3.0) | disc((12, 23), 7.8)) & inner
-    return I(_box(2.4, 2.4, 21.6, 21.6, 2.1, 1.6) | who, (12, 17.6))
+    who = (disc((12, 8.6), 2.9) | disc((12, 23.5), 8.0)) & inner
+    return I(_box(2.4, 2.4, 21.6, 21.6, 2.1, 1.6) | who, (12, 13.5))
 
 
 @icon('group')
 def group():
-    back = (disc((17.6, 7.6), 3.1) | (ring((17.4, 22.6), 7.2, 2.2) & rect(17.6, 0, 24, 21.8))) 
-    front = _person(cx=9.2, head=3.7, top=6.8, r=7.4)
-    return I(front | (back - disc((9.2, 23), 8.6)), (9.2, 19.6), solid=_person(cx=9.2, head=3.7, top=6.8, r=7.4, line=False) | ((disc((17.6, 7.6), 3.1) | (disc((17.4, 22.6), 7.2) & rect(17.6, 0, 24, 21.8))) - disc((9.2, 23), 8.6)), solid_dot=(9.2, 18.4))
+    front = lambda line: _person(cx=9.2, head=3.7, top=7.4, r=7.9, line=line)
+    head = disc((17.6, 7.6), 3.1)
+    clear = disc((9.2, 23), 9.1)
+    back = (head | (ring((17.4, 22.6), 7.2, 2.2) & rect(17.6, 0, 24, 21.8))) - clear
+    back_solid = (head | (disc((17.4, 22.6), 7.2) & rect(17.6, 0, 24, 21.8))) - clear
+    return I(front(True) | back, (9.2, 13.1), solid=front(False) | back_solid)
 
 
 @icon('groups')
 def groups():
     side = disc((4.6, 9.4), 2.4) | (disc((4.2, 21.6), 4.9) & rect(0, 0, 6.2, 19.6))
-    mid = _person(cx=12, head=3.3, top=6.2, r=6.4, base=19.6, line=False)
-    return I(mid | side | side.flipx(), (12, 16.6))
+    mid = _person(cx=12, head=3.3, top=6.6, r=6.6, base=19.6, line=False)
+    return I(mid | side | side.flipx(), (12, 12.05))
 
 
 @icon('artist')
 def artist():
-    who = _person(cx=8.6, head=3.6, top=6.6, r=7.2)
+    who = lambda line: _person(cx=8.6, head=3.6, top=7.2, r=7.8, line=line) - rect(14.6, 12, 24, 24)
     note = rect(18.2, 9.4, 20, 18.2) | ellipse((17.2, 18.6), 2.5, 1.9).rot(-22, (17.2, 18.6)) | poly([(18.2, 9.4), (22.6, 10.6), (22.6, 13.4), (18.2, 12.2)])
-    return I((who - rect(14.6, 12, 24, 24)) | note, (8.6, 19.6), solid=(_person(cx=8.6, head=3.6, top=6.6, r=7.2, line=False) - rect(14.6, 12, 24, 24)) | note, solid_dot=(8.6, 18.4))
+    return I(who(True) | note, (8.6, 13.0), solid=who(False) | note)
 
 
 @icon('person_add')
 def person_add():
     c = (18.6, 7.4)
-    who = lambda line: _person(cx=8.6, head=3.6, top=6.8, r=7.4, line=line) - sq(c, 10.4)
+    who = lambda line: _person(cx=8.6, head=3.6, top=7.2, r=7.8, line=line) - sq(c, 10.4)
     return I(who(True) | pinwheel(c, 4.8, 2.4), c, solid=who(False) | pinwheel(c, 4.8, 2.4))
 
 
@@ -754,33 +774,35 @@ def crown():
 
 def _thumb():
     hand = [(8, 10), (11.4, 2.4), (13.6, 2.4), (15.4, 4.4), (14.4, 9.2), (20.2, 9.2), (21.8, 11), (19.8, 20), (18, 21.6), (8, 21.6)]
-    cuff = rect(2.4, 10, 5.8, 21.6)
+    cuff = rect(3.3, 10, 5.8, 21.6)
     return hand, cuff
 
 
 @icon('thumb_up')
 def thumb_up():
     hand, cuff = _thumb()
-    return I(outline(hand, 2.2) | cuff, (14.4, 15.2), solid=poly(hand) | cuff)
+    return I(outline(hand, 2.2) | cuff, (4.55, 15.8), solid=poly(hand) | cuff)
 
 
 @icon('thumb_down')
 def thumb_down():
     hand, cuff = _thumb()
-    return I((outline(hand, 2.2) | cuff).flipy(), (14.4, 8.8), solid=(poly(hand) | cuff).flipy())
+    return I((outline(hand, 2.2) | cuff).flipy(), (4.55, 8.2), solid=(poly(hand) | cuff).flipy())
 
 
 @icon('delete')
 def delete():
-    can = [(5.2, 8), (18.8, 8), (17.4, 21.8), (6.6, 21.8)]
-    lid = blade((2.6, 5.2), (21.6, 5.2), 2.3, tip=0.4, side=1) | rect(9.2, 1.8, 14.8, 4.2)
-    return I(outline(can, 2.2) | lid, (12, 14.6), solid=poly(can) | lid)
+    can = [(5.2, 8.8), (18.8, 8.8), (17.4, 21.8), (6.6, 21.8)]
+    lid = blade((2.6, 6), (21.6, 6), 2.3, tip=0.4, side=1)
+    # The seal is the lid's handle.
+    return I(outline(can, 2.2) | lid, (12, 3.1), solid=poly(can) | lid)
 
 
 @icon('folder')
 def folder():
-    shape = [(2.4, 4.2), (9.6, 4.2), (11.8, 7.4), (21.6, 7.4), (21.6, 19.8), (2.4, 19.8)]
-    return I(outline(shape, 2.2), (16.8, 15), solid=poly(shape))
+    shape = [(2.4, 7.6), (21.6, 7.6), (21.6, 20), (2.4, 20)]
+    # The seal is the tab.
+    return I(outline(shape, 2.2), (3.65, 5.85), solid=poly(shape))
 
 
 def _pin():
@@ -803,7 +825,7 @@ def _bookmark(x0=5.4, x1=18.6):
 
 @icon('bookmark')
 def bookmark():
-    return I(outline(_bookmark(), 2.3), (12, 9), solid=poly(_bookmark()))
+    return I(outline(_bookmark(), 2.3), (12, 3.65), solid=poly(_bookmark()))
 
 
 @icon('bookmark_added')
@@ -811,7 +833,7 @@ def bookmark_added():
     tick = pline([(13.4, 5.4), (16.4, 8.4), (22.4, 2.2)], [0.7, 2.4, 0.5])
     clear = poly([(11.6, 0), (24, 0), (24, 10.4), (16.4, 10.4), (11.6, 6.4)])
     mark = _bookmark(3.6, 16.4)
-    return I((outline(mark, 2.2) - clear) | tick, (10, 13), solid=(poly(mark) - clear) | tick)
+    return I((outline(mark, 2.2) - clear) | tick, (10, 3.65), solid=(poly(mark) - clear) | tick)
 
 
 @icon('link')
@@ -823,7 +845,7 @@ def link():
 @icon('copy')
 def copy():
     back = pline([(3.6, 15.6), (3.6, 3.4), (14.6, 3.4)], [0.6, 2.3, 0.6])
-    return I(back | _box(8, 7.6, 20.8, 21.4, 2.1, 1.4), (14.4, 14.5), solid=back | chamf(8, 7.6, 20.8, 21.4, 1.4))
+    return I(back | _box(8, 7.6, 20.8, 21.4, 2.1, 1.4), (3.6, 3.4), solid=back | chamf(8, 7.6, 20.8, 21.4, 1.4))
 
 
 def _door(flip=False):
@@ -1036,4 +1058,4 @@ def wifi_off():
 @icon('download_done')
 def download_done():
     tick = pline([(4.6, 9.6), (10, 15.2), (20.4, 3)], [0.9, 2.8, 0.5])
-    return I(tick | blade((2.4, 20.6), (21.8, 20.6), 2.4, tip=0.62, side=1), (19.4, 15.9))
+    return I((tick - rect(8.25, 15.3, 11.75, 18.6)) | _tray(), (10, 15.3))
