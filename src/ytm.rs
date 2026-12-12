@@ -2048,6 +2048,7 @@ fn on_repeat(contents: &Value) -> Vec<Shelf> {
                 own: false,
                 look: ShelfLook::Row,
                 more: None,
+                speed_dial: false,
                 kind: ShelfKind::Songs { tracks, rows },
             })
         })
