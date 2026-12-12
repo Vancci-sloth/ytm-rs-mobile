@@ -2,13 +2,13 @@
 // which are kept as playlists: the header (cover above the text on a phone), its buttons,
 // the find box and sort, then the songs. What's kept, loaded, found and sorted is the
 // core's (mobile/rust/src/content.rs, over the desktop's lists.rs and find.rs).
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { BackHandler, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
-import { act, tr, usePlayer, useContent, useInsets, useRatings, type Link, type Page, type PlayerState, type Target, type Thumb, type Track } from '../core';
+import { act, tr, useContent, useInsets, useRatingsOf, type Link, type Page, type Target, type Thumb, type Track } from '../core';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colorOf, useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
-import { activeState } from '../ui/Card';
+import { useActive } from '../ui/Card';
 import { Cover } from '../ui/Cover';
 import { IconButton, Pill, RoundButton } from '../ui/controls';
 import { I, Icon, M, MIcon } from '../ui/icon';
@@ -65,8 +65,8 @@ export type SongsData = Pick<ListData, 'tracks' | 'shown' | 'sorted' | 'find' | 
 
 /** The list's Play: pause or go on while it's what plays; else all of it from the top, in
  * the order it's sorted (`play_pill`, `play_all`). */
-export function PlayPill({ p, target, tracks, sorted }: { p: PlayerState | null; target: Target; tracks: Track[]; sorted?: number[] | null }) {
-  const active = activeState(p, target);
+export function PlayPill({ target, tracks, sorted }: { target: Target; tracks: Track[]; sorted?: number[] | null }) {
+  const active = useActive(target);
   return (
     <Pill
       label={tr(active ? 'ui-pause' : 'ui-play')}
@@ -170,7 +170,8 @@ export function FindTools({ d }: { d: Pick<ListData, 'find' | 'sort' | 'select'>
  * picks, as icons (`selection_bar` on a narrow window). Back ends it, as Escape does. */
 function SelectionBar({ s }: { s: Extract<Select, { on: true }> }) {
   const t = useTheme();
-  const ratings = useRatings();
+  const confirm = useRatingsOf((r) => !!r?.confirm);
+  const holdMs = useRatingsOf((r) => r?.holdMs ?? 600);
   const c = t.color;
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -208,8 +209,8 @@ function SelectionBar({ s }: { s: Extract<Select, { on: true }> }) {
             {s.own ? <IconButton glyph={I.LIST_MINUS} size={18} color={c.text} label={tr('ui-remove-playlist')} onPress={() => doIt('remove')} /> : null}
             <Heart
               liked={s.allLiked}
-              confirm={!!ratings?.confirm}
-              holdMs={ratings?.holdMs ?? 600}
+              confirm={confirm}
+              holdMs={holdMs}
               size={18}
               hit={34}
               color={c.text}
@@ -287,9 +288,8 @@ function moreOf(d: ListData) {
 /** Play, afloat over the songs' corner once the header's own has scrolled away (YouTube
  * Music's). */
 function FloatingPlay({ d, from }: { d: ListData; from: number }) {
-  const p = usePlayer();
   const past = useScrolledPast(from);
-  const active = activeState(p, d.target);
+  const active = useActive(d.target);
   if (!past || !d.tracks.length) return null;
   return (
     <View style={{ position: 'absolute', right: GUTTER, bottom: 16, borderRadius: 28, elevation: 6 }}>
@@ -309,7 +309,6 @@ function FloatingPlay({ d, from }: { d: ListData; from: number }) {
 
 function Header({ d }: { d: ListData }) {
   const t = useTheme();
-  const p = usePlayer();
   const { width, height } = useWindowDimensions();
   const insets = useInsets();
   const app = t.tokens.preset.app ?? {};
@@ -320,7 +319,7 @@ function Header({ d }: { d: ListData }) {
   const side = Math.min(width, Math.max(240, height * 0.55));
   const bg = colorOf(t.color.bg);
   const wash = (a: number) => `rgba(${bg[0]},${bg[1]},${bg[2]},${a})`;
-  const active = activeState(p, d.target);
+  const active = useActive(d.target);
   const play = () => {
     if (active != null) act({ type: 'TogglePlay' });
     else if (d.sorted) act({ type: 'PlayFound', tracks: d.sorted.map((i) => d.tracks[i]), index: 0 });
@@ -378,9 +377,10 @@ function Header({ d }: { d: ListData }) {
 export function TrackList({ d, header, footer, hero }: { d: SongsData; header: ReactNode; footer?: ReactNode; hero?: boolean }) {
   const t = useTheme();
   const { width } = useWindowDimensions();
-  const shown = d.shown ?? d.tracks.map((_, i) => i);
+  // The same list as long as the songs are the same ones: the rows drawn stay as they are.
+  const shown = useMemo(() => d.shown ?? d.tracks.map((_, i) => i), [d.shown, d.tracks]);
   const sel = d.select?.on ? d.select : null;
-  const picked = sel ? new Set(sel.rows) : null;
+  const picked = useMemo(() => (sel ? new Set(sel.rows) : null), [sel]);
   // A row is 64 tall with nothing between it and the next (SongRow).
   const rowH = 64;
   const insets = useInsets();
@@ -393,14 +393,15 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
     if (d.tracks[i]) act({ type: 'PlaylistMove', from: i, gap: shown[gap] ?? d.tracks.length, id: d.tracks[i].id });
   });
   const movable = !!d.movable && !sel;
-  const days = !d.shown && d.days?.length ? new Map(d.days.map((day) => [day.at, day.label])) : null;
+  const days = useMemo(() => (!d.shown && d.days?.length ? new Map(d.days.map((day) => [day.at, day.label])) : null), [d.shown, d.days]);
+  const extra = useMemo(() => [d.select, drag.at, movable], [d.select, drag.at, movable]);
   return (
     <View ref={box} style={{ flex: 1 }}>
     <ArriveGroup style={{ flex: 1 }}>
     <FlatList
       ref={list}
       data={shown}
-      extraData={[d.select, drag.at, movable]}
+      extraData={extra}
       scrollEnabled={drag.scrollEnabled}
       onScroll={(e) => {
         drag.onScroll(e);

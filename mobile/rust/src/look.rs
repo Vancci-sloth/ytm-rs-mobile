@@ -135,7 +135,7 @@ pub(crate) fn tokens(choices: &Choices, cover: Color32) -> Value {
             "ui": face(&a.font),
             "lyrics": face(&p.lyrics.font),
             "allBold": a.all_bold,
-            "icons": "lucide",
+            "icons": "OniiIcons",
         },
         "motion": {
             // A transition written as 1 s runs `speed × fade` (`theme::motion`); one timed

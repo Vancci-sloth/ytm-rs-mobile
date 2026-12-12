@@ -7,7 +7,7 @@ import { act, go, tr, useInsets, type PageState } from '../core';
 import { useTheme } from '../theme';
 import { PageScrollProvider, usePageScroll } from '../ui/arrive';
 import { Pill } from '../ui/controls';
-import { I } from '../ui/icon';
+import { Glyph, I, ICONS } from '../ui/icon';
 import { GUTTER } from '../ui/Shelf';
 import { Skeleton } from '../ui/skeleton';
 import { TOP_H, topHeroScroll, topScrollY } from '../ui/TopBar';
@@ -104,43 +104,13 @@ export function Placeholder({ state, rows, card }: { state: PageState; rows: num
   return <Skeleton rows={rows} card={card} />;
 }
 
-/** Lucide's wifi-off, drawn with views: three arcs and a dot, struck through. */
-function WifiOff({ size, color }: { size: number; color: string }) {
-  const k = size / 24;
-  const arc = (r: number, cy: number) => (
-    <View
-      style={{
-        position: 'absolute',
-        left: 12 * k - r * k,
-        top: cy * k - r * k,
-        width: 2 * r * k,
-        height: 2 * r * k,
-        borderRadius: r * k,
-        borderWidth: 2 * k,
-        borderColor: 'transparent',
-        borderTopColor: color,
-        transform: [{ rotate: '0deg' }],
-      }}
-    />
-  );
-  return (
-    <View style={{ width: size, height: size }}>
-      {arc(10.5, 15.5)}
-      {arc(7, 16.5)}
-      {arc(3.5, 18)}
-      <View style={{ position: 'absolute', left: 11 * k, top: 19 * k, width: 2 * k, height: 2 * k, borderRadius: k, backgroundColor: color }} />
-      <View style={{ position: 'absolute', left: 12 * k - 14 * k, top: 11 * k, width: 28 * k, height: 2 * k, borderRadius: k, backgroundColor: color, transform: [{ rotate: '45deg' }] }} />
-    </View>
-  );
-}
-
 /** You're offline: centred in what shows of the page, with Try again and Downloads. */
 function Offline() {
   const t = useTheme();
   const { height } = useWindowDimensions();
   return (
     <View style={{ minHeight: Math.max(200, height * 0.55), justifyContent: 'center', alignItems: 'center', paddingTop: 24 }}>
-      <WifiOff size={56} color={t.color.textDim} />
+      <Glyph font={ICONS} glyph={I.WIFI_OFF} size={56} color={t.color.textDim} />
       <View style={{ height: 18 }} />
       <Text style={[t.font('bold', 20), { color: t.color.text }]}>{tr('nav-offline')}</Text>
       <View style={{ height: 8 }} />

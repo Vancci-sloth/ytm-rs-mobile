@@ -4,7 +4,8 @@
 // theme, a transition's length) is computed here the same way, from those tokens.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState, useColorScheme, type TextStyle } from 'react-native';
-import YtmCore, { type CoreEvent } from '../modules/ytm-core';
+import YtmCore from '../modules/ytm-core';
+import { onPlayerEvent, share } from '../core';
 import { blackAlpha, css, inkAt, parse, whiteAlpha, type Color } from './color';
 
 export * from './color';
@@ -157,13 +158,12 @@ const readLook = (): LookTokens => JSON.parse(YtmCore.look());
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [tokens, setTokens] = useState(readLook);
   const scheme = useColorScheme();
-  const refresh = useCallback(() => setTokens(readLook()), []);
+  // The same look again changes nothing: no one draws anew for it.
+  const refresh = useCallback(() => setTokens((was) => share(was, readLook())), []);
 
   useEffect(() => {
     let cover: string | undefined;
-    const sub = YtmCore.addListener('onCoreEvent', (e: CoreEvent) => {
-      if (e.kind !== 'player') return;
-      const p = JSON.parse(e.json);
+    const off = onPlayerEvent((p) => {
       // Settings changed the look.
       if (p.type === 'Look') refresh();
       if (p.type === 'State' && p.cover?.accent !== cover) {
@@ -178,7 +178,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       }
     });
     return () => {
-      sub.remove();
+      off();
       app.remove();
     };
   }, [refresh]);

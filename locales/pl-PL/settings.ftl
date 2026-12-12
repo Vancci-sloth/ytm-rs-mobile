@@ -170,7 +170,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Prędkość i efekty
-settings-playback-speed-desc = Odtwarzaj utwory szybciej lub wolniej, w innej tonacji albo z pogłosem, także przyciskiem na pasku odtwarzacza. Tekst pozostaje zsynchronizowany. Wraca do normy przy każdym uruchomieniu ytm-rs.
+settings-playback-speed-desc = Odtwarzaj utwory szybciej lub wolniej, w innej tonacji albo z pogłosem, także przyciskiem na pasku odtwarzacza. Tekst pozostaje zsynchronizowany. Wraca do normy przy każdym uruchomieniu Onii-Sound.
 settings-speed = Szybkość
 settings-keep-pitch = Zachowaj wysokość
 settings-keep-pitch-desc = Szybciej albo wolniej, bez podnoszenia i obniżania dźwięku. Wyłączone: wysokość zmienia się z prędkością, jak na płycie.
@@ -357,12 +357,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Pozwala wtyczce Stream Deck na tym komputerze sterować odtwarzaniem.
 settings-lastfm-connected = Odsłuchy są scrobblowane na profil użytkownika { $name }.
-settings-lastfm-allow = Autoryzuj ytm-rs na stronie Last.fm otwartej w przeglądarce.
+settings-lastfm-allow = Autoryzuj Onii-Sound na stronie Last.fm otwartej w przeglądarce.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm nie uzyskało zgody na czas
 settings-lastfm-desc = Scrobbluj odsłuchy na swój profil Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm jest niedostępne w tej kompilacji ytm-rs.
+settings-lastfm-unavailable = Last.fm jest niedostępne w tej kompilacji Onii-Sound.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm Cię wylogowało. Połącz je ponownie w Ustawieniach, aby dalej scrobblować.
 settings-disconnect = Rozłącz
@@ -426,7 +426,7 @@ settings-song-notifications-unavailable = Wymaga zainstalowanej aplikacji. Windo
 settings-song-notifications = Powiadomienia o utworach
 settings-close-to-tray-restart-desc = W Wayland ukrywanie i przywracanie okna z zasobnika działa po ponownym uruchomieniu. Do tego czasu × minimalizuje okno.
 settings-title-bar = Pasek tytułu
-settings-title-bar-desc = Wybiera, kto rysuje pasek tytułu i przyciski. Tryb automatyczny używa paska ytm-rs, jeśli środowisko go nie rysuje, np. GNOME w Wayland.
+settings-title-bar-desc = Wybiera, kto rysuje pasek tytułu i przyciski. Tryb automatyczny używa paska Onii-Sound, jeśli środowisko go nie rysuje, np. GNOME w Wayland.
 settings-title-bar-restart-desc = Pasek tytułu zmieni się przy następnym uruchomieniu.
 settings-collapse-sidebar = Zwiń panel boczny
 settings-collapse-sidebar-desc = Pokazuje tylko ikony na panelu bocznym, co przydaje się w wąskich oknach. Przycisk menu u góry robi to samo.
@@ -483,11 +483,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Użyj ustawień Windows
 settings-proxy-use-system-system = Użyj ustawień systemu
 settings-proxy-off = Bez proxy
-settings-proxy-desc = Kieruje cały ruch ytm-rs przez proxy, w tym utwory, teksty, logowanie i wspólne słuchanie.
+settings-proxy-desc = Kieruje cały ruch Onii-Sound przez proxy, w tym utwory, teksty, logowanie i wspólne słuchanie.
 settings-proxy-windows-uses = Windows używa proxy { $proxy }.
-settings-proxy-windows-none = W Windows nie skonfigurowano proxy, więc ytm-rs łączy się bezpośrednio.
+settings-proxy-windows-none = W Windows nie skonfigurowano proxy, więc Onii-Sound łączy się bezpośrednio.
 settings-proxy-environment-sets = Środowisko ustawia proxy { $proxy }.
-settings-proxy-environment-none = Nie ustawiono HTTPS_PROXY ani ALL_PROXY, więc ytm-rs łączy się bezpośrednio.
+settings-proxy-environment-none = Nie ustawiono HTTPS_PROXY ani ALL_PROXY, więc Onii-Sound łączy się bezpośrednio.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy systemowe
 settings-proxy-address = Adres proxy
@@ -562,7 +562,7 @@ settings-updates-dev-build = Aktualizacje działają w wersji zainstalowanej lub
 settings-checking-for-updates = Sprawdzanie aktualizacji…
 settings-up-to-date = Używasz najnowszej wersji ({ $version }).
 settings-update-downloading = Pobieranie wersji { $version }… { $percent }%
-settings-update-ready = Wersja { $version } jest gotowa. Zainstaluje się po zamknięciu ytm-rs.
+settings-update-ready = Wersja { $version } jest gotowa. Zainstaluje się po zamknięciu Onii-Sound.
 settings-update-available = Wersja { $version } jest dostępna. { $step }
 settings-update-failed = Nie udało się sprawdzić aktualizacji: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -583,7 +583,7 @@ settings-restart-to-update = Uruchom ponownie, aby zaktualizować
 settings-download = Pobierz
 settings-check-now = Sprawdź teraz
 settings-another-copy = Inna instalacja
-settings-another-copy-desc = ytm-rs jest też zainstalowany przez { $kind }. Polecenie usunięcia tej kopii: { $cmd }
+settings-another-copy-desc = Onii-Sound jest też zainstalowany przez { $kind }. Polecenie usunięcia tej kopii: { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = pakiet .deb
 settings-another-copy-arch = pakiet Arch
@@ -600,11 +600,13 @@ settings-version-copied = Skopiowano wersję
 settings-log-files = Pliki dziennika
 settings-log-files-desc = ytm-rs.log z tego uruchomienia i ytm-rs.prev.log z poprzedniego, do dołączenia do zgłoszenia błędu.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou i Better Lyrics TTML
+settings-about-based-on = Na podstawie
+settings-about-based-on-credit = ytm-rs autorstwa grapedjuice i współtwórców, GPL-3.0
 settings-about-themes-credit = Zaadaptowane ze sklepu z motywami Better Lyrics. Każda karta wymienia twórców.
 settings-background = Tło
 settings-about-background-credit = Port Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Czcionki i ikony
-settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = { $count ->
     [one] Już { $shown } pobranie

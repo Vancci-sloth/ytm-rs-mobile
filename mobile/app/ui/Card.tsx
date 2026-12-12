@@ -3,7 +3,7 @@
 // playing (as pause or play) and rises in while it's pressed; tapping the card opens it.
 import { useMemo, useState } from 'react';
 import { Animated, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
-import { act, usePlayer, type Card as CardData, type PlayerState, type Target } from '../core';
+import { act, getPlayer, usePlayerOf, type Card as CardData, type PlayerState, type Target } from '../core';
 import { useTheme } from '../theme';
 import { useAnimBool } from './anim';
 import { TOUCH_DELAY } from './controls';
@@ -25,19 +25,22 @@ export function activeState(p: PlayerState | null, target: Target): boolean | nu
   return p.source && idOf(p.source) === idOf(target) ? p.playing : null;
 }
 
+/** `activeState` of `target`, watched: what shows it is drawn again when it changes, and
+ * not for anything else the player says. */
+export const useActive = (target: Target) => usePlayerOf((p) => activeState(p, target));
+
 /** What the card's play button does: the item playing pauses or goes on; a song starts its
  * radio; the rest play from the start. */
-export function playTarget(p: PlayerState | null, target: Target) {
-  if (activeState(p, target) != null) act({ type: 'TogglePlay' });
+export function playTarget(target: Target) {
+  if (activeState(getPlayer(), target) != null) act({ type: 'TogglePlay' });
   else if ('Song' in target) act({ type: 'Open', target });
   else act({ type: 'PlayCollection', target, shuffle: false });
 }
 
 export function Card({ card, width, even }: { card: CardData; width: number; even?: boolean }) {
   const t = useTheme();
-  const p = usePlayer();
   const [pressed, setPressed] = useState(false);
-  const active = activeState(p, card.target);
+  const active = useActive(card.target);
   const h = useAnimBool(pressed, t.dur(0.22));
   const look = t.tokens.preset.app?.card_look ?? {};
   const radius = card.round ? width / 2 : Math.min(40, Math.max(0, t.tokens.radius.card));
@@ -75,14 +78,22 @@ export function Card({ card, width, even }: { card: CardData; width: number; eve
       {/* No menu button, as YouTube Music's cards: a long press opens it. */}
       {/* In a grid every card keeps room for two lines under its name, so the rows line up. */}
       <View style={even ? { minHeight: 38 } : null}>
-        <Linked text={card.subtitle} links={card.links} style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]} color={t.color.textDim} lines={2} />
+        <Linked
+          text={card.subtitle}
+          links={card.links}
+          style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]}
+          color={t.color.textDim}
+          lines={2}
+          onPress={() => act({ type: 'Open', target: card.target })}
+          onLongPress={menu}
+        />
       </View>
       {/* The play button: 44 across, 30 in from the cover's corner, rising 8 into place. */}
       <Animated.View
         pointerEvents={showPlay || pressed ? 'auto' : 'none'}
         style={{ position: 'absolute', left: width - 30 - 22, top: width - 30 - 22, opacity: showPlay ? 1 : h, transform: [{ translateY: showPlay ? 0 : s.lift }] }}
       >
-        <Pressable accessibilityRole="button" accessibilityLabel={card.title} onPress={() => playTarget(p, card.target)} hitSlop={4}>
+        <Pressable accessibilityRole="button" accessibilityLabel={card.title} onPress={() => playTarget(card.target)} hitSlop={4}>
           <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: t.shade(0.62) }}>
             {active ? <PauseBars r={10} color="#ffffff" box={44} /> : <Triangle r={10} color="#ffffff" box={44} />}
           </View>

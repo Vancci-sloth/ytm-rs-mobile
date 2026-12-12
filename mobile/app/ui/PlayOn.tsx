@@ -7,7 +7,6 @@ import { ActivityIndicator, Animated, BackHandler, Pressable, ScrollView, Text, 
 import { readPlayOn, setSetting, useInsets, type PlayOn, type PlayOnSpeaker } from '../core';
 import { useTheme } from '../theme';
 import { I, Icon } from './icon';
-import { PathIcon } from './settingControls';
 
 /** Where it was asked for (the button's bottom edge, its right end), and what it lists. */
 type Open = { right: number; top: number; above: number; at: number; view: PlayOn };
@@ -95,7 +94,7 @@ function Popup({ at }: { at: Open }) {
           {/* A phone plays at once: nothing to watch, so the menu closes as it did. */}
           <Row
             label={view.phone.label}
-            lead={<PathIcon d={view.phone.path} size={16} color={t.color.textDim} />}
+            lead={<Icon glyph={view.phone.glyph} size={16} color={t.color.textDim} />}
             picked={view.phone.picked}
             onPress={() => {
               closePlayOn();

@@ -186,7 +186,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time ytm-rs starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Onii-Sound starts.
 settings-speed = Speed
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
@@ -339,7 +339,7 @@ settings-pill-mini-player-desc = Experimental. A small pill that shows its contr
 settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not Vulkan.
 settings-mini-player = Mini player
 settings-auto-mini-player = Switch to mini player when unfocused
-settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to ytm-rs brings back the full window; clicking the mini player keeps it.
+settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to Onii-Sound brings back the full window; clicking the mini player keeps it.
 settings-pill-mini-player = Pill mini player
 settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
@@ -386,12 +386,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
-settings-lastfm-allow = Allow ytm-rs on the Last.fm page that opened in your browser.
+settings-lastfm-allow = Allow Onii-Sound on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm wasn't allowed in time
 settings-lastfm-desc = Scrobble what you play to your Last.fm profile.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm isn't available in this build of ytm-rs.
+# When this copy of Onii-Sound was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm isn't available in this build of Onii-Sound.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm signed you out. Connect it again in Settings to keep scrobbling.
 settings-disconnect = Disconnect
@@ -466,7 +466,7 @@ settings-media-controls = Media controls
 settings-media-controls-desc = Shows the song in the system's media controls, such as the overlay Windows shows for the media and volume keys. When off, the keyboard's media keys no longer reach the app.
 settings-close-to-tray-restart-desc = On Wayland the window can only hide in the tray and come back after a restart. Until then × minimizes it.
 settings-title-bar = Title bar
-settings-title-bar-desc = Who draws the window's title bar and buttons. Automatic uses ytm-rs's where the desktop draws none (GNOME on Wayland).
+settings-title-bar-desc = Who draws the window's title bar and buttons. Automatic uses Onii-Sound's where the desktop draws none (GNOME on Wayland).
 settings-title-bar-restart-desc = The title bar changes from the next start.
 settings-collapse-sidebar = Collapse sidebar
 settings-collapse-sidebar-desc = Show only icons in the sidebar, for narrow windows. The menu button at its top does the same.
@@ -531,11 +531,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Use Windows settings
 settings-proxy-use-system-system = Use system settings
 settings-proxy-off = No proxy
-settings-proxy-desc = Send everything ytm-rs fetches through a proxy: songs, lyrics, sign-in and Listen together.
+settings-proxy-desc = Send everything Onii-Sound fetches through a proxy: songs, lyrics, sign-in and Listen together.
 settings-proxy-windows-uses = Windows is set to use { $proxy }.
-settings-proxy-windows-none = Windows isn't set to use a proxy, so ytm-rs connects directly.
+settings-proxy-windows-none = Windows isn't set to use a proxy, so Onii-Sound connects directly.
 settings-proxy-environment-sets = The environment sets { $proxy }.
-settings-proxy-environment-none = No HTTPS_PROXY or ALL_PROXY is set, so ytm-rs connects directly.
+settings-proxy-environment-none = No HTTPS_PROXY or ALL_PROXY is set, so Onii-Sound connects directly.
 settings-windows-proxy = Windows proxy
 settings-system-proxy = System proxy
 settings-proxy-address = Proxy address
@@ -616,7 +616,7 @@ settings-updates-dev-build = Updates only work in the installed or portable app 
 settings-checking-for-updates = Checking for updates…
 settings-up-to-date = You're on the latest version ({ $version }).
 settings-update-downloading = Downloading { $version }… { $percent }%
-settings-update-ready = Version { $version } is ready. It installs when you close ytm-rs.
+settings-update-ready = Version { $version } is ready. It installs when you close Onii-Sound.
 settings-update-available = Version { $version } is out. { $step }
 settings-update-failed = Couldn't check for updates: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -635,7 +635,7 @@ settings-restart-to-update = Restart to update
 settings-download = Download
 settings-check-now = Check now
 settings-another-copy = Another copy
-settings-another-copy-desc = ytm-rs is also installed from { $kind }. To remove that copy, run { $cmd }
+settings-another-copy-desc = Onii-Sound is also installed from { $kind }. To remove that copy, run { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = the .deb
 settings-another-copy-arch = the Arch package
@@ -646,6 +646,9 @@ settings-whats-new-in = What's new in { $version }
 ## About
 
 settings-about-tagline = A fast, native YouTube Music client.
+settings-about-based-on = Built on
+# "ytm-rs" is the name of the app this one is a fork of, and stays as it is.
+settings-about-based-on-credit = ytm-rs by grapedjuice and its contributors, GPL-3.0
 settings-copy = Copy
 settings-copy-version-tip = Double-click to copy the version
 settings-version-copied = Version copied
@@ -656,7 +659,7 @@ settings-about-themes-credit = Adapted from the Better Lyrics theme store; each 
 settings-background = Background
 settings-about-background-credit = A port of Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonts and icons
-settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = { $count ->
     [one] { $shown } download and counting

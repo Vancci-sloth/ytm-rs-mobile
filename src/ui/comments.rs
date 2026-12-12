@@ -7,7 +7,6 @@ use super::widgets::{self, icon_at, text_at};
 use crate::comments::{Act, Comment, Load, Node, STATE, State};
 use crate::theme;
 
-const THUMBS_UP: char = '\u{e18a}';
 const INDENT: f32 = 44.0;
 
 /// The panel: the count and Top / Newest, the comment box, then the comments.
@@ -229,10 +228,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     if like.clicked() {
         acts.push(Act::Like(c.id.clone(), if liked { c.unlike_action.clone() } else { c.like_action.clone() }, !liked));
     }
-    if liked {
-        thumb_fill(ui, pos2(x + 8.0, ty + 9.0), 15.0, col);
-    }
-    icon_at(ui, pos2(x + 8.0, ty + 9.0), THUMBS_UP, 15.0, col);
+    icon_at(ui, pos2(x + 8.0, ty + 9.0), if liked { theme::icon::THUMBS_UP_FILL } else { theme::icon::THUMBS_UP }, 15.0, col);
     let lr = text_at(ui, pos2(x + 22.0, ty + 1.0), count, theme::regular(12.5), col, 80.0);
     let mut rx = lr.right() + 16.0;
     if c.hearted {
@@ -258,26 +254,6 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     }
     if st.reply_to.as_deref() == Some(&c.id) {
         reply_box(ui, st, c, thread, x, signed_in, row, acts);
-    }
-}
-
-/// The inside of Lucide's thumbs-up, to fill under its outline glyph (the icon font has
-/// outlines only). Convex pieces of its 24-unit path: the cuff, the hand, the thumb.
-fn thumb_fill(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
-    // Map the path's units the way `icon_at` places the glyph: its ink centred on `center`.
-    let g = ui.painter().layout_no_wrap(THUMBS_UP.to_string(), theme::icon_font(size), color);
-    let ink = g.mesh_bounds;
-    // The stroked path spans x 1..22.75 and y 1..23 (2..21.75 and 2..22, plus a 1-unit stroke).
-    let k = if ink.is_positive() { ink.height() / 22.0 } else { size / 24.0 };
-    let p = |x: f32, y: f32| center + vec2((x - 11.875) * k, (y - 12.0) * k);
-    let pieces: [&[(f32, f32)]; 3] = [
-        &[(2.5, 10.5), (7.0, 10.5), (7.0, 21.5), (2.5, 21.5)],
-        &[(7.0, 10.0), (19.83, 10.0), (21.4, 11.0), (21.75, 12.56), (19.42, 20.56), (17.5, 22.0), (7.0, 22.0)],
-        &[(7.0, 10.0), (12.0, 2.0), (13.5, 2.3), (14.8, 3.5), (15.0, 5.88), (14.0, 10.0)],
-    ];
-    for piece in pieces {
-        let pts = piece.iter().map(|&(x, y)| p(x, y)).collect();
-        ui.painter().add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
     }
 }
 

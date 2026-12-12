@@ -1,7 +1,7 @@
 // Shimmering placeholders while a page's data is on its way (`widgets::skeleton`,
 // `skeleton_rows`): blocks in a faint glass, and a lighter band sweeping across them once
 // every two seconds.
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Animated, Easing, ScrollView, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../theme';
 
@@ -43,13 +43,13 @@ function SweepArea({ children }: { children: ReactNode }) {
   const [width, setWidth] = useState(useWindowDimensions().width);
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      <SweepContext.Provider value={{ t, left: 0, width }}>{children}</SweepContext.Provider>
+      <SweepContext.Provider value={useMemo(() => ({ t, left: 0, width }), [t, width])}>{children}</SweepContext.Provider>
     </View>
   );
 }
 
 /** `rows` shelves of `card`-wide cards: a title bar, then a row of covers with two lines. */
-export function Skeleton({ rows, card }: { rows: number; card: number }) {
+export const Skeleton = memo(function Skeleton({ rows, card }: { rows: number; card: number }) {
   return (
     <SweepArea>
       <ScrollView scrollEnabled={false} showsVerticalScrollIndicator={false}>
@@ -75,7 +75,7 @@ export function Skeleton({ rows, card }: { rows: number; card: number }) {
       </ScrollView>
     </SweepArea>
   );
-}
+});
 
 /** `n` song rows still to come at a list's end. */
 export function SkeletonRows({ n, width }: { n: number; width: number }) {

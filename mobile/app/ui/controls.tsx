@@ -76,7 +76,7 @@ export function MorePill({ label, onPress }: { label: string; onPress(e: Gesture
 }
 
 /** A round button with an icon alone, 48 across (a page's actions beside its big Play).
- * `glyph` is Lucide's, or with `symbol` a Material Symbol (`M`). */
+ * `glyph` is of the first set (`I`), or with `symbol` of the second (`M`). */
 export function RoundButton({ glyph, symbol, label, onPress, disabled }: { glyph: string; symbol?: boolean; label: string; onPress(e: GestureResponderEvent): void; disabled?: boolean }) {
   const t = useTheme();
   const c = t.tokens.preset.app?.controls ?? {};

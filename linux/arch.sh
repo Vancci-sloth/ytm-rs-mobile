@@ -66,7 +66,7 @@ options=('!debug')
 package() {
   install -Dm755 /src/target/release/ytm-rs \
     "$pkgdir/usr/lib/ytm-rs/ytm-rs"
-  echo "Installed from the Arch package. This file has ytm-rs tell you about new versions instead of updating itself." \
+  echo "Installed from the Arch package. This file has Onii-Sound tell you about new versions instead of updating itself." \
     > "$pkgdir/usr/lib/ytm-rs/pacman.txt"
   chmod 644 "$pkgdir/usr/lib/ytm-rs/pacman.txt"
   install -d "$pkgdir/usr/bin"

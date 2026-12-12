@@ -305,7 +305,7 @@ function SignOff({ name, text, icon }: { name: string; text: string; icon: strin
   const t = useTheme();
   return (
     <View style={{ marginTop: 40, height: 96, alignItems: 'center' }}>
-      <Image source={APP_ICONS[icon] ?? APP_ICONS.classic} style={{ width: 44, height: 44 }} />
+      <Image source={APP_ICONS[icon] ?? APP_ICONS.sumi} style={{ width: 44, height: 44 }} />
       <Text style={[t.font('bold', 17), { color: t.color.text, marginTop: 4 }]}>{name}</Text>
       <Text style={[t.font('regular', 13), { color: t.color.textDim, marginTop: 4 }]}>{text}</Text>
     </View>

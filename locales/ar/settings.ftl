@@ -186,7 +186,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = السرعة والتأثيرات
-settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها ytm-rs.
+settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها Onii-Sound.
 settings-speed = السرعة
 settings-keep-pitch = الحفاظ على طبقة الصوت
 settings-keep-pitch-desc = أسرع أو أبطأ دون أن يصبح الصوت أعلى أو أخفض طبقةً. عند إيقافه، تتغير الطبقة مع السرعة، مثل الأسطوانة.
@@ -375,12 +375,12 @@ settings-app-icon-warp = انحناء
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = السماح لإضافة Stream Deck على هذا الجهاز بالتحكم في التشغيل.
 settings-lastfm-connected = إرسال سجل ما تشغّله إلى ملف { $name } الشخصي.
-settings-lastfm-allow = اسمح لـ ytm-rs في صفحة Last.fm التي فُتحت في متصفحك.
+settings-lastfm-allow = اسمح لـ Onii-Sound في صفحة Last.fm التي فُتحت في متصفحك.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = لم يتم السماح لـ Last.fm في الوقت المناسب
 settings-lastfm-desc = إرسال سجل ما تشغّله إلى ملفك الشخصي على Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm غير متاح في هذه النسخة من ytm-rs.
+settings-lastfm-unavailable = Last.fm غير متاح في هذه النسخة من Onii-Sound.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = قام Last.fm بتسجيل خروجك. وصّله مجدداً في الإعدادات لمتابعة التسجيل.
 settings-disconnect = قطع الاتصال
@@ -450,7 +450,7 @@ settings-song-notifications-unavailable = يتطلب التطبيق المثبّ
 settings-song-notifications = إشعارات الأغاني
 settings-close-to-tray-restart-desc = على Wayland، لا يمكن إخفاء النافذة في شريط النظام وإظهارها مجددًا إلا بعد إعادة التشغيل. وحتى ذلك الحين، يقوم الزر × بتصغيرها.
 settings-title-bar = شريط العنوان
-settings-title-bar-desc = الجهة التي ترسم شريط عنوان النافذة وأزرارها. يستخدم الخيار التلقائي شريط ytm-rs عندما لا ترسم بيئة سطح المكتب شريطًا (مثل GNOME على Wayland).
+settings-title-bar-desc = الجهة التي ترسم شريط عنوان النافذة وأزرارها. يستخدم الخيار التلقائي شريط Onii-Sound عندما لا ترسم بيئة سطح المكتب شريطًا (مثل GNOME على Wayland).
 settings-title-bar-restart-desc = يتغيّر شريط العنوان بدءًا من التشغيل التالي.
 settings-collapse-sidebar = طيّ الشريط الجانبي
 settings-collapse-sidebar-desc = عرض الأيقونات فقط في الشريط الجانبي للنوافذ الضيقة. يقوم زر القائمة في أعلاه بالدور نفسه.
@@ -507,11 +507,11 @@ settings-proxy = الوكيل
 settings-proxy-use-system = استخدام إعدادات Windows
 settings-proxy-use-system-system = استخدام إعدادات النظام
 settings-proxy-off = بدون وكيل
-settings-proxy-desc = إرسال كل ما يجلبه ytm-rs عبر وكيل: الأغاني، الكلمات، تسجيل الدخول، والاستماع معًا.
+settings-proxy-desc = إرسال كل ما يجلبه Onii-Sound عبر وكيل: الأغاني، الكلمات، تسجيل الدخول، والاستماع معًا.
 settings-proxy-windows-uses = نظام Windows مضبوط لاستخدام { $proxy }.
-settings-proxy-windows-none = نظام Windows غير مضبوط لاستخدام وكيل، لذا يتصل ytm-rs مباشرةً.
+settings-proxy-windows-none = نظام Windows غير مضبوط لاستخدام وكيل، لذا يتصل Onii-Sound مباشرةً.
 settings-proxy-environment-sets = تعيّن متغيرات البيئة { $proxy }.
-settings-proxy-environment-none = لم يتم ضبط HTTPS_PROXY أو ALL_PROXY، لذا يتصل ytm-rs مباشرةً.
+settings-proxy-environment-none = لم يتم ضبط HTTPS_PROXY أو ALL_PROXY، لذا يتصل Onii-Sound مباشرةً.
 settings-windows-proxy = وكيل Windows
 settings-system-proxy = وكيل النظام
 settings-proxy-address = عنوان الوكيل
@@ -589,7 +589,7 @@ settings-updates-dev-build = تعمل التحديثات فقط في التطب�
 settings-checking-for-updates = جارٍ التحقق من وجود تحديثات…
 settings-up-to-date = لديك أحدث إصدار ({ $version }).
 settings-update-downloading = جارٍ تنزيل { $version }… { $percent }%
-settings-update-ready = الإصدار { $version } جاهز. سيتم تثبيته عند إغلاق ytm-rs.
+settings-update-ready = الإصدار { $version } جاهز. سيتم تثبيته عند إغلاق Onii-Sound.
 settings-update-available = متوفر الإصدار { $version }. { $step }
 settings-update-failed = يعذّر التحقق من وجود تحديثات: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -612,7 +612,7 @@ settings-restart-to-update = إعادة التشغيل للتحديث
 settings-download = تنزيل
 settings-check-now = التحقق الآن
 settings-another-copy = نسخة أخرى
-settings-another-copy-desc = تطبيق ytm-rs مثبّت أيضًا من { $kind }. لإزالة تلك النسخة، شغّل { $cmd }
+settings-another-copy-desc = تطبيق Onii-Sound مثبّت أيضًا من { $kind }. لإزالة تلك النسخة، شغّل { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = حزمة .deb
 settings-another-copy-arch = حزمة Arch
@@ -629,11 +629,13 @@ settings-version-copied = تم نسخ الإصدار
 settings-log-files = ملفات السجل
 settings-log-files-desc = ملف ytm-rs.log لهذا التشغيل وملف ytm-rs.prev.log للتشغيل السابق، لإرفاقهما بتقرير خطأ.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB وQQ وKuGou وBetter Lyrics TTML
+settings-about-based-on = مبني على
+settings-about-based-on-credit = ytm-rs من grapedjuice والمساهمين فيه، GPL-3.0
 settings-about-themes-credit = مقتبس من متجر سمات Better Lyrics؛ وتنسب كل بطاقة الفضل إلى منشئيها
 settings-background = الخلفية
 settings-about-background-credit = منفذ منقول من Kawarp، رخصة MIT © Better Lyrics
 settings-fonts-and-icons = الخطوط والأيقونات
-settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC) • Material Symbols (Apache 2.0)
+settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1)
 # { $shown } is { $count } written with its thousands separators.
 settings-downloads-and-counting = { $count ->
     [zero] لم يتم تنزيل أي عنصر بعد

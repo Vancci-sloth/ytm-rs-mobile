@@ -1,4 +1,5 @@
-// The desktop's icons: Lucide glyphs from the bundled subset font, by the codepoints
+// Onii-Sound's icons, from the fonts mobile/tools/onii_icons builds, drawn in the text's
+// colour. `I` is the desktop's set, by the codepoints
 // `theme::icon` names them with (src/theme.rs).
 import { Text, type StyleProp, type TextStyle } from 'react-native';
 import { useTheme } from '../theme';
@@ -54,11 +55,29 @@ export const I = {
   FOLDER_OPEN: '\u{e247}',
   PIN: '\u{e259}',
   PIN_OFF: '\u{e2b6}',
+  SLIDERS: '\u{ee00}',
+  CLAPPERBOARD: '\u{ee01}',
+  SHIELD: '\u{ee02}',
+  PALETTE: '\u{ee03}',
+  PAINTBRUSH: '\u{ee04}',
+  IMAGE: '\u{ee05}',
+  GAMEPAD: '\u{ee06}',
+  KEYBOARD: '\u{ee07}',
+  WRENCH: '\u{ee08}',
+  INFO: '\u{ee09}',
+  PENCIL: '\u{ee0a}',
+  SLIDERS_HORIZONTAL: '\u{ee0b}',
+  WIFI_OFF: '\u{ee0c}',
+  SMARTPHONE: '\u{ee0d}',
+  HEART_FILL: '\u{ee0e}',
+  THUMBS_DOWN_FILL: '\u{ee0f}',
+  THUMBS_UP_FILL: '\u{ee10}',
+  ROTATE_CW: '\u{ee11}',
 } as const;
 
-/** Google's Material Symbols, rounded (Apache-2.0), by their codepoints: the icons of a
- * theme that asks for them (`app.icon_set`), which YouTube Music draws filled for what's
- * on and outlined otherwise. The two fonts hold these glyphs only. */
+/** The second set, by the codepoints of the Material Symbols it replaced: the icons of a
+ * theme that asks for them (`app.icon_set`), drawn solid for what's on and as lines
+ * otherwise, as YouTube Music draws its own. The two fonts hold these glyphs only. */
 export const M = {
   HOME: '\u{e9b2}',
   SEARCH: '\u{ef7a}',
@@ -178,7 +197,7 @@ export const M = {
   STOP: '\u{e047}',
 } as const;
 
-/** The Lucide glyphs' Material Symbols, for a theme that draws those. */
+/** The first set's glyphs in the second, for a theme that draws that one. */
 const SYMBOL_OF: Record<string, string> = {
   [I.HOUSE]: M.HOME,
   [I.COMPASS]: M.EXPLORE,
@@ -231,42 +250,54 @@ const SYMBOL_OF: Record<string, string> = {
   [I.PIN]: M.PIN,
   [I.PIN_OFF]: M.PIN_OFF,
 };
-/** And back: the frame's and the player's icons in a theme that draws Lucide. */
+/** And back: the frame's and the player's icons in a theme that draws the first set. */
 const LUCIDE_OF: Record<string, string> = Object.fromEntries(Object.entries(SYMBOL_OF).map(([lucide, symbol]) => [symbol, lucide]));
-/** Symbols with no outline to speak of: drawn filled wherever they stand in for Lucide's. */
+/** Drawn the same either way: asked for solid wherever they stand in for the first set's. */
 const SOLID = new Set<string>([M.PLAY, M.PAUSE, M.NEXT, M.PREVIOUS]);
 
-/** A Lucide glyph's Material Symbol, if it has one. */
+/** A glyph of the first set in the second, if it's there. */
 export const symbolFor = (lucide: string | null | undefined): string | null => (lucide ? (SYMBOL_OF[lucide] ?? null) : null);
 
-/** Whether the theme draws Material Symbols. */
+/** Whether the theme draws the second set. */
 const useSymbols = () => useTheme().tokens.preset.app?.icon_set === 'material';
 
-/** A Material Symbol `size` points across: `filled`, or its outline. A theme that draws
- * Lucide gets that glyph where there is one. */
+/** The font of `I`'s glyphs (assets/fonts/OniiIcons.ttf). */
+export const ICONS = 'OniiIcons';
+
+/** One glyph of an icon font in a square `size` across. */
+export function Glyph({ font, glyph, size, color, style }: { font: string; glyph: string; size: number; color: string; style?: StyleProp<TextStyle> }) {
+  return (
+    <Text allowFontScaling={false} style={[{ fontFamily: font, fontSize: size, lineHeight: size, width: size, height: size, includeFontPadding: false, textAlign: 'center', color }, style]}>
+      {glyph}
+    </Text>
+  );
+}
+
+/** An icon of the second set `size` points across: `filled`, or its lines. A theme that
+ * draws the first set gets that glyph where there is one. */
 export function MIcon({ glyph, size, color, filled, style }: { glyph: string; size: number; color?: string; filled?: boolean; style?: StyleProp<TextStyle> }) {
   const t = useTheme();
   const lucide = useSymbols() ? undefined : LUCIDE_OF[glyph];
+  const shown = lucide ?? glyph;
+  const ink = color ?? t.color.text;
   return (
     <Text
       allowFontScaling={false}
       style={[
         {
-          fontFamily: lucide ? t.tokens.font.icons || 'lucide' : filled ? 'MaterialSymbolsRounded-Filled' : 'MaterialSymbolsRounded-Regular',
+          fontFamily: lucide ? t.tokens.font.icons || ICONS : filled ? 'OniiSymbols-Solid' : 'OniiSymbols-Line',
           fontSize: lucide ? size * 0.84 : size,
           lineHeight: size,
           width: size,
           height: size,
           includeFontPadding: false,
           textAlign: 'center',
-          color: color ?? t.color.text,
-          // The share arrow is the reply arrow, turned round.
-          transform: glyph === M.SHARE && !lucide ? [{ scaleX: -1 }] : undefined,
+          color: ink,
         },
         style,
       ]}
     >
-      {lucide ?? glyph}
+      {shown}
     </Text>
   );
 }
@@ -277,14 +308,15 @@ export const glyphOf = (name: string | null | undefined): string | null => (name
 /** A glyph `size` points tall, in the text colour unless told. */
 export function Icon({ glyph, size, color, style }: { glyph: string; size: number; color?: string; style?: StyleProp<TextStyle> }) {
   const t = useTheme();
-  // A theme of Material Symbols draws them for Lucide's too.
+  // A theme of the second set draws it for the first's too.
   const symbol = t.tokens.preset.app?.icon_set === 'material' ? SYMBOL_OF[glyph] : undefined;
   if (symbol) return <MIcon glyph={symbol} size={size * 1.15} color={color} filled={SOLID.has(symbol)} style={style} />;
+  const ink = color ?? t.color.text;
   return (
     <Text
       allowFontScaling={false}
       style={[
-        { fontFamily: t.tokens.font.icons || 'lucide', fontSize: size, lineHeight: size, includeFontPadding: false, textAlign: 'center', color: color ?? t.color.text },
+        { fontFamily: t.tokens.font.icons || ICONS, fontSize: size, lineHeight: size, includeFontPadding: false, textAlign: 'center', color: ink },
         style,
       ]}
     >

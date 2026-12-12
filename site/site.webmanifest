@@ -1,6 +1,6 @@
 {
-  "name": "ytm-rs",
-  "short_name": "ytm-rs",
+  "name": "Onii-Sound",
+  "short_name": "Onii-Sound",
   "description": "A fast, native YouTube Music desktop app written in Rust.",
   "start_url": "./",
   "display": "browser",

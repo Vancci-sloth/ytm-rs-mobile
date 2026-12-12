@@ -1,4 +1,4 @@
-// Ratings as the desktop draws them (`ratings.rs`, `widgets::heart`, `vector::dislike`): the
+// Ratings as the desktop draws them (`ratings.rs`, `widgets::heart`, `widgets::dislike`): the
 // heart that likes the song heard, with its hold to take a like away (Safe likes), the
 // player's dislike button, and a row's heart or dislike.
 import { useEffect, useRef, useState } from 'react';
@@ -6,21 +6,36 @@ import { Animated, Easing, Image, PixelRatio, Pressable, Text, View } from 'reac
 import { tr } from '../core';
 import YtmCore from '../modules/ytm-core';
 import { useTheme } from '../theme';
+import { Glyph, I, ICONS } from './icon';
 
 const RED = '#ff3048';
 
 const shapes = new Map<string, string | null>();
 
-/** One of the desktop's drawn shapes, `size` points, in `color`: "heart" (its outline),
- * "heartFill", "dislike", "dislikeFill", and "spotify" (the logo's arcs). The heart's square is a quarter bigger than it. */
+const GLYPHS = { heart: I.HEART, heartFill: I.HEART_FILL, dislike: I.THUMBS_DOWN, dislikeFill: I.THUMBS_DOWN_FILL } as const;
+
+/** One of the desktop's drawn shapes, `size` points, in `color`: "heart" (its lines),
+ * "heartFill", "dislike", "dislikeFill" (the icon font's, `widgets::heart`), and
+ * "spotify" (the logo's arcs, drawn by the core). The heart's square is a quarter bigger
+ * than it. */
 export function Shape({ kind, size, color, style }: { kind: 'heart' | 'heartFill' | 'dislike' | 'dislikeFill' | 'spotify'; size: number; color: string; style?: object }) {
   const ratio = PixelRatio.get();
-  const box = kind.startsWith('heart') ? size * 1.25 : size;
-  const px = Math.max(8, Math.round(box * ratio) & ~1);
+  if (kind !== 'spotify') {
+    const heart = kind.startsWith('heart');
+    const box = heart ? size * 1.25 : size;
+    // The heart is 20 of the font's 24 units wide, and `size` is its own width.
+    const em = heart ? size * 1.13 : size;
+    return (
+      <View style={[{ width: box, height: box }, style]}>
+        <Glyph font={ICONS} glyph={GLYPHS[kind]} size={em} color={color} style={{ position: 'absolute', left: (box - em) / 2, top: (box - em) / 2 }} />
+      </View>
+    );
+  }
+  const px = Math.max(8, Math.round(size * ratio) & ~1);
   const key = `${kind}:${px}`;
   if (!shapes.has(key)) shapes.set(key, YtmCore.shapePng(kind, px, ratio));
   const uri = shapes.get(key);
-  return uri ? <Image source={{ uri, width: px, height: px }} style={[{ width: box, height: box, tintColor: color }, style]} /> : null;
+  return uri ? <Image source={{ uri, width: px, height: px }} style={[{ width: size, height: size, tintColor: color }, style]} /> : null;
 }
 
 /** The hint over a heart let go too soon (`unlike_hint`): "Hold to remove", for 3 s. */

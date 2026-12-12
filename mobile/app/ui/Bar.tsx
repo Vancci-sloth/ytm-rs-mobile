@@ -3,7 +3,7 @@
 // play/pause. Now playing slides up behind it as the bar fades away: the transport is Now
 // playing's own there. Swiping it sideways is next and previous.
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, PixelRatio, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { go, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
 import { colorOf, css, useTheme, withAlpha, type Theme } from '../theme';
 import { Cover } from './Cover';
@@ -39,7 +39,7 @@ export function useHeldSeek(pos: number) {
 function Progress({ on }: { on: boolean }) {
   const t = useTheme();
   const chrome = t.tokens.preset.chrome;
-  const p = usePosition(on);
+  const p = usePosition(on, useWindowDimensions().width * PixelRatio.get());
   const px = chrome.progress_px ?? 3;
   const frac = p.total > 0 ? Math.min(1, Math.max(0, p.pos / p.total)) : 0;
   return (

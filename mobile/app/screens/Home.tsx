@@ -1,5 +1,6 @@
 // Home (`pages::home`), Explore (`pages::explore`) and a Moods & genres page
 // (`pages::mood`): what they show is the core's (mobile/rust/src/content.rs).
+import { memo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { act, go, tr, useContent, type Card, type Track } from '../core';
 import { useTheme } from '../theme';
@@ -49,30 +50,29 @@ function playAllOf(s: ShelfData): HeadingEnd | undefined {
   return tracks.length ? { label: tr('ui-play-all'), onPress: () => act({ type: 'Play', tracks, index: 0 }) } : undefined;
 }
 
-/** Shelves of cards and of songs, in the server's order, each laid out as its look says. */
+/** A shelf, laid out as its look says: drawn again only when it's the one that changed
+ * (the core's answer keeps the shelves that didn't, `share`). */
+const ShelfView = memo(function ShelfView({ s }: { s: ShelfData }) {
+  if (!s.cards) {
+    return (
+      <SongGrid title={s.title} strapline={s.strapline} tracks={s.tracks ?? NONE} rows={s.rows ?? 4} onEnd={s.morePicks ? () => act({ type: 'MorePicks' }) : undefined} more={pageOf(s.more)} />
+    );
+  }
+  if (s.look === 'Dial') return <DialShelf title={s.title} cards={s.cards} />;
+  if (s.look === 'Panels') return <PanelsShelf title={s.title} cards={s.cards} songs={s.songs ?? NO_SONGS} more={pageOf(s.more)} />;
+  if (s.look === 'Wide') return <WideShelf title={s.title} cards={s.cards} more={pageOf(s.more)} />;
+  return <CardsShelf title={s.title} strapline={s.strapline} strapThumb={s.strapThumb} cards={s.cards} action={playAllOf(s)} more={pageOf(s.more)} />;
+});
+const NONE: Track[] = [];
+const NO_SONGS: Record<string, Track[]> = {};
+
+/** Shelves of cards and of songs, in the server's order. */
 export function Shelves({ shelves, feed }: { shelves: ShelfData[]; feed?: string | null }) {
   return (
     <>
-      {shelves.map((s) => {
-        const key = `${feed}-${s.key}`;
-        if (!s.cards) {
-          return (
-            <SongGrid
-              key={key}
-              title={s.title}
-              strapline={s.strapline}
-              tracks={s.tracks ?? []}
-              rows={s.rows ?? 4}
-              onEnd={s.morePicks ? () => act({ type: 'MorePicks' }) : undefined}
-              more={pageOf(s.more)}
-            />
-          );
-        }
-        if (s.look === 'Dial') return <DialShelf key={key} title={s.title} cards={s.cards} />;
-        if (s.look === 'Panels') return <PanelsShelf key={key} title={s.title} cards={s.cards} songs={s.songs ?? {}} more={pageOf(s.more)} />;
-        if (s.look === 'Wide') return <WideShelf key={key} title={s.title} cards={s.cards} more={pageOf(s.more)} />;
-        return <CardsShelf key={key} title={s.title} strapline={s.strapline} strapThumb={s.strapThumb} cards={s.cards} action={playAllOf(s)} more={pageOf(s.more)} />;
-      })}
+      {shelves.map((s) => (
+        <ShelfView key={`${feed}-${s.key}`} s={s} />
+      ))}
     </>
   );
 }

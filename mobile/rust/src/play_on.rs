@@ -14,9 +14,6 @@ use crate::settings::{flag, get, put, put_flag};
 use crate::theme::icon;
 use crate::tr;
 
-/// Lucide's smartphone (ISC), as path data in its 24-unit box: the font hasn't got it.
-const SMARTPHONE: &str = "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01";
-
 /// How long after it's opened (or the search turned on) the menu says it's looking.
 const LOOKING: Duration = Duration::from_secs(8);
 
@@ -133,7 +130,7 @@ pub(crate) fn view(opened: bool, audio: &AudioHandle) -> Value {
         with(|s| s.since = Some(Instant::now()));
     }
     let to = with(|s| s.to.clone());
-    let phone = json!({ "label": tr!("settings-this-phone"), "path": SMARTPHONE, "picked": !to.is_remote() });
+    let phone = json!({ "label": tr!("settings-this-phone"), "glyph": icon::SMARTPHONE.to_string(), "picked": !to.is_remote() });
     let switch = json!({ "label": tr!("settings-local-network"), "glyph": icon::AIRPLAY.to_string(), "on": on });
     let mut out = json!({ "phone": phone, "network": tr!("settings-on-your-network"), "switch": switch, "speakers": [], "note": null });
     if !on {

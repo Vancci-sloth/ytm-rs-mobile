@@ -4,10 +4,10 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, tr, usePlayer, type Card as CardData, type Track } from '../core';
+import { act, tr, type Card as CardData, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Arrive, ArriveGroup, Later } from './arrive';
-import { activeState, playTarget } from './Card';
+import { playTarget, useActive } from './Card';
 import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { M, MIcon } from './icon';
@@ -116,8 +116,7 @@ const PANEL_H = 16 + PANEL_COVER + 16 + 48 + 8 + PANEL_SONGS * 64 + 8;
  * still on their way. */
 function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width: number }) {
   const t = useTheme();
-  const p = usePlayer();
-  const active = activeState(p, card.target);
+  const active = useActive(card.target);
   const id = 'Playlist' in card.target ? card.target.Playlist : null;
   return (
     <View style={{ width, height: PANEL_H, borderRadius: 16, backgroundColor: t.glass(0.13), paddingHorizontal: 16, paddingTop: 16 }}>
@@ -134,7 +133,7 @@ function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width:
               {card.subtitle}
             </Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={active ? tr('ui-pause') : tr('ui-play')} onPress={() => playTarget(p, card.target)} hitSlop={4}>
+          <Pressable accessibilityRole="button" accessibilityLabel={active ? tr('ui-pause') : tr('ui-play')} onPress={() => playTarget(card.target)} hitSlop={4}>
             {({ pressed }) => (
               <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: t.glass(pressed ? 0.18 : 0.1), alignItems: 'center', justifyContent: 'center' }}>
                 <MIcon glyph={active ? M.PAUSE : M.PLAY} size={32} filled />
@@ -192,11 +191,10 @@ export function PanelsShelf({ title, cards, songs, more }: { title: string; card
  * has Play in its corner; the rest open, and say so with an arrow after the name. */
 function WideCard({ card, side }: { card: CardData; side: number }) {
   const t = useTheme();
-  const p = usePlayer();
-  const active = activeState(p, card.target);
+  const active = useActive(card.target);
   const song = !opensPage(card);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={card.title} onPress={() => (song ? playTarget(p, card.target) : open(card))} onLongPress={menuOf(card)} delayLongPress={400} unstable_pressDelay={TOUCH_DELAY}>
+    <Pressable accessibilityRole="button" accessibilityLabel={card.title} onPress={() => (song ? playTarget(card.target) : open(card))} onLongPress={menuOf(card)} delayLongPress={400} unstable_pressDelay={TOUCH_DELAY}>
       {({ pressed }) => (
         <View style={{ width: side, height: side, borderRadius: 16, overflow: 'hidden', opacity: pressed ? 0.85 : 1 }}>
           <Cover thumbs={card.thumbs} side={side} radius={0} />

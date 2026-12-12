@@ -106,6 +106,10 @@ impl Confirmation {
     }
 }
 
+/// Library › Downloads' own playlist, made of every song downloaded, as the list open
+/// there (`Downloads::open`): no playlist of the account has this id.
+pub(super) const ALL_DOWNLOADS: &str = "downloads";
+
 /// A kept playlist's Play, waiting for its files to be looked at (`PendingPlay`).
 struct PendingPlay {
     generation: u64,
@@ -133,7 +137,8 @@ pub(super) struct Downloads {
     confirmations: VecDeque<Confirmation>,
     snapshots: Snapshots,
     scope: Option<(String, String)>,
-    /// The kept playlist open in Library › Downloads, and its Play waiting.
+    /// The list open in Library › Downloads (a kept playlist, or `ALL_DOWNLOADS`), and a
+    /// kept playlist's Play waiting.
     open: Option<String>,
     play_pending: Option<PendingPlay>,
 }
@@ -214,7 +219,8 @@ impl Content {
     /// A song saved (`Resp::Downloaded`).
     pub(super) fn on_downloaded(&mut self, title: &str) {
         self.toast(crate::tr!("status-downloaded", title = title));
-        if self.page == Page::Library(LibTab::Downloads) {
+        // Read once, it's kept up to date: the Downloads playlist's card counts them too.
+        if self.page == Page::Library(LibTab::Downloads) || self.dl.list.is_some() {
             self.reload_downloads();
         }
     }
@@ -601,7 +607,8 @@ impl Content {
                 self.backend.request(Req::Delete { track });
             }
             "DownloadConfirmed" => self.download_answered(true),
-            // Library › Downloads: a kept playlist picked, or All downloads (null).
+            // Library › Downloads: a kept playlist picked, the Downloads playlist
+            // (`ALL_DOWNLOADS`), or neither (null): the lists to pick from.
             "OpenKept" => {
                 self.dl.open = v.get("id").and_then(Value::as_str).map(str::to_owned);
                 self.dl.play_pending = None;
@@ -677,10 +684,32 @@ impl Content {
         self.dl.list.as_deref()
     }
 
-    pub(super) fn downloads_view(&mut self, page: &Page, hide: bool, allow_song: bool) -> Value {
+    /// The Downloads playlist's card (Library › Playlists and › Downloads): its name, how
+    /// many songs, and the covers of its first four albums; null with nothing downloaded.
+    pub(super) fn downloads_entry(&mut self, hide: bool) -> Value {
         if self.dl.list.is_none() {
             self.read_downloads();
         }
+        let shown: Vec<&Track> = self.dl.list.iter().flatten().filter(|t| !(hide && t.explicit)).collect();
+        if shown.is_empty() {
+            return Value::Null;
+        }
+        let mut covers: Vec<&[Thumb]> = Vec::new();
+        for t in &shown {
+            let Some(first) = t.thumbs.first() else { continue };
+            if covers.len() < 4 && !covers.iter().any(|c| c.first().is_some_and(|f| f.url == first.url)) {
+                covers.push(&t.thumbs);
+            }
+        }
+        json!({
+            "title": crate::tr!("settings-downloads"),
+            "line": format!("{} • {}", crate::tr!("nav-auto-playlist"), crate::tr!("status-songs", count = shown.len())),
+            "covers": covers,
+        })
+    }
+
+    pub(super) fn downloads_view(&mut self, page: &Page, hide: bool, allow_song: bool) -> Value {
+        let auto = self.downloads_entry(hide);
         let runs: Vec<Value> = self
             .dl
             .runs
@@ -722,6 +751,8 @@ impl Content {
             o.insert("runs".into(), json!(runs));
             o.insert("kept".into(), json!(kept));
             o.insert("open".into(), open.unwrap_or(Value::Null));
+            o.insert("auto".into(), auto);
+            o.insert("songsOpen".into(), json!(self.dl.open.as_deref() == Some(ALL_DOWNLOADS)));
             o.insert("note".into(), json!(crate::tr!("nav-offline-downloads-android")));
             o.insert("empty".into(), json!(crate::tr!("nav-no-downloads")));
         }

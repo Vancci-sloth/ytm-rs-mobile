@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Image, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, tr, usePlayer, useContent, useInsets, type Card, type Thumb, type Track } from '../core';
+import { act, tr, usePlayerOf, useContent, useInsets, type Card, type Thumb, type Track } from '../core';
 import { colorOf, useTheme } from '../theme';
 import { activeState } from '../ui/Card';
 import { Pill } from '../ui/controls';
@@ -109,12 +109,12 @@ function About({ text }: { text: string }) {
 
 export function Artist({ id }: { id: string }) {
   const t = useTheme();
-  const p = usePlayer();
   const view = useContent<ArtistData>({ kind: 'Artist', id });
   const card = useCardWidth();
   const { width, height } = useWindowDimensions();
   const insets = useInsets();
   const a = view.data;
+  const active = usePlayerOf((p) => (a ? activeState(p, { Artist: a.id }) : null));
   // The top bar takes the name once the one over the banner has gone under it.
   const at = heroHeight(width, height) - insets.top - TOP_H;
   useEffect(() => {
@@ -132,7 +132,6 @@ export function Artist({ id }: { id: string }) {
     );
   const first = a.header[0];
   const topPlaylist = a.topPlaylist;
-  const active = activeState(p, { Artist: a.id });
   return (
     <PageScroll hero>
       <Hero a={a} />

@@ -490,7 +490,7 @@ impl Session {
                 "contentId": url,
                 "contentType": "audio/wav",
                 "streamType": "LIVE",
-                "metadata": { "metadataType": 0, "title": "ytm-rs" },
+                "metadata": { "metadataType": 0, "title": "Onii-Sound" },
             },
         });
         let transport = self.transport.clone();

@@ -1,24 +1,11 @@
 // Settings' controls (`pages::toggle`, `dropdown_button` and its popup, `step_slider_home`),
 // drawn as the desktop draws them; a press stands in for the hover a finger hasn't.
 import { useRef, useState, type ComponentRef } from 'react';
-import { Animated, Image, Modal, PixelRatio, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { Animated, Modal, Pressable, ScrollView, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { tr } from '../core';
-import YtmCore from '../modules/ytm-core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { useAnimBool } from './anim';
 import { I, Icon } from './icon';
-
-const drawn = new Map<string, string | null>();
-
-/** A Lucide outline the icon font hasn't got (`vector::lucide`): path data in its 24-unit
- * box, drawn by the core as the desktop draws it, in `color`. */
-export function PathIcon({ d, size, color }: { d: string; size: number; color: string }) {
-  const px = Math.round(size * PixelRatio.get());
-  const key = `${px}:${d}`;
-  if (!drawn.has(key)) drawn.set(key, YtmCore.iconPng(d, px));
-  const uri = drawn.get(key);
-  return uri ? <Image source={{ uri, width: px, height: px }} style={{ width: size, height: size, tintColor: color }} /> : null;
-}
 
 /** A switch (`toggle`): the theme's size (44×26), its knob sliding over in 0.16 s as the
  * track takes the accent. Faded while it can't be used. */

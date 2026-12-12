@@ -8,7 +8,7 @@
 // width behind the title; a swipe down takes the panel back down, then closes Now playing.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, FlatList, PixelRatio, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
 import { colorOf, css, ForceDark, lerpColor, useTheme } from '../theme';
@@ -27,6 +27,7 @@ import { RelatedPanel } from './Related';
 import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
 import { Equalizer } from './SongRow';
 import { ROOMY, SeekLine } from './SeekLine';
+import { SkeletonRows } from './skeleton';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
@@ -307,7 +308,7 @@ function Controls({ onTake }: { onTake(): void }) {
   const t = useTheme();
   const state = usePlayer();
   const frame = useShell();
-  const p = usePosition(!!state?.playing || frame.npOpen);
+  const p = usePosition(!!state?.playing || frame.npOpen, useWindowDimensions().width * PixelRatio.get());
   const [shownPos, hold] = useHeldSeek(p.pos);
   const chrome = t.tokens.preset.chrome ?? {};
   const seek = (secs: number) => {
@@ -433,8 +434,15 @@ function UpNext({ onScroll }: { onScroll(): void }) {
     onScroll,
   );
   const movable = !state?.jam?.guest;
+  const { width } = useWindowDimensions();
+  // Scrolled by hand to its end, more songs like its last one are asked for (`Player::more`);
+  // not when it gets there by itself, following the song playing.
+  const dragged = useRef(false);
+  // When it last asked: the core is told once as the end comes, not at every step of the scroll.
+  const asked = useRef(0);
   // Scrolled to the song playing when it changes.
   useEffect(() => {
+    dragged.current = false;
     if (index != null && list.current) list.current.scrollToIndex({ index, animated: true, viewPosition: 0 });
   }, [index]);
   if (!state || state.queue.length === 0)
@@ -461,10 +469,21 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       keyExtractor={(tr, i) => `${i}:${tr.id}`}
       getItemLayout={(_, i) => ({ length: QUEUE_ROW, offset: QUEUE_ROW * i, index: i })}
       initialScrollIndex={index ?? 0}
-      onScrollBeginDrag={onScroll}
+      onScrollBeginDrag={() => {
+        dragged.current = true;
+        onScroll();
+      }}
       scrollEnabled={drag.scrollEnabled}
-      onScroll={drag.onScroll}
+      onScroll={(e) => {
+        drag.onScroll(e);
+        const n = e.nativeEvent;
+        if (dragged.current && !state.moreComing && n.contentSize.height - (n.contentOffset.y + n.layoutMeasurement.height) < 2 * QUEUE_ROW && Date.now() - asked.current > 1000) {
+          asked.current = Date.now();
+          act({ type: 'QueueMore' });
+        }
+      }}
       scrollEventThrottle={16}
+      ListFooterComponent={state.moreComing ? <SkeletonRows n={2} width={width} /> : undefined}
       renderItem={({ item, index: i }) => (
         <Row
           track={item}

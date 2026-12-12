@@ -2,7 +2,7 @@
 // title with its strapline, and cards or columns of songs scrolling sideways a page of
 // whole items at a time. A finger swipes where the desktop has arrows; reaching the last
 // page is the right arrow reaching the end (Quick picks, an artist's releases load more).
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { startTransition, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { act, tr, type Card as CardData, type Track } from '../core';
 import YtmCore from '../modules/ytm-core';
@@ -106,7 +106,8 @@ export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: numbe
   useEffect(() => {
     let idle: ReturnType<typeof requestIdleCallback> | undefined;
     const wait = setTimeout(() => {
-      idle = requestIdleCallback(() => setWhole(true), { timeout: 1000 });
+      // The rest of the shelf, built in the gaps between what the listener does.
+      idle = requestIdleCallback(() => startTransition(() => setWhole(true)), { timeout: 1000 });
     }, BUILD_AFTER);
     return () => {
       clearTimeout(wait);

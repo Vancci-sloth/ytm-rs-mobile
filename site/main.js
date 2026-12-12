@@ -1,4 +1,4 @@
-/* ytm-rs site. No framework, no build step. */
+/* Onii-Sound site. No framework, no build step. */
 (() => {
   "use strict";
 
