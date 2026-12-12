@@ -18,6 +18,10 @@ nav-sign-in = Iniciar sesión
 nav-sign-in-playlists = Inicia sesión para ver tus listas
 nav-playlists-failed = No se pudieron cargar tus listas
 nav-load-failed = No se pudo cargar esta página
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Sin conexión
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = No se puede conectar
 nav-empty = Aún no hay nada
 nav-back = Atrás
 nav-forward = Adelante
@@ -30,11 +34,13 @@ nav-clear-search = Borrar búsqueda
 # A YouTube Music or YouTube link pasted into the search box.
 link-open = Abrir enlace
 link-not-found = No se encontró nada detrás de ese enlace
+link-artist-not-found = No se encontró un perfil de artista para { $artist }
 link-play-song = Reproducir esta canción
 link-open-album = Abrir este álbum
 link-open-playlist = Abrir esta lista
 link-open-artist = Abrir este artista
 link-queue-hint = Mayús+Intro lo añade a la cola
+
 nav-remove-recent-search = Quitar de las búsquedas recientes
 nav-new-releases-for-you = Novedades para ti
 nav-new-releases = Novedades populares
@@ -49,6 +55,8 @@ nav-more-songs = Más canciones
 nav-more-releases = Más lanzamientos
 nav-episodes = Episodios
 nav-top-result = Mejor resultado
+nav-showing-results-for = Mostrando resultados de { $query }
+nav-did-you-mean = ¿Quisiste decir { $query }?
 nav-show-all = Mostrar todo
 nav-albums-singles = Álbumes y sencillos
 nav-from-library = De tu biblioteca
@@ -68,6 +76,3 @@ nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde 
 nav-offline-downloads-android = Canciones guardadas en este teléfono. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
 nav-no-downloads = Aún no hay descargas. Descarga una canción desde su menú ⋮, o un álbum o lista completos desde su página.
 nav-find-music = Buscar música
-nav-offline = Sin conexión
-# The same, when a proxy is set: the proxy may be what's down.
-nav-offline-proxy = No se puede conectar

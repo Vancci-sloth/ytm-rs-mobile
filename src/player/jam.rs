@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::queue::Entry;
 use super::{Effect, Player};
 use crate::audio::AudioCmd;
-use crate::jam::{Cmd, Event, Jam as Conn, Member, QueueEntry, RoomState, Tick};
+use crate::jam::{Cmd, Event, GuestCap, Jam as Conn, Member, QueueEntry, RoomState, Tick};
 use crate::model::Track;
 
 /// Guests further than this from the host jump to where the host is.
@@ -21,8 +21,6 @@ const TICK_EVERY: Duration = Duration::from_secs(15);
 /// Songs before / after the current one sent to guests (liked-songs queues are huge).
 const BEFORE: usize = 20;
 const AFTER: usize = 100;
-/// Songs one guest may have waiting in the queue at once.
-pub const GUEST_WAITING: usize = 5;
 
 /// How the host keeps the jam's queue in order (#510).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +44,8 @@ pub struct Session {
     pub control: bool,
     /// Guests may add songs.
     pub queue: bool,
+    /// Songs one guest may have waiting: the host picks it, guests get it with the state.
+    pub guest_waiting: GuestCap,
     pub members: Vec<Member>,
     /// Host: how the queue is kept in order.
     pub order: Order,
@@ -287,6 +287,8 @@ impl Player {
                 if s.is_host() {
                     return;
                 }
+                // Kept if we become host, so the room's cap stays as it was.
+                s.guest_waiting = state.guest_waiting;
                 self.apply_state(s, state, at);
             }
             Event::Tick(t, at) => {
@@ -322,7 +324,7 @@ impl Player {
     /// The part of the queue the room sees, the playing song's position, and a signature
     /// of what would be sent: it runs often, so the state itself is only built
     /// (`host_state`) when the signature changed.
-    fn host_tick(&self) -> (std::ops::Range<usize>, Tick, u64) {
+    fn host_tick(&self, s: &Session) -> (std::ops::Range<usize>, Tick, u64) {
         let index = self.queue.index.unwrap_or(0);
         let from = index.saturating_sub(BEFORE);
         let to = (index + AFTER).min(self.queue.entries.len()).max(from);
@@ -340,20 +342,17 @@ impl Player {
         vid.hash(&mut h);
         playing.hash(&mut h);
         self.generation.hash(&mut h);
+        s.guest_waiting.hash(&mut h);
         (from..to, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
     }
 
     fn host_send(&mut self, s: &mut Session) {
-        // A song still loading has no real position yet: send once it plays.
-        if self.buffering {
-            return;
-        }
-        let (range, tick, sig) = self.host_tick();
+        let (range, tick, sig) = self.host_tick(s);
         let now = Instant::now();
         let Some(conn) = &s.conn else { return };
         if sig != s.sent_sig {
             let index = self.queue.index.unwrap_or(0) - range.start;
-            let state = host_state(self.queue.entries.get(range).unwrap_or_default(), index, &tick);
+            let state = host_state(self.queue.entries.get(range).unwrap_or_default(), index, &tick, s.guest_waiting);
             log::info!(
                 "jam: sending state ({} songs, {} KB, {} at {} ms, playing {})",
                 state.queue.len(),
@@ -368,6 +367,11 @@ impl Player {
             s.sent = Some((tick, now));
             return;
         }
+        // A song still loading has no real position yet: send once it plays. Its queue
+        // (above) goes straight away, so guests see songs added meanwhile.
+        if self.buffering {
+            return;
+        }
         let Some((sent, at)) = &s.sent else { return };
         // A seek: the position moved away from where it should be.
         let expected = sent.position_at(*at).as_millis() as i64;
@@ -379,10 +383,10 @@ impl Player {
         }
     }
 
-    /// Songs `member` added that haven't played yet.
-    fn waiting(&self, member: &str) -> usize {
+    /// The songs after the current one.
+    fn upcoming(&self) -> &[Entry] {
         let start = self.queue.index.map_or(0, |i| i + 1);
-        waiting_entries(self.queue.entries.get(start..).unwrap_or_default(), member)
+        self.queue.entries.get(start..).unwrap_or_default()
     }
 
     fn host_request(&mut self, s: &mut Session, from: String, name: String, cmd: Cmd) {
@@ -397,8 +401,10 @@ impl Player {
                 return;
             }
             // Their app checks this too; two adds can cross the latest state, though.
-            if self.waiting(&from) >= GUEST_WAITING && from != s.you {
-                log::info!("jam: {name} already has {GUEST_WAITING} songs waiting");
+            if from != s.you
+                && let Some(cap) = cap_reached(self.upcoming(), &from, s.guest_waiting)
+            {
+                log::info!("jam: {name} already has {cap} songs waiting");
                 return;
             }
         }
@@ -412,10 +418,11 @@ impl Player {
                     self.play_current();
                     return;
                 };
-                // After the current song and the other songs people added, ahead of autoplay. In
-                // By listener at the end, after their other songs, for the turns to place it.
+                // After the current song and the other songs people added, the host's too, ahead
+                // of autoplay. In By listener at the end, after their other songs, for the turns
+                // to place it.
                 let mut at = if s.order == Order::ByListener { self.queue.entries.len() } else { i + 1 };
-                while self.queue.entries.get(at).is_some_and(|e| e.jam.as_ref().is_some_and(|j| j.by.is_some())) {
+                while self.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
                     at += 1;
                 }
                 self.queue.insert_at(at, entry);
@@ -463,6 +470,8 @@ impl Player {
     /// By listener. New songs then go in as added (By listener would only put its turns back).
     pub fn jam_shuffle_once(&mut self, s: &mut Session) {
         let from = self.queue.index.map_or(0, |i| i + 1).min(self.queue.entries.len());
+        // The songs to come come back in another order: nothing stays picked.
+        self.queue.sel.clear();
         let (done, rest) = self.queue.entries.split_at_mut(from);
         super::shuffle(rest, done, |e| &e.track);
         self.queue.clear_shuffle();
@@ -492,14 +501,33 @@ impl Player {
         if order.iter().enumerate().all(|(i, &j)| i == j) {
             return;
         }
+        // The songs to come come back in turns: nothing stays picked.
+        q.sel.clear();
         let mut rest: Vec<Option<_>> = q.entries.drain(from..).map(Some).collect();
         q.entries.extend(order.into_iter().filter_map(|j| rest[j].take()));
         self.prefetch_next();
     }
 
-    /// Host: a new queue replaced all or part of the old one.
+    /// Host: the songs people queued, the host too, that haven't played yet, taken before a
+    /// list replaces the queue, for `jam_requeue`.
+    pub fn jam_to_come(&self) -> Vec<Entry> {
+        if self.jam.active() && !self.jam.guest() { self.queue.jam_to_come() } else { Vec::new() }
+    }
+
+    /// Host: a list played in the queue's place goes on after the songs people had queued
+    /// (`jam_to_come`), which stay next, as they do for a song clicked (#774). The queue's
+    /// replacement (`Effect::QueueReplaced`) then puts them in By listener's turns.
+    pub fn jam_requeue(&mut self, queued: Vec<Entry>) {
+        if !queued.is_empty() {
+            self.queue.add_many(queued, true);
+        }
+    }
+
+    /// Host: a new queue replaced all or part of the old one. Songs people had queued that
+    /// came back after it (`jam_requeue`) go in turns, with the latest Play next left next.
     fn jam_queue_replaced(&mut self, s: &mut Session) {
         if s.is_host() {
+            self.jam_reorder(s);
             s.next = None;
             // An undo of the queue from before would bring back songs no one added now.
             self.effects.push(Effect::ForgetQueueUndo);
@@ -524,6 +552,8 @@ impl Player {
         self.queue.fill = None;
         // The host's queue, in the host's order.
         self.queue.clear_shuffle();
+        // The host's rows replace the guest's: nothing of theirs stays picked.
+        self.queue.sel.clear();
         self.effects.push(Effect::RoomQueue);
         if state.queue.is_empty() {
             self.queue.entries.clear();
@@ -626,9 +656,11 @@ impl Player {
         {
             return;
         }
-        if !cmd.is_control() && self.waiting(&s.you) >= GUEST_WAITING {
-            log::info!("jam: {GUEST_WAITING} songs already waiting");
-            self.toast(crate::tr!("jam-queue-limit", count = GUEST_WAITING));
+        if !cmd.is_control()
+            && let Some(cap) = cap_reached(self.upcoming(), &s.you, s.guest_waiting)
+        {
+            log::info!("jam: {cap} songs already waiting");
+            self.toast(crate::tr!("jam-queue-limit", count = cap));
             return;
         }
         match &cmd {
@@ -654,7 +686,7 @@ impl Player {
     }
 }
 
-fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
+fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap) -> RoomState {
     let queue = rows.iter().map(|e| e.track.clone()).collect();
     let by = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.by.clone()?))).collect();
     let owner = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.owner.clone()))).collect();
@@ -663,10 +695,16 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
     } else {
         Vec::new()
     };
-    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing }
+    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting }
 }
 
-fn waiting_entries(entries: &[Entry], member: &str) -> usize {
+/// The cap, when `member` already has that many songs in `upcoming`: they can't add more.
+fn cap_reached(upcoming: &[Entry], member: &str, cap: GuestCap) -> Option<u32> {
+    cap.limit().filter(|&n| owned_count(upcoming, member) >= n as usize)
+}
+
+/// Songs in `entries` that `member` added.
+fn owned_count(entries: &[Entry], member: &str) -> usize {
     entries.iter().filter(|e| e.jam.as_ref().is_some_and(|j| j.owner == member)).count()
 }
 
@@ -725,7 +763,7 @@ fn room_entries(state: RoomState) -> Vec<Entry> {
 
 #[cfg(test)]
 mod order_tests {
-    use super::{Entry, QueueEntry, RoomState, Tick, Track, by_listener, host_state, room_entries, waiting_entries};
+    use super::{Entry, GuestCap, QueueEntry, RoomState, Tick, Track, by_listener, host_state, owned_count, room_entries};
 
     #[test]
     fn moving_and_playing_a_duplicate_only_changes_its_own_listener_count() {
@@ -737,13 +775,13 @@ mod order_tests {
         }
         queue.enqueue(song);
         assert!(queue.move_track(2, 1));
-        assert_eq!(waiting_entries(&queue.entries[1..], "a"), 1);
-        assert_eq!(waiting_entries(&queue.entries[1..], "b"), 1);
+        assert_eq!(owned_count(&queue.entries[1..], "a"), 1);
+        assert_eq!(owned_count(&queue.entries[1..], "b"), 1);
         assert!(queue.advance());
         assert_eq!(queue.current_entry().and_then(|e| e.jam.as_ref()).unwrap().by.as_deref(), Some("Bob"));
         assert_eq!(queue.entries[2].jam.as_ref().unwrap().by.as_deref(), Some("Alice"));
-        assert_eq!(waiting_entries(&queue.entries[2..], "a"), 1);
-        assert_eq!(waiting_entries(&queue.entries[2..], "b"), 0);
+        assert_eq!(owned_count(&queue.entries[2..], "a"), 1);
+        assert_eq!(owned_count(&queue.entries[2..], "b"), 0);
         assert!(queue.entries[3].jam.is_none());
     }
 
@@ -758,7 +796,7 @@ mod order_tests {
             Entry::new(song.clone(), Some(b.clone())),
         ];
         let tick = Tick { vid: song.id.clone(), pos: 0, playing: true };
-        let state = host_state(&entries, 0, &tick);
+        let state = host_state(&entries, 0, &tick, GuestCap::default());
         assert_eq!(state.queue, vec![song; 3]);
         let wire = serde_json::to_vec(&state).unwrap();
         let queue = room_entries(serde_json::from_slice(&wire).unwrap());
@@ -815,6 +853,58 @@ mod order_tests {
         assert_eq!(turns(&[y, x, a], &["a", "b"], None), [a, x, y]);
         assert_eq!(turns(&[x, y, a], &["a", "b"], None), [a, x, y]);
         assert_eq!(turns(&[y, a, x], &["a", "b"], Some("x")), [y, a, x]);
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::{Entry, GuestCap, QueueEntry, RoomState, Tick, Track, cap_reached, host_state};
+
+    fn read(extra: &str) -> RoomState {
+        serde_json::from_str(&format!(r#"{{"queue":[],"index":0,"vid":"","pos":0,"playing":false{extra}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn the_cap_reads_as_five_from_older_hosts_and_null_as_unlimited() {
+        assert_eq!(read("").guest_waiting, GuestCap::songs(5));
+        assert_eq!(read(r#","guest_waiting":null"#).guest_waiting, GuestCap::UNLIMITED);
+        assert_eq!(read(r#","guest_waiting":20"#).guest_waiting, GuestCap::songs(20));
+    }
+
+    #[test]
+    fn the_hosts_cap_reaches_guests_including_unlimited() {
+        let tick = Tick { vid: "dQw4w9WgXcQ".into(), pos: 0, playing: true };
+        for cap in [GuestCap::songs(5), GuestCap::songs(20), GuestCap::UNLIMITED] {
+            let wire = serde_json::to_string(&host_state(&[], 0, &tick, cap)).unwrap();
+            assert_eq!(serde_json::from_str::<RoomState>(&wire).unwrap().guest_waiting, cap, "{wire}");
+        }
+    }
+
+    /// Upcoming songs: `n` that `guest` added, one someone else added, one nobody added.
+    fn queued(n: usize) -> Vec<Entry> {
+        let song = Track { id: "dQw4w9WgXcQ".into(), ..Default::default() };
+        let added = |owner: &str| Entry::new(song.clone(), Some(QueueEntry::new(owner.into(), None)));
+        std::iter::repeat_with(|| added("guest")).take(n).chain([added("other"), Entry::from(song.clone())]).collect()
+    }
+
+    #[test]
+    fn a_guest_adds_until_their_waiting_songs_reach_the_hosts_cap() {
+        let five = GuestCap::songs(5);
+        let ten = GuestCap::songs(10);
+        assert_eq!(cap_reached(&queued(4), "guest", five), None);
+        assert_eq!(cap_reached(&queued(5), "guest", five), Some(5));
+        assert_eq!(cap_reached(&queued(5), "guest", ten), None);
+        assert_eq!(cap_reached(&queued(9), "guest", ten), None);
+        assert_eq!(cap_reached(&queued(10), "guest", ten), Some(10));
+        // Only their own songs count.
+        assert_eq!(cap_reached(&queued(5), "other", five), None);
+    }
+
+    #[test]
+    fn unlimited_never_refuses_and_a_lower_cap_waits_for_songs_to_play() {
+        assert_eq!(cap_reached(&queued(100), "guest", GuestCap::UNLIMITED), None);
+        // The cap went from 20 to 5 with 12 waiting: no more until they're under 5.
+        assert_eq!(cap_reached(&queued(12), "guest", GuestCap::songs(5)), Some(5));
     }
 }
 

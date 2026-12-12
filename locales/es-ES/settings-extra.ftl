@@ -19,3 +19,7 @@ extra-shortcuts-blocked = El sistema no permitió configurar los atajos de ytm-r
 extra-unavailable-here = No disponible aquí
 extra-shortcut-app-conflict = Puede que otra aplicación lo use
 extra-reset = Restablecer
+extra-shortcut-clear = Borrar
+extra-shortcuts-on = Usar atajos en todo el sistema
+extra-shortcuts-focused = Solo con esta ventana en primer plano
+extra-shortcuts-focused-desc = Cuando otra aplicación está en primer plano, esas teclas van a ella. Mostrar u ocultar la ventana sigue funcionando.

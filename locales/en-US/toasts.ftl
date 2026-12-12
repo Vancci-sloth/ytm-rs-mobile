@@ -61,6 +61,9 @@ recognize-play = Play
 recognize-playlist = Add to playlist
 recognize-cancel = Cancel
 recognize-dismiss = Dismiss
+toast-lyrics-saved = Lyrics saved
+toast-lyrics-reset-failed = Couldn't reset the lyrics
+
 ## The Android app's: a phone listens through its microphone.
 recognize-waiting-line-phone = Play the song near your phone
 recognize-unsupported-phone = This phone can't record sound

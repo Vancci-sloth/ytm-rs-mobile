@@ -46,6 +46,8 @@ mod shared {
     pub mod model;
     pub mod nav;
     pub mod opus;
+    // Its file picker is the desktop's; the phone offers no Export yet.
+    pub mod playlist_export;
     // The player without a window: queue, shuffle, what plays next, session restore (see
     // docs/mobile/PLAN.md, milestone 2).
     pub mod player;

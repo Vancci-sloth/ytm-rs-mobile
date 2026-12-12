@@ -8,12 +8,14 @@
 //! monitors with different scaling. Launching always opens the full window: closed in
 //! the mini player, the app saves the full window's place for next time.
 //!
-//! On Windows the app draws the strip's window buttons itself (see `titlebar`). Elsewhere
-//! the system's frame stays, with its own close button, so the strip leaves its out.
+//! The strip has its own close button on macOS and wherever the app draws the title bar.
+//! With a system frame, the strip uses the system's close button.
 //! Keeping on top is up to the window manager (Wayland has no way to ask).
 //!
 //! The card's top row has a lyrics button: its body then shows only the line being sung,
 //! with the same word-by-word look as Now playing. The cover is the card's play/pause.
+
+mod swipe;
 
 use std::time::Duration;
 
@@ -31,6 +33,11 @@ use crate::theme::{self, icon};
 pub const SIZE: Vec2 = vec2(400.0, 112.0);
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
+/// Rows of the strip's Up next list in sight; the rest scrolls.
+const UP_NEXT_ROWS: usize = 5;
+const UP_NEXT_ROW: f32 = 40.0;
+/// The list's height, with its 6 px margin above and below.
+const UP_NEXT_H: f32 = UP_NEXT_ROWS as f32 * UP_NEXT_ROW + 12.0;
 /// Kept above other windows until unpinned.
 const PINNED_BY_DEFAULT: bool = true;
 /// What the strip's × does.
@@ -54,14 +61,16 @@ const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
 const HEADER_H: f32 = 46.0;
-/// The pill's window: always big enough for the open pill, which is only painted as far
-/// as it has grown, so hovering never has to resize a window. Just the pill's, so what
-/// Windows snaps (and shows it snapping) is the pill.
-const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0);
-/// The window while the card shows, or is on its way.
-const CARD_WINDOW: Vec2 = vec2(PILL_WINDOW.x, CARD_SIZE.y + 2.0);
-/// How far the window moves up for a card opening upwards, in points.
+/// How much taller than the pill its card is.
 const CARD_TRAVEL: f32 = CARD_SIZE.y - PILL_HEIGHT;
+/// The room above and below the pill in its window, for the card to open into either way.
+/// The window never moves or changes size for the card: Windows moves a window at once but
+/// can show what's drawn in it a few frames late, and the pill jumped or flashed meanwhile.
+const PILL_PAD: f32 = if CARD { CARD_TRAVEL } else { 0.0 };
+/// The pill's window: always big enough for the open pill and its card, which are only
+/// painted (and the window clipped) as far as they have grown, so neither hovering nor the
+/// card ever has to resize a window.
+const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0 + 2.0 * PILL_PAD);
 /// Picture in picture: the mini player for a video, when first opened, and as small and
 /// as big as it goes. In between it takes the video's shape (#104).
 const VIDEO_SIZE: Vec2 = vec2(480.0, 270.0);
@@ -108,6 +117,27 @@ static ON_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 fn set_level(ctx: &egui::Context, on_top: bool) {
     ON_TOP.store(on_top, std::sync::atomic::Ordering::Relaxed);
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
+}
+
+#[cfg(windows)]
+const TOOL_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW.0 as i32;
+#[cfg(windows)]
+const APP_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_APPWINDOW.0 as i32;
+
+/// The extended style to set for the mini player to be on every desktop (`on`) or back on
+/// its own, given the window's `current` one; `None` when it already is. `saved` keeps the
+/// window's own taskbar bits meanwhile.
+#[cfg(windows)]
+fn spaces_ex_style(on: bool, current: i32, saved: &mut Option<i32>) -> Option<i32> {
+    let tool = current & TOOL_WINDOW != 0;
+    if on {
+        saved.get_or_insert(current & (APP_WINDOW | TOOL_WINDOW));
+        (!tool).then_some((current & !APP_WINDOW) | TOOL_WINDOW)
+    } else {
+        let own = saved.take()?;
+        // A style winit set again since is the window's own already.
+        tool.then_some((current & !(APP_WINDOW | TOOL_WINDOW)) | own)
+    }
 }
 
 /// Keeps picture in picture in the video's shape while it's resized (Windows; elsewhere it
@@ -271,17 +301,22 @@ pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
 }
 
-/// The pill `width` wide in the window `r`, set against its right edge so it grows to the
-/// left and stays in the corner it's placed in. `low`: at the window's bottom, which a card
-/// opening upwards has lifted.
-fn pill_rect(r: Rect, width: f32, low: bool) -> Rect {
-    let top = if low { r.bottom() - 1.0 - PILL_HEIGHT } else { r.top() + 1.0 };
-    Rect::from_min_size(pos2(r.right() - 1.0 - width, top), vec2(width, PILL_HEIGHT))
+/// At either screen edge, the pill opens toward the middle of the screen.
+fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - width, alignment);
+    Rect::from_min_size(pos2(left, r.top() + 1.0 + PILL_PAD), vec2(width, PILL_HEIGHT))
 }
 
-/// The card in the window `r` (the card's window).
-fn card_rect(r: Rect) -> Rect {
-    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, r.top() + 1.0), CARD_SIZE)
+/// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
+/// its bottom.
+fn card_rect(r: Rect, up: bool) -> Rect {
+    let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
+    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, top), CARD_SIZE)
+}
+
+/// The room above and below this mini player in its window, in points: the pill's.
+fn pad() -> f32 {
+    if pill_now() { PILL_PAD } else { 0.0 }
 }
 
 /// The window's shape around `rect` (points from the window's corner) with corners of
@@ -291,12 +326,6 @@ fn region(rect: Rect, radius: f32, ppp: f32) -> (i32, i32, i32, i32, i32) {
     let r = rect.expand(1.0);
     let d = ((radius + 1.0) * 2.0 * ppp).ceil() as i32;
     ((r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32, (r.bottom() * ppp).ceil() as i32, d)
-}
-
-/// How far (whole pixels, so up and back down end where they began) the window moves up
-/// for a card opening upwards.
-fn travel(ppp: f32) -> f32 {
-    (CARD_TRAVEL * ppp).round()
 }
 
 /// Where the mini player's place is saved: each style its own, as their sizes differ.
@@ -402,10 +431,12 @@ impl Place {
 /// times `zoom` pixels.
 fn corner_place(area: Rect, frame: Vec2, scale: f32, zoom: f32) -> Place {
     let size = mini_size();
-    let outer = (size + frame) * scale * zoom;
+    // The pill itself in the corner, not the room around it in its window.
+    let pad = pad() * scale * zoom;
+    let outer = (size + frame) * scale * zoom - vec2(0.0, 2.0 * pad);
     let p = area.max - outer - Vec2::splat(MARGIN * scale);
     let p = p.max(area.min);
-    Place { x: p.x.round(), y: p.y.round(), w: size.x, h: size.y, scale, zoom }
+    Place { x: p.x.round(), y: (p.y - pad).round(), w: size.x, h: size.y, scale, zoom }
 }
 
 /// A window `size` (points) in the middle of `area` (physical pixels), kept inside it.
@@ -447,6 +478,40 @@ fn clamp_size(p: Place) -> Place {
     Place { w: p.w.clamp(min, max), h, ..p }
 }
 
+/// The inner size (points) for a window going to `target` at the app's zoom now. The full
+/// window keeps its size in pixels; the mini player keeps its size in points, in its limits,
+/// as its height is set in points. Kept in pixels, a strip saved at 100% came out short at
+/// 125%, with the controls on the artists: Windows doesn't hold a window asked for a size
+/// to its limits.
+fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
+    if mini { clamp_size(target).size() } else { target.size_at(zoom) }
+}
+
+/// How far up (points) a window at `outer` moves to stay above `area`'s bottom once it's
+/// `grow` taller: no further than the area's top.
+fn lift_for(outer: Rect, grow: f32, area: Rect) -> f32 {
+    (outer.max.y + grow - area.max.y).min(outer.min.y - area.min.y).max(0.0)
+}
+
+/// The window's corner is no longer where the app put it: the user moved it.
+fn moved_since(at: Pos2, now: Pos2) -> bool {
+    (now - at).length() > 2.0
+}
+
+/// What the Up next list shows, to start it at the top when that changes: the song
+/// playing, the queue's length and every song after it. Any reorder or replacement of
+/// the songs to come changes it.
+fn up_next_key(index: Option<usize>, len: usize, id: impl Fn(usize) -> Option<u64>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let start = index.map_or(0, |i| i + 1);
+    (index, len, index.and_then(&id)).hash(&mut h);
+    for i in start..len {
+        id(i).hash(&mut h);
+    }
+    h.finish()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     /// Waiting for a maximized full window to come down, so its normal place is known.
@@ -479,13 +544,29 @@ pub enum Layout {
 }
 
 pub struct Mini {
+    /// Activation behavior of the full macOS window, saved while showing the mini player.
+    #[cfg(target_os = "macos")]
+    full_prevents_activation: Option<bool>,
+    swipe: swipe::Swipe,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
+    /// A pinned mini player is on every desktop (macOS Space).
+    #[cfg(any(target_os = "macos", windows))]
+    pub all_spaces: bool,
+    /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
+    #[cfg(target_os = "macos")]
+    full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
+    /// The window's own taskbar style bits, saved while the pinned mini player is a tool
+    /// window, which Windows shows on every desktop.
+    #[cfg(windows)]
+    full_ex_style: Option<i32>,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
+    /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
+    pub swipe_to_corner: bool,
     /// The card shows the song's cover art, dimmed, as its background.
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
@@ -494,6 +575,9 @@ pub struct Mini {
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
     pub cover_opacity: f32,
+    /// How solid the pill's and the card's background is, in percent: lower, what's
+    /// behind the window shows through it.
+    pub pill_opacity: f32,
     /// The blurred cover texture currently made for the card's background.
     cover_tex: Option<(String, egui::TextureHandle)>,
     /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
@@ -502,6 +586,8 @@ pub struct Mini {
     pill_lyric_key: u64,
     /// The full lyrics the pill shows, credits cleared, for that song and source.
     pill_lyric_lines: Option<crate::lyrics::Lyrics>,
+    /// Which of those lines sing their romanization in place of the lyric.
+    pill_lyric_romanized: Vec<bool>,
     /// The line being sung's block height, for the pill's one-line window.
     pill_lyric_h: f32,
     /// The pill has the line being sung to show right now.
@@ -545,12 +631,15 @@ pub struct Mini {
     card: bool,
     /// The card opens upwards from the pill; else downwards. Chosen as it opens.
     up: bool,
-    /// The window is the card's size (asked for, at least), from opening until it's shut.
-    tall: bool,
-    /// The window has moved up for a card opening upwards: the pill is at its bottom.
-    lifted: bool,
-    /// The window has reached the card's size since it was asked for (it may lose it).
-    grown: bool,
+    /// The strip shows its Up next list below, the window grown for it.
+    up_next: bool,
+    /// The monitor's work area as last seen while the strip showed, in points like the
+    /// window's outer rectangle.
+    work_area: Option<Rect>,
+    /// How far opening Up next moved the window up (points) to keep the list above the
+    /// work area's bottom, and where that left its outer corner. It moves back down as the
+    /// list closes, unless it's been moved since.
+    up_next_lift: Option<(f32, Pos2)>,
     /// When the card was last asked for, so the second click of a double-click on More
     /// can't land on what has grown under the pointer.
     card_at: f64,
@@ -579,18 +668,30 @@ pub struct Mini {
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         Mini {
+            #[cfg(target_os = "macos")]
+            full_prevents_activation: None,
+            swipe: Default::default(),
             on: false,
+            #[cfg(target_os = "macos")]
+            full_spaces: None,
+            #[cfg(windows)]
+            full_ex_style: None,
+            #[cfg(any(target_os = "macos", windows))]
+            all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
+            swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
+            pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
             cover_tex: None,
             pill_lyric_view: Default::default(),
             pill_lyric_key: 0,
             pill_lyric_lines: None,
+            pill_lyric_romanized: Vec::new(),
             pill_lyric_h: 0.0,
             pill_lyric_live: false,
             lyric_view: Default::default(),
@@ -603,7 +704,9 @@ impl Mini {
                 // A pill saved narrower (before it had the card's button) keeps its right
                 // edge, so one in the corner doesn't reopen partly off the screen.
                 let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                clamp_size(Place { x, ..p })
+                // Saved as the pill's own corner, whatever room its window has around it.
+                let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
+                clamp_size(Place { x, y, ..p })
             }),
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
@@ -618,9 +721,9 @@ impl Mini {
             shape: None,
             card: false,
             up: true,
-            tall: false,
-            lifted: false,
-            grown: false,
+            up_next: false,
+            work_area: None,
+            up_next_lift: None,
             card_at: f64::NEG_INFINITY,
             video_shape: None,
             shaped: None,
@@ -705,71 +808,88 @@ impl Mini {
         }
     }
 
-    /// Grow the pill into its card, or back. Opening, the window grows down to the card's
-    /// size (the pill stays at its top); the card opens upwards unless only below has room,
-    /// for which [`Mini::lift`] moves the window up once it's grown.
+    /// Grow the pill into its card, or back. It opens upwards unless only below has room.
     fn set_card(&mut self, ctx: &egui::Context, on: bool) {
         self.card = on;
         if on {
             self.card_at = ctx.input(|i| i.time);
+            self.up = self.opens_up(ctx);
         }
-        if !on || self.tall {
-            return;
-        }
-        self.up = self.opens_up(ctx);
-        self.tall = true;
-        self.limits(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(CARD_WINDOW));
     }
 
-    /// Whether the card would open upwards from the pill's window where it is now: unless
-    /// only below has room.
+    /// Whether the card would open upwards from where the pill is now: unless only below
+    /// has room.
     fn opens_up(&self, ctx: &egui::Context) -> bool {
         let outer = ctx.input(|i| i.viewport().outer_rect);
         let (Some(outer), Some(area)) = (outer, (self.screens.work_area)()) else { return self.up };
         let ppp = ctx.pixels_per_point();
-        let pill_top = (outer.min.y + 1.0) * ppp;
+        let pill_top = (outer.min.y + 1.0 + PILL_PAD) * ppp;
         let fits_up = pill_top - CARD_TRAVEL * ppp >= area.top();
         let fits_down = pill_top + CARD_SIZE.y * ppp <= area.bottom();
         fits_up || !fits_down
     }
 
-    /// Move the window up for the card (the pill now at its bottom), or back down, keeping
-    /// the pill where it is on screen.
-    fn lift(&mut self, ctx: &egui::Context, up: bool) {
-        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
-        self.lifted = up;
-        let ppp = ctx.pixels_per_point();
-        let travel = travel(ppp) * if up { -1.0 } else { 1.0 };
-        crate::fullscreen::move_window((outer.min.x * ppp).round() as i32, (outer.min.y * ppp + travel).round() as i32);
+    /// The strip's height now: with its Up next list while that's open. Every size asked
+    /// for the strip goes by it; its saved place keeps the strip's own height.
+    fn strip_h(&self) -> f32 {
+        mini_size().y + if self.up_next && !pill_active() && !video_active() { UP_NEXT_H } else { 0.0 }
     }
 
-    /// Back to the pill's size, once the card has shrunk away.
-    fn shrink(&mut self, ctx: &egui::Context) {
-        if self.lifted {
-            self.lift(ctx, false);
+    /// Show or hide the strip's Up next list, growing or shrinking the window for it. Near
+    /// the work area's bottom (the taskbar), the window moves up as far as the list needs,
+    /// and back down as it closes unless it's been moved meanwhile.
+    fn set_up_next(&mut self, ctx: &egui::Context, on: bool) {
+        let was = self.up_next;
+        self.up_next = on;
+        let outer = ctx.input(|i| i.viewport().outer_rect);
+        // Moved up before growing, and shrunk before moving down: never below the bottom.
+        if on && !was {
+            self.up_next_lift = None;
+            if let (Some(outer), Some(area)) = (outer, self.work_area) {
+                let lift = lift_for(outer, UP_NEXT_H, area);
+                if lift > 0.0 {
+                    let to = outer.min - vec2(0.0, lift);
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+                    self.up_next_lift = Some((lift, to));
+                }
+            }
         }
-        (self.tall, self.grown) = (false, false);
         self.limits(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(PILL_WINDOW));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(ctx.content_rect().width(), self.strip_h())));
+        if !on
+            && let Some((lift, at)) = self.up_next_lift.take()
+            && let Some(outer) = outer
+            && !moved_since(at, outer.min)
+        {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min + vec2(0.0, lift)));
+        }
     }
 
-    /// Where the pill is, for its window at `p`: lower down while the card has lifted it.
-    fn pill_place(&self, p: Place, ppp: f32) -> Place {
-        let y = if self.lifted { p.y + travel(ppp) } else { p.y };
-        clamp_size(Place { y, ..p })
+    /// The strip's place without the move Up next made for its list, while the window is
+    /// still where that left it: the place to reopen at, and to save.
+    fn unlifted(&self, ctx: &egui::Context, p: Place) -> Place {
+        match (self.up_next_lift, ctx.input(|i| i.viewport().outer_rect)) {
+            (Some((lift, at)), Some(outer)) if !moved_since(at, outer.min) => Place { y: p.y + (lift * ctx.pixels_per_point()).round(), ..p },
+            _ => p,
+        }
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
+        #[cfg(any(target_os = "macos", windows))]
+        storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
+        storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
+        storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
-        for (key, place) in [(strip_key, &self.place), (VIDEO_KEY, &self.video_place)] {
+        // The pill's own corner: the room around it in its window isn't part of its place.
+        let strip = self.place.map(|p| if pill_active() { Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), ..p } } else { p });
+        for (key, place) in [(strip_key, &strip), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
                 storage.set_string(key, serde_json::to_string(p).unwrap_or_default());
             }
@@ -803,6 +923,11 @@ impl Mini {
     /// pages and now playing aren't up.
     pub fn busy(&self) -> bool {
         self.on || self.switch.is_some()
+    }
+
+    /// Its lyrics button is on: the card's body, or the pill's line, is the lyrics.
+    pub fn lyrics_on(&self) -> bool {
+        self.lyrics
     }
 
     /// The strip is showing (not mid-switch).
@@ -863,6 +988,42 @@ impl Mini {
         ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_click_activation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        use objc2::runtime::NSObjectProtocol;
+        use objc2::{msg_send, sel};
+        use objc2_app_kit::NSView;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        if self.showing() == self.full_prevents_activation.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
+        // SAFETY: eframe lends its root view on the UI thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let Some(window) = view.window() else { return };
+
+        // The root NSWindow already exists. AppKit applies the nonactivating NSPanel
+        // style at creation, so preserve and restore the window's click behavior directly.
+        if window.respondsToSelector(sel!(_preventsActivation)) && window.respondsToSelector(sel!(_setPreventsActivation:)) {
+            // SAFETY: checked the BOOL getter and setter on this main-thread window.
+            unsafe {
+                let value = self.full_prevents_activation.take().unwrap_or_else(|| {
+                    let original: bool = msg_send![&*window, _preventsActivation];
+                    self.full_prevents_activation = Some(original);
+                    true
+                });
+                let _: () = msg_send![&*window, _setPreventsActivation: value];
+            }
+            // A click on the mini player didn't make this the active app, so the full
+            // window would come back behind the one in front.
+            if !self.showing() {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+        }
+    }
+
     /// Switch to the strip or back. The full window leaves full screen first (the caller's).
     /// `video`: going to the mini player with a video on show, which it then plays.
     pub fn toggle(&mut self, ctx: &egui::Context, now: f64, video: bool) {
@@ -878,6 +1039,8 @@ impl Mini {
         // The window's title follows (`App::sync_title`).
         let mut step = Step::Resize;
         self.card = false;
+        // The strip opens without its Up next list, at its usual height.
+        self.up_next = false;
         if to_mini {
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
@@ -896,6 +1059,117 @@ impl Mini {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
+        use objc2_app_kit::{NSView, NSWindowCollectionBehavior as Behavior};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        // Only a mini player kept on top follows every Space; unpinned, it stays on its own.
+        let all_spaces = self.showing() && self.pinned && self.all_spaces;
+        if all_spaces == self.full_spaces.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+        // SAFETY: the frame lends the main window's view on its UI thread.
+        let view = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
+        let Some(window) = view.window() else { return };
+
+        let current = window.collectionBehavior();
+        let assignment = Behavior::CanJoinAllSpaces | Behavior::MoveToActiveSpace;
+        let spaces = if let Some(saved) = self.full_spaces.take() {
+            saved
+        } else {
+            self.full_spaces = Some(current & assignment);
+            Behavior::CanJoinAllSpaces
+        };
+        let next = (current - assignment) | spaces;
+        if next != current {
+            window.setCollectionBehavior(next);
+        }
+    }
+
+    /// While "Show on all desktops" is on, a pinned mini player is a tool window: Windows
+    /// keeps one on every desktop, without a taskbar button.
+    #[cfg(windows)]
+    pub(super) fn sync_spaces(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, HWND_TOPMOST, IsIconic,
+            IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+            SetWindowLongW, SetWindowPos, ShowWindow,
+        };
+
+        let entering = self.on && self.switch.is_none() && self.pinned && self.all_spaces;
+        if !entering && self.full_ex_style.is_none() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else { return };
+        let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
+
+        unsafe {
+            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                return;
+            }
+            // The style the window has now, not the one set last: winit sets all of it again
+            // when it changes the window (shown from the tray, kept on top or not).
+            let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if entering && current & TOOL_WINDOW == 0 {
+                // A window on another desktop is hidden by the shell (it turned into the mini
+                // player as the desktops switched). Made a tool window then, the shell never
+                // shows it again: wait until it's on the desktop in view.
+                let mut cloaked = 0u32;
+                // SAFETY: the app's own window; the attribute is a u32, the size passed.
+                let read = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4);
+                if read.is_ok() && cloaked != 0 {
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                    return;
+                }
+            }
+            let Some(next) = spaces_ex_style(entering, current, &mut self.full_ex_style) else { return };
+
+            // The taskbar and desktops take in the new style when the window is shown again.
+            // Hiding it takes the focus away, so a window that had it gets it back.
+            let focused = GetForegroundWindow() == hwnd;
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+            if entering {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+            } else {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_FRAMECHANGED
+                        | SWP_SHOWWINDOW,
+                );
+            }
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            if focused {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
     /// Once a frame: drive a switch, note the strip's place, keep the size limits right.
     /// `fullscreen`: the app's own full screen, which winit doesn't know of.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
@@ -903,6 +1177,10 @@ impl Mini {
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
             self.limits(ctx, self.on);
+            // Nor through a zoom: the strip is asked for its own size again.
+            if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(clamp_size(p).w, self.strip_h())));
+            }
         }
         if self.restored_max.is_some() && self.switch.is_none() && ctx.input(|i| i.viewport().maximized == Some(false)) {
             self.restored_max = None;
@@ -918,7 +1196,7 @@ impl Mini {
             && !maximized
             && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
         {
-            let p = self.pill_place(p, ctx.pixels_per_point());
+            let p = self.unlifted(ctx, clamp_size(p));
             self.set_place(p);
         }
         // Full screen fills the monitor whatever the zoom: no minimum then.
@@ -951,7 +1229,7 @@ impl Mini {
             Step::Resize => Some(self.resize(ctx, to_mini)),
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
-                let size = target.size_at(ctx.zoom_factor());
+                let size = go_size(target, ctx.zoom_factor(), to_mini);
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                 Step::Settle(Some(size))
             }),
@@ -985,10 +1263,11 @@ impl Mini {
     }
 
     /// Whether a place is (at least partly) on a connected monitor. Test runs live off-screen.
-    fn visible(&self, p: Place, frame: Vec2) -> bool {
+    /// `pad`: the room (points) above what shows in the window, as the pill has.
+    fn visible(&self, p: Place, frame: Vec2, pad: f32) -> bool {
         // Its top middle, where it can be grabbed: a sliver on screen isn't enough.
         let r = p.rect_px(frame);
-        let grip = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0 * p.scale), vec2(r.width().min(120.0 * p.scale), 16.0 * p.scale));
+        let grip = Rect::from_center_size(pos2(r.center().x, r.top() + pad * p.scale * p.zoom + 12.0 * p.scale), vec2(r.width().min(120.0 * p.scale), 16.0 * p.scale));
         std::env::var_os("YTM_BACKGROUND").is_some() || (self.screens.on_a_monitor)(grip)
     }
 
@@ -1074,8 +1353,12 @@ impl Mini {
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
         let now_place = Place::current(ctx);
         let full_frame = frame(ctx);
-        // The pill has no frame of its own, on any system.
-        let frame = if to_mini && pill_now() { Vec2::ZERO } else { full_frame };
+        let hide_frame = cfg!(target_os = "macos") || pill_now();
+        let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
+        #[cfg(target_os = "macos")]
+        if !pill_now() {
+            titlebar::set_mini(to_mini);
+        }
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
             // Hidden first: the frame comes back at once, the size a frame or two later.
@@ -1087,6 +1370,7 @@ impl Mini {
             crate::fullscreen::set_window_shape(None);
         }
         if to_mini {
+            self.up_next_lift = None;
             self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
@@ -1094,7 +1378,7 @@ impl Mini {
                     let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
                     clamp_size(Place { w, h: mini_size().y, ..here })
                 }
-                (Some(p), _) if self.visible(p, frame) => p,
+                (Some(p), _) if self.visible(p, frame, pad()) => p,
                 (_, here) => {
                     let scale = here.map_or(1.0, |h| h.scale);
                     // Not Windows: the bottom right of the full window, where the player bar was.
@@ -1108,14 +1392,14 @@ impl Mini {
             self.go(ctx, target, false, true)
         } else {
             if let Some(p) = now_place {
-                let p = self.pill_place(p, ctx.pixels_per_point());
+                let p = self.unlifted(ctx, clamp_size(p));
                 self.set_place(p);
             }
-            (self.tall, self.lifted, self.grown) = (false, false, false);
+            self.up_next_lift = None;
             set_level(ctx, false);
             // Kept until the window has settled: a save meanwhile still writes it.
             match self.full {
-                Some((p, max)) if self.visible(p, frame) => self.go(ctx, p, max, false),
+                Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
                 // Its monitor is gone: its size, in the middle of the strip's monitor.
                 full => {
                     let zoom = ctx.zoom_factor();
@@ -1150,7 +1434,7 @@ impl Mini {
             // Points mean another size there: wait for the move to land.
             return Step::Rescale(target);
         }
-        let size = target.size_at(ctx.zoom_factor());
+        let size = go_size(target, ctx.zoom_factor(), mini);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
@@ -1166,7 +1450,7 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
-            let ((min, max), h) = (width_limits(), if self.tall { CARD_WINDOW.y } else { mini_size().y });
+            let ((min, max), h) = (width_limits(), self.strip_h());
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
         } else {
@@ -1178,15 +1462,17 @@ impl Mini {
 }
 
 /// The strip: cover, title and artists, rating and playback controls, a seek
-/// line along the bottom, and pin / full window / close at the top right.
+/// line along the bottom, and Up next / pin / full window / close at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
-    let r = ctx.content_rect();
+    let full = ctx.content_rect();
+    // The strip keeps its height; an open Up next list sits below it.
+    let r = Rect::from_min_size(full.min, vec2(full.width(), full.height().min(SIZE.y)));
     // Its background moves the window; a double-click goes back to the full window.
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(r, 0.0, theme::panel(0.18));
+    ui.painter().rect_filled(full, 0.0, theme::panel(0.18));
 
     let track = app.player.current().cloned();
     let pad = 12.0;
@@ -1201,48 +1487,56 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     // The wheel over the cover sets the volume.
     app.volume_wheel.cover(ui, art, false);
 
+    // Leave the title the full row until the window controls appear.
+    let scope = ui.scope_id();
+    // By a key, not the label: the pin's changes, and its focus has to stay.
+    let btn_id = move |key: &str| scope.with(("mini-btn", key));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "up-next"].iter().any(|k| btn_id(k) == f));
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
+    let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
+    let count = if own_close_button() { 4.0 } else { 3.0 };
+
     // Title and artists.
     let x0 = art.right() + 12.0;
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
+    let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
         None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
     };
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), text_w);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), title_w);
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
     text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
 
-    // Top right: pin, full window, close. They show while the pointer is on the strip (or
-    // one of them has the keyboard), over a backdrop, so the title has the whole width.
-    let scope = ui.scope_id();
-    // By a key, not the label: the pin's changes, and its focus has to stay.
-    let btn_id = move |key: &str| scope.with(("mini-btn", key));
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
-    let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if titlebar::custom() { 3.0 } else { 2.0 };
-    let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
-    // Opaque, so the title under it fades out instead of showing through.
-    let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
-    ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    if !cfg!(target_os = "macos") {
+        let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
+        // Opaque, so the title under it fades out instead of showing through.
+        let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
+        ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    }
     let mut bx = r.right() - 6.0;
     let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, on: bool| -> bool {
         let b = Rect::from_min_size(pos2(bx - 28.0, r.top() + 6.0), Vec2::splat(28.0));
         bx -= 30.0;
         let resp = ui.interact(b, btn_id(key), Sense::click());
         let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
         let down = resp.is_pointer_button_down_on();
-        if h > 0.0 {
-            let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
-            ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
-        }
-        let idle = if on { theme::text() } else { theme::text_dim() };
-        let fg = theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h);
+        let fg = if cfg!(target_os = "macos") {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
+            theme::text().gamma_multiply(0.84 + 0.16 * h)
+        } else {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            if h > 0.0 {
+                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
+                ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
+            }
+            let idle = if on { theme::text() } else { theme::text_dim() };
+            theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h)
+        };
         icon_at(ui, b.center(), glyph, if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
         if resp.has_focus() {
             ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
@@ -1251,7 +1545,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         resp.clicked() && (reveal > 0.5 || resp.has_focus())
     };
     // The system's frame has its own close button.
-    if titlebar::custom() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
+    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
         close_window(app, &ctx);
     }
     if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, false) {
@@ -1260,6 +1554,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pinned = app.mini.pinned;
     if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned) {
         app.mini.set_pinned(&ctx, !pinned);
+    }
+    let up_next = app.mini.up_next;
+    if top_btn(ui, icon::LIST_MUSIC, "up-next", crate::tr!("ui-up-next"), false, up_next) {
+        app.mini.set_up_next(&ctx, !up_next);
     }
 
     // One group, centred under the text: like, dislike, previous, play, next, volume.
@@ -1331,7 +1629,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
     if vresp.clicked() {
@@ -1339,6 +1637,65 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     seek_line(app, ui, r, track.as_ref());
+    if app.mini.up_next && full.height() > r.height() {
+        up_next_list(app, ui, Rect::from_min_max(pos2(full.left(), r.bottom()), full.max));
+    }
+}
+
+/// The strip's Up next: the songs after the current one, or the queue from its start when
+/// none is current. A click plays that song.
+fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
+    let start = app.player.queue.index.map_or(0, |i| i + 1);
+    let len = app.player.queue.entries.len();
+    // Another song, or a queue replaced or reshuffled: back to the top, where the next
+    // song shows. Noted while the list is empty too, so what follows starts at the top.
+    let entries = &app.player.queue.entries;
+    let key = up_next_key(app.player.queue.index, len, |i| entries.get(i).map(|e| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        e.track.id.hash(&mut h);
+        h.finish()
+    }));
+    let key_id = ui.scope_id().with("mini-up-next-key");
+    let moved = ui.ctx().data_mut(|d| {
+        let was = d.get_temp::<u64>(key_id);
+        d.insert_temp(key_id, key);
+        was.is_some_and(|was| was != key)
+    });
+    if start >= len {
+        text_at(ui, area.min + vec2(14.0, 12.0), crate::tr!("ui-empty-queue"), theme::regular(12.5), theme::text_dim(), area.width() - 28.0);
+        return;
+    }
+    let mut list = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink(6.0)));
+    list.spacing_mut().item_spacing.y = 0.0;
+    let mut jump = None;
+    let mut scroll = egui::ScrollArea::vertical().id_salt("mini-up-next").auto_shrink(false);
+    if moved {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    // Only the rows in sight are drawn, however long the queue.
+    scroll.show_rows(&mut list, UP_NEXT_ROW, len - start, |ui, rows| {
+        for i in rows.map(|r| r + start) {
+            let t = &app.player.queue.entries[i].track;
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), UP_NEXT_ROW), Sense::click());
+            let resp = named(resp, &super::widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(rect, 6.0, theme::glass(0.08));
+            }
+            let art = Rect::from_min_size(rect.min + Vec2::splat(4.0), Vec2::splat(UP_NEXT_ROW - 8.0));
+            paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
+            let (x, w) = (art.right() + 10.0, rect.right() - art.right() - 16.0);
+            let artists = t.artist_line();
+            text_at(ui, pos2(x, rect.top() + 4.0), &t.title, theme::semibold(12.5), theme::text(), w);
+            text_at(ui, pos2(x, rect.top() + 21.0), &artists, theme::regular(11.5), theme::text_dim(), w);
+            if resp.clicked() {
+                jump = Some(i);
+            }
+        }
+    });
+    if let Some(i) = jump {
+        app.actions.push(Action::QueueJump(i));
+    }
 }
 
 /// What's on the play button, `k` times the strip's size: play, pause or a spinner.
@@ -1359,7 +1716,7 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 /// The pill: cover in a progress ring, title and artists; pointing at it slides out
 /// previous, play, next, the card's button and close. Drag to move, double-click for the
 /// full window. The card grows out of it with more of the song and its controls.
-pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
+pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
     // Escape with the card's menu open closes just the menu.
@@ -1371,36 +1728,15 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     if !card_on && !app.seek_wheel.seeking() {
         app.seek_drag = None;
     }
-    // The card waits for its window: grown, and moved up when it opens upwards.
-    let tall = r.height() >= CARD_WINDOW.y - 1.0;
-    // The card's size until the window has it, also after something else (Windows leaving
-    // a snap) sizes it back down: only closing the card shrinks it.
-    if app.mini.tall && app.mini.switch.is_none() {
-        if tall {
-            app.mini.grown = true;
-        } else {
-            app.mini.limits(&ctx, true);
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(CARD_WINDOW));
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
-    }
-    if card_on && tall && app.mini.up && !app.mini.lifted {
-        app.mini.lift(&ctx, true);
-    }
-    let ready = app.mini.grown && (app.mini.lifted || !app.mini.up);
     // Back from the full window: no card half-shrunk from when it was left.
     if app.mini.shape.is_none() {
-        ctx.animate_bool_with_time(egui::Id::unique("pill-card"), card_on && ready, 0.0);
+        ctx.animate_bool_with_time(egui::Id::unique("pill-card"), card_on, 0.0);
     }
-    let grow = theme::anim_bool(&ctx, "pill-card", card_on && ready, 0.3).clamp(0.0, 1.0);
-    // Shut: the window back to the pill's size.
-    if !card_on && app.mini.tall && grow <= 0.0 {
-        app.mini.shrink(&ctx);
-    }
-    let low = app.mini.lifted;
+    let grow = theme::anim_bool(&ctx, "pill-card", card_on, 0.3).clamp(0.0, 1.0);
+    let alignment = swipe::pill_alignment(&ctx, frame);
     let width_id = egui::Id::unique("pill-width");
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low).contains(p));
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, alignment).contains(p));
     // The keyboard opens it too, or Tab would land on buttons nobody can see.
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
@@ -1418,7 +1754,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
     let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, low), card_rect(r));
+    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -1441,7 +1777,14 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     if named(drag, &name).double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(rect, radius, super::shell::base_color(app));
+    // See-through as far as the pill's opacity has it; the text, covers and buttons stay
+    // solid. A card with its cover behind is solid, turning so in the first half of its
+    // opening, before the cover comes in: the cover's layers made see-through one by one
+    // would add up to more than that opacity, and while a new song's cover loads there's
+    // nothing in it.
+    let see_through = app.mini.pill_opacity / 100.0;
+    let solid = if app.mini.cover_bg && app.mini.cover_opacity > 0.0 && app.player.current().is_some() { egui::lerp(see_through..=1.0, (grow * 2.0).min(1.0)) } else { see_through };
+    ui.painter().rect_filled(rect, radius, super::shell::base_color(app).gamma_multiply(solid));
     // The cover, full-bleed under everything the card draws: cropped to fill, dimmed the
     // theme's way so the normal lyrics and controls keep their colours over it. The blur
     // index blends the sharp cover with the app's blurred cover art.
@@ -1487,7 +1830,8 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+    let px = 1.0 / ctx.pixels_per_point();
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1608,7 +1952,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let enabled = track.is_some();
     let right = rect.right();
     // Which way it'll open from here, while the window is the pill's.
-    let up = if app.mini.tall { app.mini.up } else { app.mini.opens_up(&ctx) };
+    let up = if app.mini.card { app.mini.up } else { app.mini.opens_up(&ctx) };
     let mut buttons = vec![(113.0 + shift + extra, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (47.0 + shift + extra, icon::SKIP_FORWARD, "next", crate::tr!("ui-next")), (21.0, icon::X, "close", crate::tr!("ui-close"))];
     if CARD {
         let (glyph, name) = if in_card { (icon::CHEVRON_UP, crate::tr!("player-less")) } else if up { (icon::CHEVRON_UP, crate::tr!("player-more")) } else { (icon::CHEVRON_DOWN, crate::tr!("player-more")) };
@@ -1723,6 +2067,9 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
+    // The pill has room for one row: with romanization on, it is sung in place of the
+    // line (#769).
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1730,6 +2077,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         lyrics.provider.key().hash(&mut h);
         "lucid".hash(&mut h);
         13.0_f32.to_bits().hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
     if app.mini.pill_lyric_key != key || app.mini.pill_lyric_lines.is_none() {
@@ -1738,7 +2086,8 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_h = 0.0;
         // Keep the songwriters and Unison credit: the renderer appends them after the
         // last line, and the lyrics must carry their attribution here too.
-        app.mini.pill_lyric_lines = Some(lyrics.clone());
+        let (lines, flags) = romanized(lyrics, &roman);
+        (app.mini.pill_lyric_lines, app.mini.pill_lyric_romanized) = (Some(lines), flags);
     }
     let full = app.mini.pill_lyric_lines.as_ref().expect("the pill's lyrics were cached above");
     let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
@@ -1752,6 +2101,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         key,
         roman: Vec::new(),
         trans: Vec::new(),
+        romanized: &app.mini.pill_lyric_romanized,
         t,
         playing,
         now,
@@ -1789,6 +2139,54 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     app.mini.pill_lyric_live = true;
 }
 
+/// The lyrics with each line's romanization sung in its place: its own timing when it
+/// has one, else its words spread over the line's time (a line sung word by word) or
+/// swept across the line. With it, which lines were swapped, to keep those in the app
+/// font rather than the lyrics font.
+fn romanized(lyrics: &crate::lyrics::Lyrics, roman: &[Option<super::karaoke::Roman<'_>>]) -> (crate::lyrics::Lyrics, Vec<bool>) {
+    let mut out = lyrics.clone();
+    let mut swapped = vec![false; out.lines.len()];
+    for ((line, r), swapped) in out.lines.iter_mut().zip(roman).zip(&mut swapped) {
+        match r {
+            Some(super::karaoke::Roman::Timed(parts, text)) => (line.text, line.parts) = ((*text).to_owned(), parts.to_vec()),
+            // A blank romanization keeps the lyric it would replace.
+            Some(super::karaoke::Roman::Text(text)) if !text.trim().is_empty() => {
+                // Word by word, a romanization that wraps rolls the pill on to its next
+                // row only once the first is sung.
+                let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
+                (line.text, line.parts) = ((*text).to_owned(), parts);
+            }
+            Some(super::karaoke::Roman::Text(_)) | None => continue,
+        }
+        *swapped = true;
+    }
+    (out, swapped)
+}
+
+/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
+/// time: they go with the word before them (or, at the start, the first word).
+fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
+    let mut words: Vec<String> = Vec::new();
+    for w in text.split_inclusive(char::is_whitespace) {
+        match words.last_mut() {
+            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
+            _ => words.push(w.to_owned()),
+        }
+    }
+    let weight = |w: &str| w.trim().chars().count() as i64;
+    let total: i64 = words.iter().map(|w| weight(w)).sum();
+    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
+    let mut done = 0;
+    words
+        .into_iter()
+        .map(|w| {
+            let from = at(done);
+            done += weight(&w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
+        })
+        .collect()
+}
+
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
 /// it), drawn by the same renderer Now playing uses so its word-by-word sweep is kept.
 fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
@@ -1808,6 +2206,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
+    // The card shows romanization under the line, as Now playing does (#769).
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1817,6 +2217,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
     if app.mini.lyric_key != key || app.mini.lyric_lines.is_none() {
@@ -1848,8 +2249,9 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
-        roman: Vec::new(),
+        roman,
         trans: Vec::new(),
+        romanized: &[],
         t,
         playing,
         now,
@@ -2039,7 +2441,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            let vol = (app.audio.volume() + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0);
+            let vol = (app.audio.volume() + scroll * app.volume_per_px()).clamp(0.0, 1.0);
             app.audio.set_volume(vol);
             app.mini.volume_at = now + theme::secs(1.2);
         }
@@ -2275,7 +2677,7 @@ fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query:
             let crate::model::Target::Playlist(id) = &card.target else { continue };
             // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
             if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
-                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask);
+                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
                 added = true;
             }
         }
@@ -2462,7 +2864,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         x -= 36.0;
         live(&resp)
     };
-    if titlebar::custom() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
+    if own_close_button() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
         close_window(app, &ctx);
     }
     if corner(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M")) {
@@ -2476,6 +2878,10 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(r));
     faded.multiply_opacity(reveal);
     seek_line(app, &mut faded, r, track.as_ref());
+}
+
+fn own_close_button() -> bool {
+    cfg!(target_os = "macos") || titlebar::custom()
 }
 
 /// What the mini player's × does.
@@ -2540,6 +2946,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pill_sings_the_romanization_in_place_of_the_line() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let part = |start, text: &str| Part { start, dur: 400, text: text.to_owned(), bg: false };
+        let lines = vec![
+            // Shipped with its own timing.
+            Line { start: 0, dur: 800, text: "君に".into(), parts: vec![part(0, "君"), part(400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(0, "kimi "), part(400, "ni")], ..Default::default() },
+            // Only the translation service's, untimed.
+            Line { start: 1000, dur: 800, text: "会いたい".into(), parts: vec![part(1000, "会い"), part(1400, "たい")], ..Default::default() },
+            Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![], lines_hash: 0 };
+        let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
+        let (out, swapped) = romanized(&lyrics, &roman);
+        // Those lines keep the app font, not the lyrics font.
+        assert_eq!(swapped, [true, true, false]);
+        assert_eq!(out.lines[0].text, "kimi ni");
+        assert_eq!(out.lines[0].parts, lyrics.lines[0].timed_roman);
+        assert_eq!(out.lines[1].text, "ai tai");
+        // An untimed romanization's words share the line's time by their length.
+        let spread = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(out.lines[1].parts, vec![spread(1000, 320, "ai "), spread(1320, 480, "tai")]);
+        assert_eq!(out.lines[2], lyrics.lines[2]);
+        // Switched off, the pill sings the lyrics as they are.
+        let (roman, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
+        let (out, swapped) = romanized(&lyrics, &roman);
+        assert_eq!(out.lines, lyrics.lines);
+        assert_eq!(swapped, [false, false, false]);
+    }
+
+    #[test]
+    fn spread_romanization_spaces_take_no_singing_time() {
+        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
+    }
+
+    #[test]
     fn picture_in_picture_takes_the_videos_shape_within_its_limits() {
         let wide = 16.0 / 9.0;
         // A 4:3 video in the first 16:9 window: the width stays.
@@ -2584,20 +3028,29 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_grows_from_the_windows_right_edge() {
+    fn the_pill_keeps_its_screen_edge_through_hover_expansion() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
-        let shape = |w: f32| region(pill_rect(win, w, false), PILL_HEIGHT / 2.0, ppp);
-        let (rest, open) = (shape(PILL_REST), shape(PILL_OPEN));
-        assert_eq!(rest.2, open.2);
-        assert!(open.0 < rest.0);
-        // The open pill fills its window.
-        assert_eq!(open, (0, 0, (PILL_WINDOW.x * ppp).ceil() as i32, (PILL_WINDOW.y * ppp).ceil() as i32, 87));
-        // The card fills its window; the pill sits at either end of it.
-        let tall = Rect::from_min_size(Pos2::ZERO, CARD_WINDOW);
-        let c = region(card_rect(tall), CARD_RADIUS, ppp);
-        assert_eq!(c, (0, 0, (CARD_WINDOW.x * ppp).ceil() as i32, (CARD_WINDOW.y * ppp).ceil() as i32, c.4));
-        let (top, low) = (pill_rect(tall, PILL_OPEN, false), pill_rect(tall, PILL_OPEN, true));
-        assert_eq!(low.top() - top.top(), CARD_TRAVEL);
+        let shape = |width, alignment| region(pill_rect(win, width, alignment), PILL_HEIGHT / 2.0, ppp);
+        let open = shape(PILL_OPEN, 0.0);
+        assert_eq!(shape(PILL_OPEN, 1.0), open);
+        for width in [PILL_REST, (PILL_REST + PILL_OPEN) / 2.0] {
+            let left = shape(width, 0.0);
+            let right = shape(width, 1.0);
+            assert_eq!(left.0, open.0);
+            assert!(left.2 < open.2);
+            assert_eq!(right.2, open.2);
+            assert!(right.0 > open.0);
+        }
+        assert_eq!(open, (0, (PILL_PAD * ppp).floor() as i32, (PILL_WINDOW.x * ppp).ceil() as i32, ((PILL_PAD + PILL_HEIGHT + 2.0) * ppp).ceil() as i32, 87));
+        // The pill is in the middle of its window, and the card reaches from it to either
+        // end: the window is the same for both.
+        let pill = pill_rect(win, PILL_OPEN, 1.0);
+        assert_eq!(pill.top() - win.top(), win.bottom() - pill.bottom());
+        let (up, down) = (card_rect(win, true), card_rect(win, false));
+        assert_eq!((up.top(), down.top()), (win.top() + 1.0, pill.top()));
+        if CARD {
+            assert_eq!((up.bottom(), down.top(), down.bottom()), (pill.bottom(), pill.top(), win.bottom() - 1.0));
+        }
     }
 
     #[test]
@@ -2644,6 +3097,201 @@ mod tests {
         assert_eq!(clamp_size(Place { w: 10.0, ..p }).w, MIN_W);
     }
 
+    /// The Up next list grows the strip's window and its limits, and switching modes
+    /// closes it, so the strip opens at its usual height next time.
+    #[test]
+    fn up_next_grows_the_strip_and_switching_modes_closes_it() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        let heights = |mini: &mut Mini, on: bool| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| mini.set_up_next(ui.ctx(), on));
+            out.textures_delta.clear();
+            out.viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .filter_map(|c| match c {
+                    ViewportCommand::MinInnerSize(s) | ViewportCommand::MaxInnerSize(s) | ViewportCommand::InnerSize(s) => Some(s.y),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heights(&mut mini, true), [SIZE.y + UP_NEXT_H; 3]);
+        assert_eq!(heights(&mut mini, false), [SIZE.y; 3]);
+        mini.set_up_next(&ctx, true);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| mini.toggle(ui.ctx(), 0.0, false));
+        assert!(!mini.up_next);
+    }
+
+    /// A frame's input with the window at `outer` (points, the scale 1) and its inside
+    /// `inner` big.
+    fn at(outer: Rect, inner: Vec2) -> egui::RawInput {
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, inner)), ..Default::default() };
+        let info = egui::ViewportInfo {
+            outer_rect: Some(outer),
+            inner_rect: Some(Rect::from_min_size(outer.min, inner)),
+            native_pixels_per_point: Some(1.0),
+            ..Default::default()
+        };
+        raw.viewports.insert(egui::ViewportId::ROOT, info);
+        raw
+    }
+
+    fn moves(out: &egui::FullOutput) -> Vec<Pos2> {
+        out.viewport_output
+            .values()
+            .flat_map(|v| &v.commands)
+            .filter_map(|c| match c {
+                ViewportCommand::OuterPosition(p) => Some(*p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn up_next_moves_up_only_as_far_as_the_list_needs() {
+        let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        // In the corner, 16 above the taskbar: up by the list's height less those 16.
+        let corner = Rect::from_min_size(pos2(1504.0, 912.0), SIZE);
+        assert_eq!(lift_for(corner, UP_NEXT_H, area), UP_NEXT_H - 16.0);
+        // With room below: not at all.
+        assert_eq!(lift_for(corner.translate(vec2(0.0, -500.0)), UP_NEXT_H, area), 0.0);
+        // On a short screen: never past its top.
+        let short = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 300.0));
+        assert_eq!(lift_for(Rect::from_min_size(pos2(0.0, 150.0), SIZE), UP_NEXT_H, short), 150.0);
+        // Already partly under the taskbar (moved there by hand): back above it.
+        assert_eq!(lift_for(corner.translate(vec2(0.0, 40.0)), UP_NEXT_H, area), UP_NEXT_H + 24.0);
+    }
+
+    /// Opened by the taskbar, the list moves the window up; closing it moves it back down,
+    /// unless it was moved meanwhile, and the place kept is the one from before.
+    #[test]
+    fn up_next_by_the_taskbar_moves_back_unless_dragged() {
+        let ctx = egui::Context::default();
+        let corner = Rect::from_min_size(pos2(1504.0, 912.0), SIZE);
+        let lift = UP_NEXT_H - 16.0;
+        let lifted = corner.translate(vec2(0.0, -lift));
+        let open = |mini: &mut Mini, outer: Rect, on: bool| {
+            let inner = outer.size();
+            let mut out = ctx.run_ui(at(outer, inner), |ui| mini.set_up_next(ui.ctx(), on));
+            out.textures_delta.clear();
+            moves(&out)
+        };
+        let mut mini = Mini::load(|_: &str| None);
+        mini.work_area = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0)));
+        assert_eq!(open(&mut mini, corner, true), [lifted.min]);
+        assert_eq!(mini.up_next_lift, Some((lift, lifted.min)));
+        // Saved meanwhile, it's the place from before the list opened.
+        let grown = Rect::from_min_size(lifted.min, SIZE + vec2(0.0, UP_NEXT_H));
+        let _ = ctx.run_ui(at(grown, grown.size()), |ui| {
+            let p = Place { x: lifted.min.x, y: lifted.min.y, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
+            assert_eq!(mini.unlifted(ui.ctx(), p).y, corner.min.y);
+        });
+        assert_eq!(open(&mut mini, grown, false), [corner.min]);
+        assert_eq!(mini.up_next_lift, None);
+
+        // Dragged while open: it stays where it was put, and that's its place.
+        assert_eq!(open(&mut mini, corner, true), [lifted.min]);
+        let dragged = Rect::from_min_size(pos2(800.0, 400.0), grown.size());
+        let _ = ctx.run_ui(at(dragged, dragged.size()), |ui| {
+            let p = Place { x: 800.0, y: 400.0, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
+            assert_eq!(mini.unlifted(ui.ctx(), p), p);
+        });
+        assert_eq!(open(&mut mini, dragged, false), []);
+        assert_eq!(mini.up_next_lift, None);
+
+        // With room below, it never moves.
+        let high = corner.translate(vec2(0.0, -500.0));
+        assert_eq!(open(&mut mini, high, true), []);
+        assert_eq!(open(&mut mini, Rect::from_min_size(high.min, grown.size()), false), []);
+    }
+
+    /// A zoom (or another monitor's scale) asks for the strip's size again: with the list
+    /// while it's open. Its saved place keeps the strip's own height all the same.
+    #[test]
+    fn a_zoom_keeps_the_open_list_and_its_height_is_never_saved() {
+        struct Store(std::collections::HashMap<String, String>);
+        impl eframe::Storage for Store {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.to_owned(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        let tall = SIZE.y + UP_NEXT_H;
+        (mini.on, mini.up_next) = (true, true);
+        mini.place = Some(Place { x: 100.0, y: 100.0, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 });
+        // Its limits were last sent at another scale.
+        mini.limits_scale = Some(2.0);
+        let outer = Rect::from_min_size(pos2(100.0, 100.0), vec2(SIZE.x, tall));
+        let mut out = ctx.run_ui(at(outer, outer.size()), |ui| mini.tick(ui.ctx(), 0.0, false));
+        out.textures_delta.clear();
+        let heights: Vec<f32> = out
+            .viewport_output
+            .values()
+            .flat_map(|v| &v.commands)
+            .filter_map(|c| match c {
+                ViewportCommand::MinInnerSize(s) | ViewportCommand::MaxInnerSize(s) | ViewportCommand::InnerSize(s) => Some(s.y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heights, [tall; 3]);
+        assert_eq!(mini.place.map(|p| p.h), Some(SIZE.y));
+        let mut store = Store(Default::default());
+        mini.save(&mut store);
+        let saved: Place = serde_json::from_str(&store.0["mini_window"]).unwrap();
+        assert_eq!(saved.h, SIZE.y);
+        // Closed, the strip's own height again.
+        assert_eq!(mini.strip_h(), tall);
+        mini.up_next = false;
+        assert_eq!(mini.strip_h(), SIZE.y);
+    }
+
+    /// The list starts at the top again for another song, and for a queue replaced or
+    /// reshuffled with the same song playing, the empty list's state included.
+    #[test]
+    fn up_next_scrolls_back_up_when_the_queue_changes() {
+        let key = |index: Option<usize>, ids: &[u64]| up_next_key(index, ids.len(), |i| ids.get(i).copied());
+        let queue = [1, 2, 3, 4, 5];
+        assert_eq!(key(Some(1), &queue), key(Some(1), &queue));
+        // The next song.
+        assert_ne!(key(Some(1), &queue), key(Some(2), &queue));
+        // Reshuffled, the same song playing at the same place.
+        assert_ne!(key(Some(1), &queue), key(Some(1), &[1, 2, 5, 3, 4]));
+        // Replaced by another queue as long, the same song at the same place.
+        assert_ne!(key(Some(1), &queue), key(Some(1), &[9, 2, 8, 7, 6]));
+        // Songs added at the end.
+        assert_ne!(key(Some(1), &queue), key(Some(1), &[1, 2, 3, 4, 5, 6]));
+        // On the last song the list is empty, and a song joining after it still counts.
+        assert_ne!(key(Some(4), &queue), key(Some(4), &[1, 2, 3, 4, 5, 6]));
+        // Two songs in the middle swapped: first, next and last stay the same.
+        assert_ne!(key(Some(0), &[1, 2, 3, 4, 5, 6]), key(Some(0), &[1, 2, 4, 3, 5, 6]));
+        // One song in the middle replaced by another.
+        assert_ne!(key(Some(0), &[1, 2, 3, 4, 5, 6]), key(Some(0), &[1, 2, 3, 9, 5, 6]));
+        // Songs already played don't count.
+        assert_eq!(key(Some(2), &[1, 2, 3, 4, 5]), key(Some(2), &[2, 1, 3, 4, 5]));
+        assert_ne!(key(None, &[]), key(None, &[1]));
+    }
+
+    #[test]
+    fn a_strip_saved_at_another_zoom_keeps_its_height() {
+        // Saved at 100% (with a short height, as one could be), opened at 125%: the same
+        // size in points, so it doesn't creep over zoom round trips, and its own height.
+        let p = Place { x: 0.0, y: 0.0, w: 500.0, h: 89.6, scale: 1.0, zoom: 1.0 };
+        assert_eq!(go_size(p, 1.25, true), vec2(500.0, SIZE.y));
+        assert_eq!(go_size(Place { zoom: 1.25, ..p }, 1.0, true), vec2(500.0, SIZE.y));
+        // And in its width limits.
+        assert_eq!(go_size(Place { w: 10.0, ..p }, 1.25, true), vec2(MIN_W, SIZE.y));
+        // The full window keeps its size in pixels.
+        assert_eq!(go_size(Place { w: 1250.0, h: 1000.0, ..p }, 1.25, false), vec2(1000.0, 800.0));
+    }
+
     #[test]
     fn full_window_is_saved_in_eframes_format() {
         let p = Place { x: 814.0, y: -183.0, w: 1200.0, h: 812.0, scale: 1.0, zoom: 1.0 };
@@ -2674,16 +3322,50 @@ mod tests {
         // background starts slightly blurred and mostly visible.
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            assert!(m.all_spaces);
+            assert!(!Mini::load(|k| (k == "mini_all_spaces").then(|| "0".to_owned())).all_spaces);
+        }
+        // Two-finger scrolling over it changes the volume unless swiping is turned on.
+        assert!(!m.swipe_to_corner);
+        assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
+        // The pill is solid unless made see-through, and never so far that it's gone.
+        assert_eq!(m.pill_opacity, 100.0);
+        assert_eq!(Mini::load(|k| (k == "mini_pill_opacity").then(|| "2".to_owned())).pill_opacity, 10.0);
+        assert_eq!(Mini::load(|k| (k == "mini_pill_opacity").then(|| "NaN".to_owned())).pill_opacity, 100.0);
         let m = Mini::load(|k| {
             (k == "mini_lyrics_autohide" || k == "mini_cover_bg" || k == "mini_pill_extended").then(|| "1".to_owned()).or_else(|| match k {
                 "mini_cover_blur" => Some("6".to_owned()),
                 "mini_cover_opacity" => Some("45".to_owned()),
+                "mini_pill_opacity" => Some("60".to_owned()),
                 _ => None,
             })
         });
         assert!(m.lyrics_autohide && m.cover_bg && m.pill_extended);
-        assert_eq!((m.cover_blur, m.cover_opacity), (6.0, 45.0));
+        assert_eq!((m.cover_blur, m.cover_opacity, m.pill_opacity), (6.0, 45.0, 60.0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_every_desktop_the_window_stays_a_tool_window_until_turned_back() {
+        const TOPMOST: i32 = 0x8;
+        let own = APP_WINDOW | TOPMOST;
+        let tool = TOOL_WINDOW | TOPMOST;
+        let mut saved = None;
+        assert_eq!(spaces_ex_style(true, own, &mut saved), Some(tool));
+        assert_eq!(spaces_ex_style(true, tool, &mut saved), None);
+        // winit set its own style again (shown from the tray): it's a tool window again,
+        // and the bits kept are still the window's own.
+        assert_eq!(spaces_ex_style(true, own, &mut saved), Some(tool));
+        assert_eq!(saved, Some(APP_WINDOW));
+        assert_eq!(spaces_ex_style(false, tool, &mut saved), Some(own));
+        assert_eq!((saved, spaces_ex_style(false, own, &mut saved)), (None, None));
+        // Turned off after winit already set its own style: nothing to put back.
+        spaces_ex_style(true, own, &mut saved);
+        assert_eq!(spaces_ex_style(false, own, &mut saved), None);
+        assert_eq!(saved, None);
     }
 
     #[test]

@@ -111,6 +111,10 @@ pub enum Effect {
     PlayContinues { from: u64, to: u64 },
     /// A song that ran out inside its A-B loop went back to the loop's start.
     LoopedBack,
+    /// The queue has got to this song (its id) in the order it was started in: not one
+    /// that joined after (autoplay's, or one played next), nor shuffled, nor in a jam's
+    /// shared queue. A playlist the queue was started from goes on from here with Resume.
+    ListPlace(String),
 }
 
 pub struct Player {
@@ -250,6 +254,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// The list the queue was started from (see `QueueList`): the interface keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    list: Option<queue::QueueList>,
 }
 
 /// When the sleep timer pauses: at a moment (the audio thread pauses then, see

@@ -9,6 +9,7 @@ fn main() {
     let root = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     generated::theme_covers(&root);
     generated::theme_presets(&root);
+    generated::locales(&root);
     generated::lastfm_key();
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
     // older macOS, which it checks before tapping.

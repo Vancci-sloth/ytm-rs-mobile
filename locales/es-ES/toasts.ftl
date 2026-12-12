@@ -6,8 +6,9 @@ likes-removed = { $count ->
    *[other] Se quitaron { $count } me gusta
 }
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = No se pudo reproducir en { $name }: { $reason }
 airplay-unreachable = no se pudo alcanzar
 airplay-busy = está ocupado reproduciendo desde otro dispositivo
@@ -60,6 +61,8 @@ recognize-play = Reproducir
 recognize-playlist = Añadir a playlist
 recognize-cancel = Cancelar
 recognize-dismiss = Cerrar
+toast-lyrics-saved = Letra guardada
+toast-lyrics-reset-failed = No se pudo restablecer la letra
 recognize-waiting-line-phone = Reproduce la canción cerca de tu teléfono
 recognize-unsupported-phone = Este teléfono no puede grabar sonido
 recognize-no-microphone = No se pudo usar el micrófono. Puede que otra aplicación esté grabando.

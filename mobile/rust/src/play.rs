@@ -222,7 +222,7 @@ impl Play {
             player: Mutex::new(player),
             jam: Mutex::new(Session::named(crate::settings::get("jam_name").unwrap_or_default())),
             // MediaSession's controllers count the position on while playing, as Windows does.
-            media: Mutex::new(MediaSide { sync: MediaSync::new(true), told: None }),
+            media: Mutex::new(MediaSide { sync: MediaSync::new(), told: None }),
             backend,
             audio,
             file,
@@ -501,6 +501,14 @@ impl Play {
                 self.with_room(|p, s| p.jam_set_order(s, order));
             }
             "JamShuffleOnce" => self.with_room(Player::jam_shuffle_once),
+            // The host's cap on songs each guest has waiting: a number, or null for none.
+            "JamGuestWaiting" => {
+                let cap = match v.get("songs").and_then(Value::as_u64) {
+                    Some(n) => crate::jam::GuestCap::songs(u32::try_from(n).unwrap_or(u32::MAX)),
+                    None => crate::jam::GuestCap::UNLIMITED,
+                };
+                self.with_room(|_, s| s.guest_waiting = cap);
+            }
             // The app put the room's link or code on the clipboard.
             "JamCopied" => toast(if v.get("link").and_then(Value::as_bool).unwrap_or(false) { crate::tr!("status-link-copied") } else { crate::tr!("jam-code-copied") }.into()),
             other => anyhow::bail!("unknown player command {other}"),
@@ -566,7 +574,7 @@ impl Play {
                 self.with(|p| p.on_play_error(generation, msg, offer_backup_at, logged_in));
             }
             Resp::ServerQueue(q) => self.with(|p| p.adopt_server_queue(q)),
-            Resp::Lyrics { video_id, lyrics } => {
+            Resp::Lyrics { video_id, lyrics, .. } => {
                 if self.player.lock().unwrap().playing_id() == Some(video_id.as_str()) {
                     let shown = self.lyric_prefs.lock().unwrap().choose(&video_id, &lyrics);
                     log::info!("lyrics: showing {}", shown.map_or("nothing", |p| p.key()));
@@ -576,7 +584,7 @@ impl Play {
                     self.with(|_| ());
                 }
             }
-            Resp::LyricsExtras { video_id, source, target, extras } => {
+            Resp::LyricsExtras { video_id, source, target, extras, .. } => {
                 if self.player.lock().unwrap().playing_id() == Some(video_id.as_str()) {
                     self.sung.lock().unwrap().extras = Some(Arc::new((video_id, source, target, extras)));
                 }
@@ -612,7 +620,7 @@ impl Play {
             let mut s = self.sung.lock().unwrap();
             *s = Sung { revision: s.revision + 1, ..Sung::default() };
         }
-        self.backend.request(Req::Lyrics(playing.clone()));
+        self.backend.request(Req::Lyrics { track: playing.clone(), edit: 0 });
         // SponsorBlock's segments are timed to what plays too.
         self.refresh_segments();
     }
@@ -653,7 +661,7 @@ impl Play {
         let Some(sung) = s.lyrics.clone() else { return };
         let (id, set) = &*sung;
         let Some(l) = prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(show_roman(), show_trans(), &prefs.target, id, l) else { return };
+        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(show_roman(), show_trans(), &prefs.target, id, l, 0) else { return };
         if s.asked.as_ref() == Some(&want) {
             return;
         }
@@ -680,7 +688,7 @@ impl Play {
             p.playing_as().or_else(|| p.current()).cloned()
         };
         if let Some(t) = track {
-            self.backend.request(Req::Lyrics(t));
+            self.backend.request(Req::Lyrics { track: t, edit: 0 });
         }
     }
 
@@ -923,6 +931,8 @@ fn jam_json(s: &Session) -> Value {
         "status": status,
         "control": s.control,
         "queue": s.queue,
+        // Songs each guest may have waiting; null: no limit.
+        "guestWaiting": s.guest_waiting.limit(),
         "order": if s.order == Order::ByListener { "listener" } else { "added" },
         "members": members,
         "people": crate::tr!("jam-listening-count", count = s.members.len()),
@@ -1046,6 +1056,7 @@ fn effect_json(e: Effect) -> Option<String> {
         | Effect::DropPendingPlay
         | Effect::ForgetQueueSource
         | Effect::DropSeekDrag
+        | Effect::ListPlace(_)
         | Effect::LoopedBack => return None,
     };
     Some(v.to_string())

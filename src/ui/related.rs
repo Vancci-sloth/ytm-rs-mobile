@@ -87,7 +87,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
         Load::Ready => {
-            let rows = Rows::new(app, now);
+            let rows = Rows::new(app, now).without_replay();
             let mut picked = None;
             egui::ScrollArea::vertical().id_salt(("np-related", &video)).auto_shrink(false).show(ui, |ui| {
                 for (i, s) in app.related.shelves.iter().enumerate() {
@@ -149,6 +149,7 @@ mod tests {
             own: false,
             look: Default::default(),
             more: None,
+            speed_dial: false,
             kind: ShelfKind::Cards(Vec::new()),
         }
     }

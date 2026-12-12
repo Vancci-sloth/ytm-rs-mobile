@@ -145,6 +145,16 @@ impl App {
                     self.apply(action);
                 }
             }
+            Cmd::Dislike(v) => {
+                let Some(track) = self.player.playing_track().cloned() else { return };
+                let disliked = self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike);
+                let want = v.unwrap_or(!disliked);
+                if want && !disliked {
+                    self.apply(Action::Dislike(track));
+                } else if !want && disliked {
+                    self.apply(Action::RemoveDislike(track.id));
+                }
+            }
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => {
                 self.player.queue.repeat = match mode {
@@ -153,6 +163,22 @@ impl App {
                     Some(RepeatMode::One) => Repeat::One,
                     None => self.player.queue.repeat.next(),
                 };
+            }
+            Cmd::Jump { index, id } => {
+                let guest = self.jam.guest();
+                match remote_jump(&self.player.queue.entries, self.player.queue.index, index, id.as_deref(), guest) {
+                    Some(i) => self.apply(Action::QueueJump(i)),
+                    None if guest => log::info!("remote: jump ignored, a jam guest can't jump from a remote"),
+                    None => {}
+                }
+            }
+            Cmd::Seek(at) => {
+                // As the seek bar's: to the host in a jam, kept within the song (its listed
+                // length while it loads), and dropped while no length is known.
+                let len = self.seek_length();
+                if len > 0.0 {
+                    self.apply(Action::Seek(at.as_secs_f32().min(len)));
+                }
             }
         }
     }
@@ -226,6 +252,14 @@ impl App {
                 self.forgets_pending = self.forgets_pending.saturating_sub(1);
                 if self.forgets_pending == 0 {
                     self.suggest_due = Some(now);
+                }
+            }
+            Resp::SpeedDialChanged { pinned } => {
+                self.toast(if pinned { crate::tr!("status-speed-dial-pinned") } else { crate::tr!("status-speed-dial-unpinned") });
+                // The shelf is YouTube Music's to fill: ask for it again so a pinned item
+                // shows where it now belongs, and one unpinned that isn't played anymore goes.
+                if self.page == Page::Home && !self.home_mood {
+                    self.request_home(None);
                 }
             }
             Resp::Suggest { query, round, terms, mut hits } => {
@@ -311,13 +345,21 @@ impl App {
                 self.loading = false;
             }
             Resp::UploadDeleted(t) => {
-                self.uploads = Some(t);
+                self.set_uploads(t);
                 self.toast(crate::tr!("status-upload-deleted"));
             }
             Resp::Uploads(t) => {
-                self.uploads = Some(t);
+                self.set_uploads(t);
                 if self.page == Page::Library(LibTab::Uploads) {
                     self.loading = false;
+                }
+            }
+            Resp::PlaylistExported { title, path } => {
+                log::info!("exported to {}", path.display());
+                let msg = crate::tr!("status-playlist-exported", title = title.as_str());
+                match path.parent() {
+                    Some(dir) => self.toast_folder(msg, dir.to_owned()),
+                    None => self.toast(msg),
                 }
             }
             Resp::Downloaded { title, path } => {
@@ -334,20 +376,13 @@ impl App {
                     self.toast(crate::tr!("status-deleted", title = title.as_str()));
                 }
                 self.all_downloaded.clear();
-                if let Some(list) = &mut self.downloads
-                    && let Some(i) = list.iter().position(|t| t.id == id)
-                {
-                    list.remove(i);
-                    if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
-                        // Its row goes, so the picks below it move up a row with their songs.
-                        let shift = |r: usize| match r {
-                            r if r == i => None,
-                            r if r > i => Some(r - 1),
-                            r => Some(r),
-                        };
-                        self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
-                        self.selection.anchor = self.selection.anchor.and_then(shift);
-                    }
+                self.drop_download_row(&id);
+            }
+            Resp::KeptDeleted(ids) => {
+                self.toast(crate::tr!("status-kept-cleaned-up", count = ids.len()));
+                self.all_downloaded.clear();
+                for id in &ids {
+                    self.drop_download_row(id);
                 }
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
@@ -365,8 +400,11 @@ impl App {
                     _ => crate::tr!("status-upload-partial", count = done, details = failed.join(", ")),
                 });
             }
-            Resp::Lyrics { video_id, lyrics } => {
-                if self.player.playing_id() == Some(video_id.as_str()) {
+            Resp::Lyrics { video_id, lyrics, custom, edit } => {
+                self.lyrics_ask.got(&video_id);
+                // A look already on its way when custom lyrics were saved or reset comes
+                // back from before: it must not replace what the user picked or reset.
+                if self.player.playing_id() == Some(video_id.as_str()) && self.lyric_edits.current(&video_id, edit) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -379,7 +417,35 @@ impl App {
                         missing.join(", ")
                     );
                     self.lyrics = Some((video_id, lyrics));
+                    self.lyrics_custom = custom;
                 }
+            }
+            Resp::ManualLyricsSearch { video_id, generation, results } => {
+                if let Some(Dialog::ManualLyrics(d)) = &mut self.dialog
+                    && d.video_id == video_id
+                    && d.generation == generation
+                {
+                    d.searching = false;
+                    d.results = Some(results);
+                }
+            }
+            Resp::CustomLyricsSaved { video_id, lyrics, edit } => {
+                // A reset or save made after this one stands.
+                if !self.lyric_edits.current(&video_id, edit) {
+                    return;
+                }
+                if self.player.playing_id() == Some(video_id.as_str()) {
+                    self.lyrics = Some((video_id, lyrics));
+                    self.lyrics_custom = true;
+                    self.lyrics_extras = None;
+                    // The picked lyrics may share a source key with what was shown before,
+                    // so the ask has to be forgotten for them to be asked for again, and an
+                    // answer still on its way for the old ones must not land on these.
+                    self.extras_asked = None;
+                    self.lyrics_extras_gen += 1;
+                    self.lyric_view.reset();
+                }
+                self.toast(crate::tr!("toast-lyrics-saved"));
             }
             Resp::UnisonCredit { video_id, credits } => {
                 if let Some((id, set)) = &mut self.lyrics
@@ -405,8 +471,10 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::LyricsExtras { video_id, source, target, extras } => {
-                if self.player.playing_id() == Some(video_id.as_str()) {
+            Resp::LyricsExtras { video_id, source, target, extras, generation } => {
+                // The lyrics may have been picked anew (or reset) while this was on its
+                // way, so an answer about the ones shown before is dropped.
+                if self.player.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }
@@ -453,6 +521,7 @@ impl App {
                     // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
+                        app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
                         app.play_list(tracks, i);
                     }),
@@ -466,6 +535,7 @@ impl App {
                 {
                     let shuffled = *shuffled;
                     self.played_title = Some((target.clone(), title));
+                    self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
                     if shuffled {
                         self.play_shuffled(tracks, None);
@@ -503,6 +573,8 @@ impl App {
                         self.skip_disliked();
                     }
                 } else {
+                    // Shown as disliked when asked for: read again.
+                    self.ratings.invalidate(&video_id);
                     self.lists.edits.confirm_likes(&[], id);
                     self.request_liked(true);
                     self.toast(crate::tr!("status-dislike-failed"));
@@ -522,8 +594,9 @@ impl App {
                         self.request_liked(true);
                     }
                 } else {
+                    // Shown as unrated when asked for: read again.
+                    self.ratings.invalidate(&video_id);
                     if !was_disliked {
-                        self.ratings.invalidate(&video_id);
                         self.lists.edits.confirm_likes(&[], std::slice::from_ref(&video_id));
                         self.request_liked(true);
                     }
@@ -531,6 +604,7 @@ impl App {
                 }
             }
             Resp::SongRating { video_id, round, rating } => self.ratings.finish(video_id, round, rating, now),
+            Resp::RatingRead { video_id, rating } => self.ratings.read_back(&video_id, rating),
             Resp::QuickPicksMore { seed, tracks } => {
                 if let Some(h) = &mut self.home {
                     h.picks_loading = false;
@@ -579,7 +653,7 @@ impl App {
                 });
                 self.go(Page::Playlist(id));
             }
-            Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change),
+            Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change, true),
             Resp::Subscribed { channel_id, on, ok } => {
                 // As it now stands, over a reload fetched before the change.
                 let now = self.subscriptions.finish(&channel_id, on, ok);
@@ -616,24 +690,38 @@ impl App {
                 }
                 self.toast(error);
             }
-            Resp::AddedToPlaylist { id, video_ids, error: None } => {
+            Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                self.on_playlist_changed(id, PlaylistChange::Added);
+                // Done's toast told of it already.
+                let quiet = done && self.done_adds.answered(&id, &video_ids);
+                self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
             }
-            Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
+            Resp::AlreadyInPlaylist { id, tracks, done } => {
+                let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                let from_done = done && self.done_adds.answered(&id, &video_ids);
+                self.already_in_playlist(id, tracks, from_done);
+            }
             Resp::PlaylistsWith { video_id, ids } => {
+                let ids = ids.map(|mut ids| {
+                    self.lists.correct_playlists_with(&video_id, &mut ids);
+                    ids.retain(|id| !self.removal_pending(id, &video_id));
+                    ids
+                });
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && matches!(&tracks[..], [t] if t.id == video_id)
                 {
                     ticks.answered(ids);
                 }
             }
-            Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+            Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                if done {
+                    self.done_adds.answered(&id, &video_ids);
+                }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))
                 {
-                    ticks.on.remove(&id);
+                    ticks.take_out(&id);
                 }
                 // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
@@ -718,6 +806,15 @@ impl App {
         }
     }
 
+    /// A new Uploads list. Picks are row numbers, so they go when the rows change.
+    fn set_uploads(&mut self, t: Vec<Track>) {
+        let ids = |t: &[Track]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        if self.selection.page == Some(Page::Library(LibTab::Uploads)) && self.uploads.as_deref().map(ids) != Some(ids(&t)) {
+            self.selection.clear();
+        }
+        self.uploads = Some(t);
+    }
+
     fn on_offline(&mut self, load: Option<u64>) {
         // On Downloads already, it doesn't point there.
         let here = self.page == super::Page::Library(super::LibTab::Downloads);
@@ -735,6 +832,8 @@ impl App {
         let (listed, loading, more) = match section {
             SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
             SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
+            // These arrive whole.
+            SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return,
         };
         if more.as_deref() != Some(token.as_str()) {
             return;
@@ -787,6 +886,23 @@ impl App {
                 self.set_liked(&[t], false);
                 self.lists.edits.confirm_likes(std::slice::from_ref(&id), &[]);
             }
+        }
+    }
+
+    /// A deleted song's row goes from Library › Downloads.
+    fn drop_download_row(&mut self, id: &str) {
+        let Some(list) = &mut self.downloads else { return };
+        let Some(i) = list.iter().position(|t| t.id == id) else { return };
+        list.remove(i);
+        if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
+            // Its row goes, so the picks below it move up a row with their songs.
+            let shift = |r: usize| match r {
+                r if r == i => None,
+                r if r > i => Some(r - 1),
+                r => Some(r),
+            };
+            self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
+            self.selection.anchor = self.selection.anchor.and_then(shift);
         }
     }
 
@@ -896,7 +1012,7 @@ impl App {
     }
 
     /// Apply an acknowledged playlist change.
-    fn on_playlist_changed(&mut self, id: String, change: PlaylistChange) {
+    fn on_playlist_changed(&mut self, id: String, change: PlaylistChange, show_toast: bool) {
         self.request_library();
         // A sort taken waits on, for the reload in its order; anything else ends it.
         match self.sorting.get_mut(&id) {
@@ -927,6 +1043,9 @@ impl App {
                 self.load_list(&id, false, true);
             }
         }
+        if !show_toast {
+            return;
+        }
         let message = match change {
             // Their earlier toasts offer Undo.
             PlaylistChange::Removed | PlaylistChange::Deleted => return,
@@ -945,10 +1064,8 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
-        // So is a question about adding to its playlist.
-        if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
-            self.dialog = None;
-        }
+        // So are picks of its playlists, and questions about adding to them.
+        super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
@@ -992,6 +1109,7 @@ impl App {
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.
         self.queue_source = None;
+        self.queue_list = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);
@@ -1132,3 +1250,51 @@ mod download_summary_tests {
     }
 }
 
+/// Where a remote client's jump to `index` goes, if anywhere. The client's list may be
+/// from before the queue changed: with `id`, a different song there now is left alone.
+/// Nor is the playing song restarted when the list was a moment behind.
+///
+/// A jam guest's queue is a copy of the host's, and the host is sent only the place, so a
+/// song the host moves meanwhile would play instead: a guest's remote doesn't jump.
+fn remote_jump(
+    entries: &[super::queue::Entry],
+    playing: Option<usize>,
+    index: usize,
+    id: Option<&str>,
+    jam_guest: bool,
+) -> Option<usize> {
+    let there = entries.get(index)?;
+    let moved = id.is_some_and(|id| there.track.id != id);
+    (!jam_guest && !moved && Some(index) != playing).then_some(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::queue::Entry;
+    use super::*;
+
+    fn queue(ids: &[&str]) -> Vec<Entry> {
+        ids.iter().map(|id| Entry::new(Track { id: (*id).into(), ..Default::default() }, None)).collect()
+    }
+
+    #[test]
+    fn a_remote_jump_plays_the_song_only_while_it_is_still_there() {
+        let q = queue(&["a", "b", "c"]);
+        assert_eq!(remote_jump(&q, Some(0), 2, Some("c"), false), Some(2));
+        assert_eq!(remote_jump(&q, Some(0), 2, None, false), Some(2));
+        // The song moved, or the queue got shorter, since the client's list.
+        assert_eq!(remote_jump(&q, Some(0), 2, Some("b"), false), None);
+        assert_eq!(remote_jump(&q, Some(0), 3, Some("d"), false), None);
+        assert_eq!(remote_jump(&q, Some(0), 3, None, false), None);
+        // The playing song isn't started over.
+        assert_eq!(remote_jump(&q, Some(2), 2, Some("c"), false), None);
+    }
+
+    #[test]
+    fn a_jam_guests_remote_does_not_jump() {
+        // Its index is the guest's copy of the queue, and the host may have moved songs.
+        let q = queue(&["a", "b", "c"]);
+        assert_eq!(remote_jump(&q, Some(0), 2, Some("c"), true), None);
+        assert_eq!(remote_jump(&q, Some(0), 1, None, true), None);
+    }
+}

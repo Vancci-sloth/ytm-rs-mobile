@@ -270,7 +270,7 @@ pub fn view_key(id: &str, lyrics: &Lyrics, theme_id: &str, look: Option<&str>, r
 /// Romanization and translation of the source `lyrics` (of song `id`) to ask for, once
 /// they're switched on and some line needs one the lyrics don't ship. With it, what it's
 /// asked for: asked again only when that changes.
-pub fn extras_request(show_roman: bool, show_trans: bool, target: &str, id: &str, lyrics: &Lyrics) -> Option<((String, String, String), Option<crate::backend::Req>)> {
+pub fn extras_request(show_roman: bool, show_trans: bool, target: &str, id: &str, lyrics: &Lyrics, generation: u64) -> Option<((String, String, String), Option<crate::backend::Req>)> {
     if !(show_roman || show_trans) {
         return None;
     }
@@ -286,6 +286,7 @@ pub fn extras_request(show_roman: bool, show_trans: bool, target: &str, id: &str
         lines: lyrics.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
         lang: lyrics.language.clone(),
         target: target.to_owned(),
+        generation,
     });
     Some((want, req))
 }
@@ -386,7 +387,7 @@ mod tests {
     fn set(of: &[Provider]) -> LyricsSet {
         use crate::lyrics::{Lyrics, Sync};
         let line = Line { start: 1000, dur: 1000, text: "la".into(), ..Default::default() };
-        LyricsSet { sources: of.iter().map(|p| Lyrics { lines: vec![line.clone()], sync: Sync::Line, provider: *p, language: None, songwriters: vec![], unison: None }).collect() }
+        LyricsSet { sources: of.iter().map(|p| Lyrics { lines: vec![line.clone()], sync: Sync::Line, provider: *p, language: None, songwriters: vec![], unison: None }).collect(), ..Default::default() }
     }
 
     #[test]

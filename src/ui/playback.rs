@@ -46,6 +46,7 @@ impl App {
                 Effect::QueueReplaced | Effect::QueueCameBack | Effect::OrderAsAdded | Effect::JamRequest(_) => {}
                 Effect::RoomQueue => {
                     self.queue_source = None;
+                    self.queue_list = None;
                     self.play_pending = None;
                     self.queue_pending.clear();
                 }
@@ -55,7 +56,16 @@ impl App {
                     }
                 }
                 Effect::DropPendingPlay => self.drop_pending_play(),
-                Effect::ForgetQueueSource => self.queue_source = None,
+                Effect::ForgetQueueSource => {
+                    self.queue_source = None;
+                    self.queue_list = None;
+                }
+                // A playlist's Resume goes on from the song the queue started from it got to.
+                Effect::ListPlace(id) => {
+                    if let Some(crate::model::Target::Playlist(list)) = &self.queue_source {
+                        self.left_lists.note(list, &id);
+                    }
+                }
                 Effect::DropSeekDrag => self.seek_drag = None,
                 Effect::Seeked(at) => self.seek_wheel_seeked(at.as_secs_f32()),
                 Effect::PlayContinues { from, to } => self.scrobble.play_continues(from, to),
@@ -67,7 +77,10 @@ impl App {
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
-        set.get(self.lyric_prefs.choose(id, set)?)
+        self.lyric_prefs
+            .choose(id, set)
+            .and_then(|p| set.get(p))
+            .or_else(|| self.lyrics_custom.then(|| set.sources.first()).flatten())
     }
 
     /// Lyrics have loaded, and no enabled source has any.
@@ -80,7 +93,8 @@ impl App {
     pub(super) fn request_lyric_extras(&mut self) {
         let Some((id, set)) = &self.lyrics else { return };
         let Some(l) = self.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-        let Some((want, req)) = lyric_prefs::extras_request(self.show_roman, self.show_trans, &self.lyric_prefs.target, id, l) else { return };
+        // Numbered, so an answer about lyrics picked anew (or reset) meanwhile is dropped.
+        let Some((want, req)) = lyric_prefs::extras_request(self.show_roman, self.show_trans, &self.lyric_prefs.target, id, l, self.lyrics_extras_gen) else { return };
         if self.extras_asked.as_ref() == Some(&want) {
             return;
         }
@@ -93,7 +107,7 @@ impl App {
     /// The heart for what's playing. YouTube Music keeps a music video's like and its
     /// song's apart, so a liked music video keeps its heart while its song version plays.
     pub(super) fn heard_liked(&self) -> bool {
-        [self.player.playing_as(), self.player.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id))
+        [self.player.playing_as(), self.player.current()].into_iter().flatten().any(|t| self.ratings.is_liked(&t.id, &self.liked))
     }
 
     /// The ids a song's row or card lights up for, and a click on it pauses rather than
@@ -154,7 +168,15 @@ impl App {
     }
 
     pub(super) fn restore_session(&mut self, json: &str) {
-        self.with_player(|p| p.restore_session(json));
+        // The list it was started from is the window's, kept with the session.
+        if let Some(list) = self.with_player(|p| p.restore_session(json)) {
+            self.queue_list = Some(list);
+        }
+    }
+
+    /// The session kept across launches, with the list the queue was started from.
+    pub(super) fn session_json(&self) -> Option<String> {
+        self.player.session_json_with(self.queue_list.as_ref())
     }
 
     /// Settings › Resume playback when the app opens, unless the app was opened with a
@@ -216,15 +238,76 @@ impl App {
 
     /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
-        self.lyrics = None;
-        self.lyrics_extras = None;
-        self.extras_asked = None;
-        self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
+        self.want_lyrics(playing);
         self.segments = None;
         self.request_segments();
     }
 
+    /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
+    /// song again keeps what it has, loaded or on its way; an empty answer (no lyrics, or
+    /// a lookup that failed offline) is asked for again.
+    fn want_lyrics(&mut self, playing: Track) {
+        use super::lyrics_ask::Held;
+        self.lyric_view.reset();
+        let held = match &self.lyrics {
+            Some((id, set)) if *id == playing.id => {
+                if set.sources.is_empty() { Held::Empty } else { Held::Lyrics }
+            }
+            _ => Held::Nothing,
+        };
+        if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
+            self.lyrics = None;
+            self.lyrics_custom = false;
+            self.lyrics_extras = None;
+            self.extras_asked = None;
+        }
+    }
+
+    /// Lyrics are on screen: now playing on them (or on a video, with its line), or the
+    /// mini player in its lyrics mode. The mini player is the window itself, so neither
+    /// shows while it's minimized or in the tray.
+    pub(super) fn lyrics_on_screen(&self) -> bool {
+        if self.window_hidden || self.player.current().is_none() {
+            return false;
+        }
+        if self.mini.busy() {
+            self.mini.lyrics_on()
+        } else {
+            self.np_open && (self.np_tab == super::NpTab::Lyrics || self.player.shown_video().is_some())
+        }
+    }
+
+    /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
+    pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        let playing = self.player.playing() && !self.player.buffering;
+        // Stalled midway (the download fell behind): not heard, and looked at again soon.
+        let heard = self.lyrics_ask.moving(playing, self.audio.status.position(), now);
+        if playing && !heard && self.lyrics_ask.waiting() {
+            ctx.request_repaint_after(super::lyrics_ask::STALLED);
+        }
+        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        match self.lyrics_ask.poll(now, seen) {
+            super::lyrics_ask::Due::Now(track) => {
+                log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
+                let edit = self.lyric_edits.of(&track.id);
+                self.backend.request(Req::Lyrics { track, edit });
+            }
+            super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
+            super::lyrics_ask::Due::Wait => {}
+        }
+    }
+
+    /// Ask for `track`'s lyrics now, outside the usual wait (Settings, as a source is
+    /// switched on): it isn't asked for a second time when it's due or wanted again.
+    pub(super) fn ask_lyrics_now(&mut self, track: Track) {
+        self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+        let edit = self.lyric_edits.of(&track.id);
+        self.backend.request(Req::Lyrics { track, edit });
+    }
+
+    /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
+    /// coming in goes first.
     pub(super) fn top_up(&mut self) {
         self.with_player(Player::top_up);
     }
@@ -404,6 +487,8 @@ impl App {
     }
 
     pub(super) fn toggle_shuffle(&mut self) {
-        self.with_player(Player::toggle_shuffle);
+        // Settings › Playback: an album shuffled leaves the songs already heard behind.
+        let unplayed_only = self.shuffle_unplayed_albums && matches!(&self.queue_source, Some(crate::model::Target::Album(_)));
+        self.with_player(|p| p.toggle_shuffle_with_history(unplayed_only));
     }
 }

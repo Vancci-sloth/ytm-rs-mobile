@@ -9,5 +9,5 @@ fn main() {
     generated::theme_covers(&root);
     generated::theme_presets(&root);
     generated::lastfm_key();
-    println!("cargo:rerun-if-changed=../../locales");
+    generated::locales(&root);
 }

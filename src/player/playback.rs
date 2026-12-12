@@ -9,7 +9,7 @@ use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::Req;
 use crate::model::Track;
 
-use super::queue::{Entry, QueueFill};
+use super::queue::{Entry, QueueFill, QueueList};
 use super::{BackupPrompt, Effect, Player, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice};
 
 enum Start {
@@ -173,9 +173,13 @@ impl Player {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.settings.hide_explicit && e.track.explicit);
+        let queued = self.jam_to_come();
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
+        if played {
+            self.jam_requeue(queued);
+        }
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
@@ -187,7 +191,11 @@ impl Player {
 
     /// A kept playlist starts in its saved order even if shuffle was on.
     pub fn play_offline_list(&mut self, tracks: Vec<Track>, start: usize) {
+        let queued = self.jam_to_come();
         let played = self.queue.replace(tracks, start, None);
+        if played {
+            self.jam_requeue(queued);
+        }
         self.start_queue(played, Start::Kept);
     }
 
@@ -239,8 +247,10 @@ impl Player {
     pub fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         let hidden = self.settings.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
+        let queued = self.jam_to_come();
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
+            self.jam_requeue(queued);
             self.effects.push(Effect::QueueCameBack);
         }
         if hidden {
@@ -276,12 +286,14 @@ impl Player {
     }
 
     /// Put last session's queue back, paused at the saved position, without loading audio.
-    pub fn restore_session(&mut self, json: &str) {
-        let Ok(s) = serde_json::from_str::<Session>(json) else { return };
-        let Some(track) = s.queue.get(s.index).cloned() else { return };
+    /// The list the queue was started from, when it was put back and had one (see
+    /// `session_json_with`): the interface keeps it.
+    pub fn restore_session(&mut self, json: &str) -> Option<QueueList> {
+        let Ok(s) = serde_json::from_str::<Session>(json) else { return None };
+        let track = s.queue.get(s.index).cloned()?;
         // It stopped on a song that's hidden now: nothing to pick up.
         if self.settings.hide_explicit && track.explicit {
-            return;
+            return None;
         }
         self.queue.adopt(s.queue, s.index, s.unshuffled);
         self.queue.restore_mixed(s.mixed);
@@ -294,7 +306,8 @@ impl Player {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        self.refresh_lyrics(shown);
+        s.list
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
@@ -358,7 +371,7 @@ impl Player {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        self.refresh_lyrics(track.clone());
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -408,7 +421,16 @@ impl Player {
         self.hold_at_start(&track);
     }
 
+    /// The session to keep across launches, without the list the queue was started from
+    /// (see `session_json_with`). The Android app's; the desktop keeps its list with it.
+    #[cfg_attr(not(ytm_mobile), allow(dead_code))]
     pub fn session_json(&self) -> Option<String> {
+        self.session_json_with(None)
+    }
+
+    /// The session to keep across launches, with `list`, the list the queue was started
+    /// from, which the interface keeps (`restore_session` gives it back).
+    pub fn session_json_with(&self, list: Option<&QueueList>) -> Option<String> {
         let (queue, index) = self.queue.saved()?;
         serde_json::to_string(&Session {
             queue,
@@ -419,6 +441,7 @@ impl Player {
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
             playing_as: self.playing_as().cloned(),
+            list: list.cloned(),
         })
         .ok()
     }
@@ -427,6 +450,8 @@ impl Player {
     /// A-B loop of the song playing, if it has one.
     pub fn on_audio(&mut self, ev: AudioEvent, looping: Option<f64>) {
         match ev {
+            // Heard: Shuffle's "only tracks not yet played" counts it (see `Queue::confirm_playback`).
+            AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
             AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
             AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                 self.left_at_end();
@@ -681,6 +706,15 @@ impl Player {
         length.is_some_and(|d| at < Duration::from_secs(d.into())).then_some(at)
     }
 
+    /// How far the list playing has got, for a playlist's Resume (`Effect::ListPlace`): not
+    /// with a song that joined the queue after it (autoplay's, or one played next), nor
+    /// shuffled, nor in a jam's shared queue.
+    fn note_list_place(&mut self, id: &str) {
+        if !self.queue.plays_elsewhere() && !self.queue.shuffled() && !self.jam.active() {
+            self.effects.push(Effect::ListPlace(id.to_owned()));
+        }
+    }
+
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
     fn start_current(&mut self, at: Duration, report: bool, start: Start) {
         let kept = matches!(start, Start::Kept);
@@ -690,6 +724,7 @@ impl Player {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
+        self.note_list_place(&track.id);
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays
@@ -709,6 +744,7 @@ impl Player {
         self.ended = false;
         let before = self.generation;
         self.generation = self.alloc_generation();
+        self.queue.expect_playback(self.generation);
         // The same play going on (a download that broke off, a video swapped for its song):
         // Last.fm and ListenBrainz have heard of it, and it may have been scrobbled.
         if !report {
@@ -978,6 +1014,8 @@ impl Player {
             return;
         }
         self.queue.started();
+        self.queue.expect_playback(generation);
+        self.queue.confirm_playback(generation);
         self.left_at_end();
         self.left_from = self.current().map(|t| t.id.clone());
         self.generation = generation;
@@ -991,6 +1029,8 @@ impl Player {
         self.buffering = false;
         self.effects.push(Effect::DropSeekDrag);
         let track = self.current().cloned().unwrap_or(staged.track);
+        // Gapless is on by default: most songs of a playlist played through start here.
+        self.note_list_place(&track.id);
         let shown = match staged.song {
             Some(song) => {
                 let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
@@ -1130,13 +1170,22 @@ impl Player {
     }
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).
+    /// The desktop asks with its album setting (`toggle_shuffle_with_history`).
+    #[cfg_attr(not(ytm_mobile), allow(dead_code))]
     pub fn toggle_shuffle(&mut self) {
+        self.toggle_shuffle_with_history(false);
+    }
+
+    /// The Shuffle button, `unplayed_only`: on, the songs already heard stay behind the one
+    /// playing and only the others are shuffled (Settings › Playback, for an album; see
+    /// `Queue::toggle_shuffle_with_history`).
+    pub fn toggle_shuffle_with_history(&mut self, unplayed_only: bool) {
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));
         }
         // An order of the host's own, which By listener would undo.
         self.effects.push(Effect::OrderAsAdded);
-        self.queue.toggle_shuffle();
+        self.queue.toggle_shuffle_with_history(unplayed_only);
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.
         if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {

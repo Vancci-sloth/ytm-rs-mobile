@@ -49,6 +49,8 @@ impl Content {
             Link::Page(Target::Album(_)) => ("DISC_3", crate::tr!("link-open-album")),
             Link::Page(Target::Playlist(_)) => ("LIST_MUSIC", crate::tr!("link-open-playlist")),
             Link::Page(Target::Artist(_)) => ("USER", crate::tr!("link-open-artist")),
+            // Only an album row on the desktop makes these.
+            Link::SongArtist { .. } => ("USER", crate::tr!("link-open-artist")),
             Link::Resolve(_) => ("LINK", crate::tr!("link-open")),
             Link::Jam(_) => ("USERS", crate::tr!("nav-listen-together")),
         };
@@ -77,7 +79,7 @@ impl Content {
                 }
                 self.play_pending = None;
             }
-            (Link::Resolve(_), _) => {}
+            (Link::Resolve(_) | Link::SongArtist { .. }, _) => {}
         }
         self.link.pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });

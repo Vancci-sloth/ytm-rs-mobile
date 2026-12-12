@@ -68,6 +68,36 @@ impl Ratings {
         self.entries.clear();
     }
 
+    /// `id`'s rating, read back after a change shown for it didn't go (a music video left
+    /// as it was by an unlike of both versions): over what was shown. No rating read: read
+    /// again when shown.
+    pub fn read_back(&mut self, id: &str, rating: Option<SongRating>) {
+        match rating {
+            Some(rating) => self.confirm(id, rating),
+            None => self.invalidate(id),
+        }
+    }
+
+    /// Whether `id` should show as liked. A rating changed here, or a like or dislike read
+    /// back, overrides the Liked Music cache, which may not have finished loading. A read
+    /// with no rating doesn't: Liked Music lists a liked music video under its song
+    /// version, which itself reads as unrated.
+    pub fn is_liked(&self, id: &str, liked: &HashSet<String>) -> bool {
+        match self.entries.get(id) {
+            Some(Entry::Confirmed(rating) | Entry::Ready(Some(rating @ (SongRating::Like | SongRating::Dislike)))) => *rating == SongRating::Like,
+            _ => liked.contains(id),
+        }
+    }
+
+    /// What a song row shows for `id`. As with [`Self::is_liked`], a read with no rating
+    /// leaves Liked Music's heart showing.
+    pub fn shown(&self, id: &str, liked: &HashSet<String>) -> Option<SongRating> {
+        match self.entries.get(id) {
+            Some(Entry::Ready(Some(SongRating::Indifferent))) if liked.contains(id) => None,
+            _ => self.get(id),
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<SongRating> {
         match self.entries.get(id) {
             Some(Entry::Ready(rating)) => *rating,

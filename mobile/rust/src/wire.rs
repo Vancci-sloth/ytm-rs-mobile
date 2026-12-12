@@ -63,6 +63,7 @@ pub fn audio_cmd(json: &str) -> anyhow::Result<crate::audio::AudioCmd> {
 pub fn audio(e: &crate::audio::AudioEvent) -> String {
     use crate::audio::AudioEvent;
     let v = match e {
+        AudioEvent::Started { generation } => json!({ "type": "Started", "generation": generation }),
         AudioEvent::Finished { generation } => json!({ "type": "Finished", "generation": generation }),
         AudioEvent::Ending { generation } => json!({ "type": "Ending", "generation": generation }),
         AudioEvent::PrepareNext { generation } => json!({ "type": "PrepareNext", "generation": generation }),

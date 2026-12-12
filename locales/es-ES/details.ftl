@@ -25,6 +25,7 @@ backend-signed-out = YouTube Music cerró esta sesión; vuelve a iniciar sesión
 backend-http-status = YouTube Music devolvió HTTP { $status }
 backend-http-status-message = YouTube Music devolvió HTTP { $status }: { $message }
 backend-session-expired = Tu sesión de YouTube caducó. Vuelve a iniciar sesión para abrir la biblioteca.
+backend-cookie-no-sapisid = estas cookies no tienen la cookie SAPISID, así que no son de una sesión iniciada; vuelve a iniciar sesión
 backend-empty-download = «{ $title }» no tiene canciones para descargar
 backend-rating = Valoración de canciones
 backend-channel-switch = Cambiando de canal

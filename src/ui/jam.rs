@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
 
-use super::pages::{divider, page_title, section_label, setting_row, settings_card, toggle};
+use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
 use super::queue::Entry;
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
-use crate::jam::Cmd;
+use crate::jam::{Cmd, GuestCap};
 use crate::model::{Target, Track};
 pub use crate::player::jam::{Order, Session};
 use crate::player::Player;
@@ -68,7 +68,7 @@ pub fn dev_hooks(app: &mut App) {
 /// Dev hook: YTM_JAM_SCRIPT="<secs>:<action>,…" presses buttons at those app times, as
 /// whoever this instance is (a guest's go to the host as requests). Actions: skip, prev,
 /// toggle, seek=<secs>, add=<videoId> (titled with it), control=on|off, queue=on|off, and
-/// the host's order=added|listener and shuffle.
+/// the host's order=added|listener, shuffle and cap=<songs>|unlimited.
 pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     let Some(script) = super::dev_var("YTM_JAM_SCRIPT") else { return };
     for (i, step) in script.split(',').enumerate() {
@@ -96,6 +96,12 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             "order=added" => set_order(app, Order::Added),
             "order=listener" => set_order(app, Order::ByListener),
             "shuffle" => app.with_room(Player::jam_shuffle_once),
+            "cap=unlimited" => app.jam.guest_waiting = GuestCap::UNLIMITED,
+            a if a.starts_with("cap=") => {
+                if let Ok(n) = a[4..].parse() {
+                    app.jam.guest_waiting = GuestCap::songs(n);
+                }
+            }
             a if a.starts_with("add=") => {
                 let track = crate::model::Track { id: a[4..].to_owned(), title: a[4..].to_owned(), artists: vec![], ..Default::default() };
                 app.apply(Action::Enqueue(track));
@@ -148,6 +154,23 @@ pub fn reorder(app: &mut App) {
 /// Host: the queue came back shuffled or not (`Player::jam_queue_came_back`).
 pub fn queue_came_back(app: &mut App) {
     app.with_room(Player::jam_queue_came_back);
+}
+
+/// Room for the cap's four chips; a longer "Unlimited" in some language widens the row itself.
+const CAP_CHIPS_W: f32 = 300.0;
+
+/// Host: how many songs each guest may have waiting (#775). The next state sent carries it.
+fn guest_waiting_row(app: &mut App, ui: &mut Ui) {
+    let unlimited = crate::tr!("jam-guest-waiting-unlimited");
+    setting_row_wide(ui, crate::tr!("jam-guest-waiting"), Some(crate::tr!("jam-guest-waiting-desc")), CAP_CHIPS_W, |ui| {
+        // Right to left: the row reads 5, 10, 20, Unlimited.
+        for cap in [GuestCap::UNLIMITED, GuestCap::songs(20), GuestCap::songs(10), GuestCap::songs(5)] {
+            let label = cap.limit().map_or_else(|| unlimited.to_owned(), |n| n.to_string());
+            if super::widgets::chip(ui, &label, app.jam.guest_waiting == cap).clicked() {
+                app.jam.guest_waiting = cap;
+            }
+        }
+    });
 }
 
 /// Host, above the queue: how it's kept in order, and Shuffle once.
@@ -329,6 +352,10 @@ fn room(app: &mut App, ui: &mut Ui) {
                 }
             });
             divider(ui);
+            if app.jam.queue {
+                guest_waiting_row(app, ui);
+                divider(ui);
+            }
             setting_row(ui, crate::tr!("jam-allow-control"), Some(crate::tr!("jam-allow-control-desc")), |ui| {
                 if toggle(ui, &mut on, crate::tr!("jam-allow-control")).changed() {
                     app.jam.set_control(on, queue);
@@ -373,4 +400,3 @@ fn room(app: &mut App, ui: &mut Ui) {
         ui.add_space(6.0);
     });
 }
-

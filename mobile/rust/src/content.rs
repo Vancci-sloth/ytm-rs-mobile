@@ -614,7 +614,7 @@ impl Content {
         self.lists.added(&playlist_id, tracks);
         // Kept downloaded: they're downloaded at once, as liked songs are.
         self.added_to_kept(&playlist_id, tracks);
-        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
+        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done: false });
     }
 
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of it
@@ -1639,11 +1639,11 @@ impl Content {
                     }
                 }
             }
-            Resp::AddedToPlaylist { id, video_ids, error: None } => {
+            Resp::AddedToPlaylist { id, video_ids, error: None, .. } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
                 self.playlist_changed(id, PlaylistChange::Added);
             }
-            Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+            Resp::AddedToPlaylist { id, video_ids, error: Some(e), .. } => {
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))
@@ -1659,7 +1659,7 @@ impl Content {
             }
             // YouTube Music added none, as it has them: out here again. One song is ticked
             // in the dialog, and that says it's there; several can't be picked on a phone yet.
-            Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
+            Resp::AlreadyInPlaylist { id, tracks, .. } => self.already_in_playlist(id, tracks),
             Resp::RemoveFailed { id, video_ids, error } => {
                 // Its songs are still there: they come back with a reload, and the song's
                 // tick in the Add to playlist dialog with them.
@@ -1798,6 +1798,8 @@ impl Content {
         let (listed, loading, more) = match section {
             SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
             SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
+            // These arrive whole.
+            SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return,
         };
         if more.as_deref() != Some(token.as_str()) {
             return;
@@ -2509,6 +2511,7 @@ impl Content {
                     let (loading, more) = match section {
                         SearchSection::Songs => (&mut r.tracks_more_loading, &r.tracks_more),
                         SearchSection::Videos => (&mut r.videos_more_loading, &r.videos_more),
+                        SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return Ok(out),
                     };
                     if !*loading && let Some(token) = more.clone() {
                         *loading = true;
@@ -2990,11 +2993,16 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
     let section = |sec: SearchSection| match sec {
         SearchSection::Songs => "Songs",
         SearchSection::Videos => "Videos",
+        SearchSection::Artists => "Artists",
+        SearchSection::Albums => "Albums",
+        SearchSection::Playlists => "Playlists",
     };
     if let Some(sec) = all {
         let (list, more, loading) = match sec {
             SearchSection::Songs => (&tracks, s.tracks_more.is_some(), s.tracks_more_loading),
             SearchSection::Videos => (&videos, s.videos_more.is_some(), s.videos_more_loading),
+            // Show all here is only for songs and videos.
+            SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => (&tracks, false, false),
         };
         return json!({
             "all": section(sec),
@@ -3005,9 +3013,10 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
         });
     }
     let empty = tracks.is_empty() && videos.is_empty() && s.albums.is_empty() && s.artists.is_empty() && s.playlists.is_empty() && s.community.is_empty() && s.podcasts.is_empty() && s.episodes.is_empty() && s.tracks_more.is_none() && (hide_videos || s.videos_more.is_none());
-    // The top result: the first artist when the query is their name, else the first song.
-    let top = match s.artists.first().filter(|a| a.title.to_lowercase() == s.query.trim().to_lowercase()) {
-        Some(a) => Some(a.clone()),
+    // The top result: YouTube Music's own when it answered with one; else the first artist
+    // when the query is their name, else the first song.
+    let top = match s.top.clone().or_else(|| s.artists.first().filter(|a| a.title.to_lowercase() == s.query.trim().to_lowercase()).cloned()) {
+        Some(a) => Some(a),
         None => tracks.first().map(|t| Card {
             title: t.title.clone(),
             subtitle: format!("{} • {}", crate::tr!("ui-song"), t.artist_line()),

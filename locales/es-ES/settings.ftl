@@ -31,6 +31,8 @@ settings-no-match = Ningún ajuste coincide con «{ $query }»
 settings-title = Ajustes
 settings-search-box = Buscar ajustes
 settings-clear = Borrar
+# A button above the settings, there while one changed here waits for the next start.
+settings-restart-to-apply = Reinicia para aplicar
 
 ## Account
 
@@ -44,6 +46,13 @@ settings-not-signed-in = Sin iniciar sesión
 settings-not-signed-in-desc = Inicia sesión para obtener tu feed de inicio, biblioteca y Me gusta.
 settings-sign-in-with-google = Iniciar sesión con Google
 settings-sign-in-finish = Termina de iniciar sesión en la ventana que se abrió.
+settings-sign-in-with-cookies = Iniciar sesión con cookies
+settings-sign-in-with-cookies-desc = Pega la cabecera Cookie de youtube.com o music.youtube.com desde tu navegador.
+settings-paste-cookies = Pegar cookies
+settings-open-in-browser = Abrir en el navegador
+settings-cookie-instructions = Inicia sesión en youtube.com o music.youtube.com en una ventana privada del navegador y abre las herramientas de desarrollo (F12, o ⌥⌘I en un Mac). En Red, recarga la página, haz clic en cualquier solicitud y copia su cabecera Cookie. Después cierra la ventana privada sin cerrar sesión, para que el navegador deje de usar esa sesión.
+settings-cookie-hint = Cabecera Cookie (SAPISID=…; SID=…)
+settings-sign-in = Iniciar sesión
 settings-no-channel = { $name } (Sin canal)
 settings-another-channel = Otro canal
 settings-channel-not-during-transfer = No mientras hay una transferencia
@@ -57,6 +66,8 @@ settings-pick-up-queue = Retomar la cola de otros dispositivos
 settings-pick-up-queue-desc = Cuando no suena nada aquí, trae en pausa la cola que reprodujiste por última vez en tu teléfono o en otro sitio. Necesita Premium.
 settings-resume-on-open = Reanudar la reproducción al abrir la app
 settings-resume-on-open-desc = Sigue con la última canción desde donde la dejaste, también cuando la app arranca en la bandeja al iniciar sesión.
+settings-shuffle-unplayed-albums = Mezclar solo las pistas del álbum que no han sonado
+settings-shuffle-unplayed-albums-desc = Al activar el modo aleatorio durante un álbum, solo se mezclan a continuación las pistas que aún no han empezado a sonar en esta cola.
 settings-smart-shuffle = Aleatorio inteligente
 settings-smart-shuffle-desc = En aleatorio se intercalan canciones parecidas a la que suena, una cada tres. Vuelven a quitarse al desactivar el aleatorio.
 settings-gapless-playback = Reproducción sin pausas
@@ -64,6 +75,11 @@ settings-gapless-playback-desc = Reproduce canciones seguidas sin pausa entre el
 settings-crossfade-songs = Crossfade entre canciones
 settings-crossfade-songs-desc = Mezcla el final de cada canción con el inicio de la siguiente.
 settings-crossfade-length = Duración del crossfade
+settings-crossfade-style = Estilo del crossfade
+settings-crossfade-style-desc = Mezcla a ritmo constante, entra y sale del fundido con suavidad, o cambia los graves hacia la mitad.
+settings-crossfade-linear = Lineal
+settings-crossfade-smooth = Suave
+settings-crossfade-bass-swap = Cambio de graves
 settings-crossfade-when-skipping = Crossfade al saltar
 settings-crossfade-when-skipping-desc = También hace crossfade a la siguiente canción al saltar. Volver o elegir una canción sigue cambiando al instante.
 settings-skip-silence = Saltar el silencio del final
@@ -104,6 +120,8 @@ settings-sound = Sonido
 settings-volume-normalization = Normalización de volumen
 settings-logarithmic-volume = Volumen logarítmico
 settings-logarithmic-volume-desc = Espacia el control de volumen como el oído percibe la intensidad, para que los niveles bajos no queden comprimidos en los primeros píxeles.
+settings-volume-step = Paso del volumen
+settings-volume-step-desc = Cuánto mueve el volumen cada paso de la rueda del ratón, o Volumen + / −.
 settings-fade-when-pausing = Atenuar el sonido al pausar
 settings-fade-when-pausing-desc = Reduce el volumen gradualmente al pausar y lo restablece al reanudar, en 0,2 segundos. Si se desactiva, la música se detiene y se reanuda al instante.
 settings-high-quality-audio = Audio de alta calidad
@@ -165,10 +183,10 @@ settings-prevent-clipping = Evitar clipping
 settings-prevent-clipping-desc = Baja todo tanto como las bandas suben, para que las canciones fuertes tengan menos probabilidad de chirriar.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Velocidad de reproducción
-settings-playback-speed-desc = Reproduce las canciones más rápido o más lento, también desde un botón en la barra del reproductor. Las letras siguen el tempo. Vuelve a 1× cada vez que arranca ytm-rs.
+settings-playback-speed = Velocidad y efectos
+settings-playback-speed-desc = Reproduce canciones más rápido o más despacio, en otra tonalidad o con reverberación, también desde un botón en la barra del reproductor. Las letras siguen sincronizadas. Vuelve a la normalidad cada vez que se inicia ytm-rs.
 settings-speed = Velocidad
 settings-keep-pitch = Mantener el tono
 settings-keep-pitch-desc = Más rápido o más lento sin sonar más agudo o más grave. Desactivado, el tono cambia con la velocidad, como un disco.
@@ -216,6 +234,9 @@ settings-smaller = Más pequeño
 settings-line-weight = Grosor del texto
 settings-line-weight-desc = Cómo de gruesa se ve la letra, en lugar de la del tema.
 settings-theme-default = Predeterminado del tema
+settings-lyrics-font = Fuente de la letra
+settings-lyrics-font-desc = Solo para las líneas de la letra. La romanización y la traducción mantienen la fuente de la app.
+settings-lyrics-font-app = Fuente de la app
 settings-weight-light = Fina
 settings-weight-regular = Normal
 settings-weight-medium = Media
@@ -282,6 +303,8 @@ settings-animation-speed = Velocidad de las animaciones
 settings-animation-speed-desc = A qué velocidad se mueven y aparecen las páginas, los menús y los paneles. Las letras siguen el tiempo de la canción. 100 % es la del tema.
 settings-smooth-scrolling = Desplazamiento suave
 settings-smooth-scrolling-desc = Los pasos de la rueda del ratón se deslizan. Desactivado, cada uno desplaza de golpe. Los paneles táctiles se desplazan igual en ambos casos.
+settings-rubber-band-scrolling = Desplazamiento elástico
+settings-rubber-band-scrolling-desc = La página se estira más allá de su principio o su final y vuelve a su sitio. Desactivado, se detiene en sus extremos.
 settings-flat-background = Fondo plano
 settings-flat-background-desc = Un solo color detrás de las páginas y de Sonando ahora, sin la portada y sin degradado.
 settings-flat-background-colour = Color de fondo
@@ -315,8 +338,12 @@ settings-looking-for-fonts = Buscando fuentes…
 settings-pill-mini-player-desc = Experimental. Una pastilla pequeña que muestra sus controles al pasar el cursor por encima. Haz doble clic para la ventana completa.
 settings-pill-mini-player-desc-needs-opengl = Experimental. Una pastilla pequeña que muestra sus controles al pasar el cursor por encima. Necesita OpenGL, no Vulkan.
 settings-mini-player = Mini reproductor
+settings-auto-mini-player = Cambiar al mini reproductor al salir de la ventana
+settings-auto-mini-player-desc = Cuando cambias a otra app, la ventana se convierte en el mini reproductor. Al volver a ytm-rs vuelve la ventana completa; si haces clic en el mini reproductor, se queda.
 settings-pill-mini-player = Mini reproductor en pastilla
 settings-mini-autohide = Ocultar los controles automáticamente
+settings-mini-swipe = Deslizar a una esquina
+settings-mini-swipe-desc = Deslizar con dos dedos en el panel táctil sobre el mini reproductor lo lleva a una esquina de la pantalla, en lugar de cambiar el volumen.
 settings-mini-autohide-desc = En el modo de letras, la barra superior y los controles del reproductor se van, y quedan solo las letras. Vuelven cuando señalas el mini reproductor.
 settings-mini-pill-extended = Mantener la pastilla extendida en el modo de letras
 settings-mini-pill-extended-desc = El mini reproductor se queda en el ancho de cuando está señalado mientras se ven las letras, y la línea tiene más sitio. Señalarlo sigue mostrando los controles.
@@ -324,8 +351,12 @@ settings-mini-cover-bg = Fondo con la portada
 settings-mini-cover-bg-desc = La portada de la canción llena la tarjeta del mini reproductor, atenuada detrás de las letras y los controles.
 settings-mini-cover-blur = Índice de desenfoque de la portada
 settings-mini-cover-opacity = Opacidad de la portada
+settings-mini-pill-opacity = Opacidad de la pastilla
+settings-mini-pill-opacity-desc = Lo opaco que es el fondo de la pastilla, y el de la tarjeta sin portada. El texto, la portada y los botones siguen opacos.
 settings-keep-on-top = Mantener encima
 settings-keep-on-top-desc = El mini reproductor se queda por encima de otras ventanas.
+settings-mini-all-spaces = Mostrar en todos los escritorios
+settings-mini-all-spaces-desc = Desactívalo para mantener el mini reproductor fijado en un solo escritorio.
 settings-pill-mini-player-restart-desc = El mini reproductor cambia de estilo en el próximo inicio.
 settings-keep-on-top-wayland = Mantener encima en Wayland
 settings-keep-on-top-wayland-desc = Wayland no permite que las aplicaciones mantengan su ventana por encima de las demás, así que la aplicación se abre a través de XWayland. El desplazamiento del panel táctil no sigue por inercia ahí, y el texto puede verse más suave con un escalado fraccionario.
@@ -388,7 +419,6 @@ settings-listenbrainz-not-a-server = esa dirección de servidor no responde como
 settings-language-system = Sistema ({ $language })
 settings-language = Idioma
 settings-language-desc = Las palabras propias de la app. Títulos de canciones, nombres y secciones de YouTube Music llegan como YouTube Music los envía.
-settings-restart-to-apply = Reinicia para aplicar
 settings-language-restart-desc = La app cambia de idioma en el próximo inicio.
 
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
@@ -398,6 +428,12 @@ settings-song-info-language = Idioma de la información de las canciones
 settings-song-info-language-desc = Idioma de los títulos de canciones, nombres de artistas y álbumes y secciones de YouTube Music, cuando hay traducciones disponibles.
 settings-song-info-country = País para listas y recomendaciones
 settings-song-info-country-desc = País para el que se muestran las listas de éxitos y las recomendaciones.
+settings-sharing = Compartir
+settings-youtube-links = Copiar como enlaces de YouTube
+settings-youtube-links-desc = Los enlaces que copias y compartes apuntan a youtube.com en lugar de a music.youtube.com.
+settings-hidden-home = Ocultas en Inicio
+settings-hidden-home-none = No hay nada oculto. Para ocultar una sección de Inicio, usa el ⋮ junto a su título.
+settings-hidden-home-show = Mostrar
 
 ## Window
 
@@ -423,6 +459,8 @@ settings-tray-no-appindicator = El icono de la bandeja necesita la biblioteca Ap
 settings-song-notifications-desc = Cuando empieza una canción nueva con la ventana minimizada, en la bandeja o detrás de otras, muestra su título, artista y portada en una notificación.
 settings-song-notifications-unavailable = Necesita la app instalada: Windows solo muestra notificaciones de apps del menú Inicio.
 settings-song-notifications = Notificaciones de canciones
+settings-media-controls = Controles multimedia
+settings-media-controls-desc = Muestra la canción en los controles multimedia del sistema, como la superposición que muestra Windows con las teclas multimedia y de volumen. Desactivado, las teclas multimedia del teclado ya no llegan a la app.
 settings-close-to-tray-restart-desc = En Wayland la ventana solo puede ocultarse en la bandeja y volver tras reiniciar. Hasta entonces × la minimiza.
 settings-title-bar = Barra de título
 settings-title-bar-desc = Quién dibuja la barra de título y los botones de la ventana. Automático usa la de ytm-rs donde el escritorio no dibuja ninguna (GNOME en Wayland).
@@ -433,6 +471,12 @@ settings-draw-with = Dibujar con { $api }
 settings-renderer-restart-desc = La app dibuja con el nuevo renderizador en el próximo inicio.
 settings-disable-rtss = Desactivar la superposición de RTSS
 settings-disable-rtss-desc = Pide a RivaTuner Statistics Server que no muestre su superposición de FPS y hardware sobre esta ventana.
+settings-settings-file = Archivo de ajustes
+settings-settings-file-desc = Guarda tus preferencias en un archivo, o tráelas de uno, por ejemplo en otro equipo. No incluye tu sesión ni tu cuenta, ni la ventana, el dispositivo de audio y la carpeta de descargas de este equipo. Al importar, la app se reinicia.
+settings-export-settings = Exportar…
+settings-import-settings = Importar…
+settings-export-settings-title = Exportar ajustes
+settings-import-settings-title = Importar ajustes
 settings-rtss-restart-desc = El ajuste de la superposición de RTSS se aplica a partir del próximo inicio.
 
 ## Downloads
@@ -444,6 +488,8 @@ settings-change = Cambiar
 settings-open = Abrir
 settings-download-liked = Descargar canciones con me gusta
 settings-download-liked-desc = Las canciones que te gustan se descargan al momento. Al activarlo, y cada vez que se abre la app, también las que aún no están descargadas. Solo con sesión iniciada; unos 4 MB por canción.
+settings-kept-cleanup = Borrar las canciones que salen de las listas mantenidas descargadas
+settings-kept-cleanup-desc = Borra el archivo de una canción cuando sale de una lista que se mantiene descargada, o cuando le quitas el Me gusta con Descargar canciones con me gusta activado. Se quedan las que descargaste tú y las que tiene otra lista mantenida, igual que las descargadas antes de activar esto.
 settings-folder-per-list = Guardar cada álbum y lista en su propia carpeta
 settings-folder-per-list-desc = Al descargar un álbum o una lista desde su página o menú, las canciones se guardan en una carpeta con su nombre. Las canciones ya descargadas permanecen donde están.
 settings-file-lyrics = Letra en el archivo
@@ -466,7 +512,7 @@ settings-network = Red
 settings-backup-stream = Flujo alternativo cuando se detiene la música
 settings-backup-stream-desc = Con la sesión iniciada, si YouTube detiene una canción para verificar que no eres un bot (puede ocurrir con una VPN), permite reproducirla mediante un flujo que incluye vídeo. Consume más datos.
 settings-local-network = Buscar altavoces en tu red
-settings-local-network-desc = Busca altavoces AirPlay en tu red para que la música pueda sonar en ellos. El cortafuegos puede pedir una vez que dejes pasar la app.
+settings-local-network-desc = Busca altavoces AirPlay y Chromecast en tu red para que la música pueda sonar en ellos. El cortafuegos puede pedir una vez que dejes pasar la app.
 # The Android app: no firewall asks.
 settings-local-network-desc-android = Busca altavoces AirPlay y Chromecast en tu Wi-Fi para que la música pueda sonar en ellos.
 settings-local-network-hint = El cortafuegos puede pedir que dejes pasar la app
@@ -536,6 +582,9 @@ settings-volume-up-down = Volumen + / −
 settings-shortcut-seek = Retroceder / avanzar 5 segundos en la canción
 settings-shortcut-like = Dar Me gusta a la canción que suena, o quitárselo
 settings-shortcut-command-palette = Paleta de comandos: páginas, ajustes, listas y acciones
+settings-shortcut-open-settings = Abrir Ajustes
+settings-shortcut-toggle-window = Mostrar u ocultar la ventana
+settings-other-keyboard-shortcuts = Otros atajos de teclado de la app
 settings-search = Buscar
 settings-shortcut-find-in-list = Buscar en una lista de canciones
 settings-shift = Shift
@@ -553,6 +602,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = Zoom + / −
 settings-shortcut-zoom-reset = Zoom de vuelta al 100 %
 settings-shortcut-leave = Salir de pantalla completa, reproduciendo ahora o selección
+settings-shortcut-undo = Deshacer lo que ofrece deshacer el último mensaje
+settings-shortcut-quit = Salir, aunque Cerrar a la bandeja esté activado
 settings-esc = Esc
 
 ## Updates

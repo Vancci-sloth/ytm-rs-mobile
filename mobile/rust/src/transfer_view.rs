@@ -684,7 +684,7 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
         "Resume" | "Discard" => {
             if let Some(r) = xfer.resumable.lock().unwrap().clone() {
                 if kind == "Resume" {
-                    xfer.start(backend, r.source, r.dest, true);
+                    xfer.start(backend, r.source, r.dest, true, false);
                 } else {
                     xfer.discard_saved(&r.source);
                 }
@@ -720,7 +720,7 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
                 chosen(&s).map(|c| (if s.to_liked && likes_like(&c) { Dest::Liked } else { Dest::Playlist(s.name.trim().to_owned()) }, c.source))
             };
             if let Some((dest, source)) = go {
-                xfer.start(backend, source, dest, false);
+                xfer.start(backend, source, dest, false, false);
                 let mut s = setup();
                 s.tab = Tab::All;
                 s.shown = ROWS;
@@ -870,7 +870,7 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
             let r = xfer.resumable.lock().unwrap().clone().filter(|r| Some(&r.source) == source.as_ref());
             if let Some(r) = r {
                 xfer.dismiss();
-                xfer.start(backend, r.source, r.dest, true);
+                xfer.start(backend, r.source, r.dest, true, false);
             }
         }
         "StartOver" => xfer.dismiss(),
