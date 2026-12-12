@@ -1,6 +1,6 @@
 // The page shown, by the frame's page (mobile/rust/src/shell.rs). What each shows is the
 // core's (mobile/rust/src/content.rs), Listen together's the player's room
-// (screens/Jam.tsx). Settings is its own screen (screens/Settings.tsx), the Spotify transfer too (screens/Transfer.tsx).
+// (screens/Jam.tsx), Your Recap's the count's and YouTube Music's (screens/Recap.tsx). Settings is its own screen (screens/Settings.tsx), the Spotify transfer too (screens/Transfer.tsx).
 import { Fragment } from 'react';
 import { RefreshControl, ScrollView } from 'react-native';
 import { go, useShell, type Page } from '../core';
@@ -9,6 +9,7 @@ import { Artist } from './Artist';
 import { Collection } from './Collection';
 import { Explore, Home, Mood } from './Home';
 import { Jam } from './Jam';
+import { Recap } from './Recap';
 import { Library } from './Library';
 import { Search } from './Search';
 import { Settings } from './Settings';
@@ -54,6 +55,8 @@ function pageOf(page: Page) {
       return <Transfer />;
     case 'Jam':
       return <Jam />;
+    case 'Recap':
+      return <Recap />;
     default:
       return <Empty page={page} />;
   }

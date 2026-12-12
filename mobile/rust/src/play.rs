@@ -48,6 +48,8 @@ pub(crate) struct Play {
     lyric_prefs: Mutex<crate::ui::lyric_prefs::Prefs>,
     /// What Last.fm and ListenBrainz were last told (`App::scrobble`).
     scrobbling: Mutex<crate::scrobbling::Scrobbling>,
+    /// Your Recap's own count of what's been played.
+    listening: Mutex<crate::listening::Listening>,
     /// The music video, the animated cover and SponsorBlock's segments (`videos.rs`).
     videos: Mutex<videos::Videos>,
     /// Now playing is open: the Song/Video switch is looked into only then, as the
@@ -235,6 +237,7 @@ impl Play {
             drops: AtomicU64::new(0),
             sung: Mutex::new(Sung::default()),
             scrobbling: Mutex::default(),
+            listening: Mutex::new(crate::listening::Listening::load(data_dir.join("listening.json"))),
             lyric_prefs: Mutex::new({
                 let p = crate::ui::lyric_prefs::Prefs::load(&crate::settings::get);
                 p.share();
@@ -778,6 +781,12 @@ impl Play {
         self.drops.load(Ordering::Relaxed)
     }
 
+    /// This year's own count, for Your Recap (`listening.rs`); `row` writes a song as the
+    /// app's song rows take it.
+    pub(crate) fn listening_json(&self, row: impl Fn(&Track) -> Value) -> Value {
+        self.listening.lock().unwrap().json(row)
+    }
+
     /// Settings › Content › Hide explicit songs.
     pub(crate) fn hide_explicit(&self) -> bool {
         self.player.lock().unwrap().settings.hide_explicit
@@ -837,6 +846,7 @@ impl Play {
             // Last.fm and ListenBrainz hear what plays (`sync_scrobbles`).
             let (lastfm, listenbrainz) = (crate::lastfm::user().is_some(), crate::listenbrainz::user().is_some());
             self.scrobbling.lock().unwrap().sync(p, &self.audio.status, &self.backend, lastfm, listenbrainz);
+            self.listening.lock().unwrap().sync(p);
         });
         self.skip_segments();
         let due = self.saved_at.lock().unwrap().elapsed() >= SAVE_EVERY;
@@ -849,6 +859,7 @@ impl Play {
     /// also asks when it goes to the background, where Android may end it).
     pub(crate) fn save(&self) {
         *self.saved_at.lock().unwrap() = Instant::now();
+        self.listening.lock().unwrap().save();
         let kept = {
             let p = self.player.lock().unwrap();
             Kept {

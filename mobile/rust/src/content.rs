@@ -225,6 +225,8 @@ pub(crate) struct Content {
     history: Option<Vec<Track>>,
     /// The days History is filed under, each with the row it starts at.
     history_days: crate::ytm::HistoryDays,
+    /// What YouTube Music gives of the account's Recap, for Your Recap.
+    recap: Option<crate::ytm::Recap>,
     uploads: Option<Vec<Track>>,
     /// Songs picked on a list (`App::selection`).
     sel: select::Selection,
@@ -459,6 +461,7 @@ impl Content {
             library: None,
             history: None,
             history_days: Vec::new(),
+            recap: None,
             uploads: None,
             sel: select::Selection::default(),
             liked: HashSet::new(),
@@ -985,6 +988,7 @@ impl Content {
         self.library = None;
         self.history = None;
         self.history_days.clear();
+        self.recap = None;
         self.uploads = None;
         self.scoped.clear();
         self.suggest_reset();
@@ -1113,6 +1117,8 @@ impl Content {
             }
             Page::Artist(id) => Some(Req::Artist(id.clone())),
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
+            // Signed out, the page has only the app's own count.
+            Page::Recap if self.logged_in => Some(Req::Recap),
             Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
@@ -1144,6 +1150,7 @@ impl Content {
             Page::Library(LibTab::Saved) => self.lists.get(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
             Page::Library(LibTab::History) => self.history.is_some(),
+            Page::Recap => self.recap.is_some(),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(_) => self.library.is_some(),
             Page::Search(q) if q.trim().is_empty() => self.explore.is_some(),
@@ -1749,6 +1756,12 @@ impl Content {
                 self.history = Some(h);
                 self.history_days = days;
                 self.loading = false;
+            }
+            Resp::Recap(r) => {
+                self.recap = Some(r);
+                if self.page == Page::Recap {
+                    self.loading = false;
+                }
             }
             Resp::UploadDeleted(t) => {
                 self.uploads = Some(t);
@@ -2741,6 +2754,14 @@ impl Content {
             Page::Album(id) | Page::Playlist(id) => self.list_view(page, id, hide),
             Page::Library(LibTab::Songs) => self.list_view(page, LIKED_MUSIC, hide),
             Page::Library(LibTab::Saved) => self.list_view(page, LIBRARY_SONGS, hide),
+            // The app's own count shows whatever YouTube Music says, signed out too.
+            Page::Recap => json!({
+                "own": play.listening_json(row),
+                "youtube": self.recap.as_ref().map(|r| json!({
+                    "playlists": cards(&r.playlists),
+                    "shelves": self.shelves(&r.on_repeat, None, false, &shows, &cards),
+                })),
+            }),
             Page::Library(LibTab::History) => match self.history.clone() {
                 None => Value::Null,
                 Some(h) => {

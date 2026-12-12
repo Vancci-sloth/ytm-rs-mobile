@@ -1,5 +1,5 @@
 // The account's page, from the top bar's picture (YouTube Music's "Account"): who's signed
-// in, then where the picture leads: what's downloaded, what was played, a transfer from
+// in, then where the picture leads: what's downloaded, what was played, Your Recap, a transfer from
 // Spotify, Settings. It covers the whole screen, the player and the tabs too, and Back or
 // its X closes it.
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -88,6 +88,7 @@ function Page() {
       <View style={{ height: 8 }} />
       <Row glyph={M.DOWNLOAD} label={tr('settings-downloads')} onPress={to(() => go({ kind: 'Library', id: 'Downloads' }))} />
       <Row glyph={M.HISTORY} label={tr('nav-history')} onPress={to(() => go({ kind: 'Library', id: 'History' }))} />
+      <Row glyph={M.TRENDING} label={tr('nav-recap')} onPress={to(() => go({ kind: 'Recap' }))} />
       <Row glyph={M.SWAP} label={tr('transfer-title')} onPress={to(() => go({ kind: 'Transfer' }))} />
       <Row glyph={M.SETTINGS} label={tr('settings-title')} onPress={to(() => openSettings(null))} />
     </Animated.View>
