@@ -45,6 +45,10 @@ const subscribe = (f: () => void) => {
 
 const typeOf = (it: Row) => (it.act as { type?: string }).type;
 
+/** A row that throws something away (a song's Delete from downloads folder) is red, so
+ * it's told apart at a glance; lighter on a dark theme, deeper on a light one. */
+const tint = (it: Row, t: ReturnType<typeof useTheme>, plain: string) => (typeOf(it) === 'DeleteDownload' ? (t.light ? 'rgb(204,32,44)' : 'rgb(255,92,92)') : plain);
+
 export function MenuLayer() {
   const shown = useSyncExternalStore(subscribe, () => open);
   useEffect(() => {
@@ -155,9 +159,9 @@ function Popup({ shown }: { shown: Open }) {
               style={({ pressed }) => ({ height: rowH, marginVertical: 1, borderRadius: t.tokens.radius.menuRow, backgroundColor: pressed ? t.glass(0.12) : 'transparent', justifyContent: 'center' })}
             >
               <View style={{ position: 'absolute', left: 19 - 9, width: 18, alignItems: 'center' }}>
-                <RowGlyph it={it} size={16} color={t.color.textDim} />
+                <RowGlyph it={it} size={16} color={tint(it, t, t.color.textDim)} />
               </View>
-              <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text, marginLeft: 40, marginRight: 10 }]}>
+              <Text numberOfLines={1} style={[t.font('regular', 14), { color: tint(it, t, t.color.text), marginLeft: 40, marginRight: 10 }]}>
                 {it.label}
               </Text>
             </Pressable>
@@ -322,9 +326,9 @@ function Sheet({ items, of, head: given }: { items: MenuItem[]; of?: MenuOf; hea
               style={({ pressed }) => ({ height: ROW_H, flexDirection: 'row', alignItems: 'center', paddingHorizontal: PAD, backgroundColor: pressed ? t.glass(0.1) : 'transparent' })}
             >
               <View style={{ width: 24, alignItems: 'center' }}>
-                <RowGlyph it={it} size={24} color={t.color.text} />
+                <RowGlyph it={it} size={24} color={tint(it, t, t.color.text)} />
               </View>
-              <Text numberOfLines={1} style={[t.font('regular', 16), { color: t.color.text, marginLeft: 24, flex: 1 }]}>
+              <Text numberOfLines={1} style={[t.font('regular', 16), { color: tint(it, t, t.color.text), marginLeft: 24, flex: 1 }]}>
                 {it.label}
               </Text>
             </Pressable>
