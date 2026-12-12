@@ -1990,6 +1990,14 @@ pub async fn recap(api: &Api) -> anyhow::Result<Recap> {
         v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
         sec = v["continuationContents"]["sectionListContinuation"].clone();
     }
+    // Home's headings stopped leading to the channel once Listen again became the Speed
+    // dial (December 2026); the account menu's "Your channel" always does.
+    if channel.is_none() {
+        match api.call_signed_in("account/account_menu", json!({})).await {
+            Ok(menu) => channel = menu_channel(&menu),
+            Err(e) => log::warn!("recap: account menu: {e:#}"),
+        }
+    }
     let on_repeat = match &channel {
         Some(id) => {
             let page = api.call_signed_in("browse", json!({ "browseId": id })).await?;
@@ -2026,6 +2034,15 @@ fn own_channel(contents: &Value) -> Option<String> {
             let nav = if nav["browseEndpoint"].is_null() { &nav["navigationEndpoint"] } else { nav };
             (page_type(nav) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL")).then(|| nav["browseEndpoint"]["browseId"].as_str()).flatten().filter(|id| id.starts_with("UC")).map(str::to_owned)
         })
+    })
+}
+
+/// The account's own channel, from its account menu's "Your channel".
+fn menu_channel(menu: &Value) -> Option<String> {
+    let sections = arr(&menu["actions"][0]["openPopupAction"]["popup"]["multiPageMenuRenderer"]["sections"]);
+    sections.iter().flat_map(|s| arr(&s["multiPageMenuSectionRenderer"]["items"])).find_map(|i| {
+        let nav = &i["compactLinkRenderer"]["navigationEndpoint"];
+        (page_type(nav) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL")).then(|| nav["browseEndpoint"]["browseId"].as_str()).flatten().filter(|id| id.starts_with("UC")).map(str::to_owned)
     })
 }
 
@@ -3594,6 +3611,18 @@ mod tests {
         assert_eq!(cards[0].target, Target::Playlist("LRYRUoBd2DBA".into()));
         assert_eq!(own_channel(&contents).as_deref(), Some("UCqToQ_KibhO8-QNZAET9LPQ"));
         assert_eq!(recap_shelf(&json!([contents[0].clone()])), None);
+    }
+
+    /// The account menu (December 2026, trimmed): "Your channel" leads to the channel;
+    /// History, a browse too, doesn't.
+    #[test]
+    fn finds_the_channel_in_the_account_menu() {
+        let link = |title: &str, nav: Value| json!({"compactLinkRenderer": {"title": {"runs": [{"text": title}]}, "navigationEndpoint": nav}});
+        let channel = json!({"browseEndpoint": {"browseId": "UCqToQ_KibhO8-QNZAET9LPQ", "canonicalBaseUrl": "/@van_cci", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
+        let menu = |items: Vec<Value>| json!({"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": {"sections": [{"multiPageMenuSectionRenderer": {"items": items}}]}}}}]});
+        let history = link("History", json!({"browseEndpoint": {"browseId": "FEmusic_history"}}));
+        assert_eq!(menu_channel(&menu(vec![history.clone(), link("Your channel", channel)])).as_deref(), Some("UCqToQ_KibhO8-QNZAET9LPQ"));
+        assert_eq!(menu_channel(&menu(vec![history])), None);
     }
 
     /// The account's channel page (December 2026, trimmed): its songs on repeat as rows,
