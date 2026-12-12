@@ -3,7 +3,7 @@
 // Signed in: Liked songs and Songs are lists like a playlist, History and Uploads their
 // songs, the rest the account's cards. Downloads lists what's on the phone (Downloads.tsx).
 // Uploading is still to come (a phone picks files where the desktop drops them).
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
 import { act, go, shell, tr, useContent, type Card as CardData, type LibTab, type Page } from '../core';
@@ -16,7 +16,7 @@ import { openItems, openMenu } from '../ui/Menu';
 import { openChoices } from '../ui/Sheet';
 import { GUTTER, useCardWidth } from '../ui/Shelf';
 import { FindTools, PlayPill, TrackList, type ListData, type SongsData } from './Collection';
-import { Downloads, type DownloadsData } from './Downloads';
+import { DOWNLOADS, Downloads, Mosaic, type AutoPlaylist, type DownloadsData } from './Downloads';
 import { ChipRow, Note, PageScroll, Placeholder } from './common';
 import { useTheme } from '../theme';
 
@@ -33,7 +33,48 @@ const TABS: [LibTab, string][] = [
 ];
 
 /** The account's cards (Playlists, Albums, Artists, Podcasts), in the order sorted. */
-type CardsData = { cards: CardData[]; sort: ListData['sort']; newPlaylist: boolean };
+type CardsData = { cards: CardData[]; sort: ListData['sort']; newPlaylist: boolean; downloads?: AutoPlaylist | null };
+
+/** The Downloads playlist open, from Library › Playlists: Back comes back here. */
+function openDownloads() {
+  act({ type: 'OpenKept', id: DOWNLOADS });
+  go({ kind: 'Library', id: 'Downloads' });
+}
+
+/** The Downloads playlist as a card of the grid: its covers, its name, what it is. */
+function DownloadsTile({ auto, width }: { auto: AutoPlaylist; width: number }) {
+  const t = useTheme();
+  const radius = Math.min(40, Math.max(0, t.tokens.radius.card));
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={auto.title} onPress={openDownloads} unstable_pressDelay={TOUCH_DELAY} style={({ pressed }) => ({ width, opacity: pressed ? 0.8 : 1 })}>
+      <Mosaic covers={auto.covers} side={width} radius={radius} />
+      <Text numberOfLines={2} style={[t.font('semibold', 14), { color: t.color.text, marginTop: 4, marginBottom: 2 }]}>
+        {auto.title}
+      </Text>
+      <Text numberOfLines={2} style={[t.font('regular', 14), { color: t.color.textDim, minHeight: 38 }]}>
+        {auto.line}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The Downloads playlist as a row of the list. */
+function DownloadsRow({ auto }: { auto: AutoPlaylist }) {
+  const t = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={auto.title} onPress={openDownloads} unstable_pressDelay={TOUCH_DELAY} android_ripple={{ color: t.glass(0.1) }} style={{ height: 72, flexDirection: 'row', alignItems: 'center' }}>
+      <Mosaic covers={auto.covers} side={56} radius={t.tokens.radius.thumb} />
+      <View style={{ flex: 1, marginLeft: 16 }}>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
+          {auto.title}
+        </Text>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
+          {auto.line}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
 
 /** The tab Library opens on: the others are picked over it, and cleared back to it. */
 const FIRST: LibTab = 'Playlists';
@@ -61,7 +102,16 @@ function Head({ tab }: { tab: LibTab }) {
           ) : null}
           {tabs.map(([id, label], i) => (
             <Arrive key={id} seq={i} rise={6}>
-              <Chip label={tr(label)} selected={id === tab} onPress={() => (id === tab ? go(page) : shell({ type: 'Swap', page: { kind: 'Library', id } }))} />
+              <Chip
+                label={tr(label)}
+                selected={id === tab}
+                onPress={() => {
+                  if (id === tab) return go(page);
+                  // Downloads opens on its lists, whichever was open last.
+                  if (id === 'Downloads') act({ type: 'OpenKept', id: null });
+                  shell({ type: 'Swap', page: { kind: 'Library', id } });
+                }}
+              />
             </Arrive>
           ))}
         </ChipRow>
@@ -73,7 +123,7 @@ function Head({ tab }: { tab: LibTab }) {
 
 /** The cards, side by side as many to a line as fit, 16 apart as YouTube Music's grid
  * (two of 192 on a phone). */
-export function Grid({ cards }: { cards: CardData[] }) {
+export function Grid({ cards, lead }: { cards: CardData[]; lead?(width: number): ReactNode }) {
   const { width } = useWindowDimensions();
   const card = useCardWidth();
   const room = width - 2 * GUTTER;
@@ -81,6 +131,7 @@ export function Grid({ cards }: { cards: CardData[] }) {
   const w = Math.floor((room - 16 * (cols - 1)) / cols);
   return (
     <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 16 }}>
+      {lead ? lead(w) : null}
       {cards.map((c, k) => (
         <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={16}>
           <Card card={c} width={w} even />
@@ -92,10 +143,11 @@ export function Grid({ cards }: { cards: CardData[] }) {
 
 /** The cards as YouTube Music lists them: rows 72 apart, a 56-point cover (round for an
  * artist), the name and what it is, ⋮ at the edge. */
-function Rows({ cards }: { cards: CardData[] }) {
+function Rows({ cards, lead }: { cards: CardData[]; lead?: ReactNode }) {
   const t = useTheme();
   return (
     <ArriveGroup>
+      {lead}
       {cards.map((c, k) => (
         <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={10}>
           <Pressable
@@ -272,11 +324,11 @@ export function Library({ tab }: { tab: LibTab }) {
         <Note text={tr('nav-no-downloads')} top={20} />
       ) : cards ? (
         <>
-          {cards.cards.length ? <SortLine sort={cards.sort} grid={grid} setGrid={setGrid} /> : null}
+          {cards.cards.length || cards.downloads ? <SortLine sort={cards.sort} grid={grid} setGrid={setGrid} /> : null}
           {grid ? (
-            <Grid cards={cards.cards} />
+            <Grid cards={cards.cards} lead={cards.downloads ? (w) => <DownloadsTile auto={cards.downloads!} width={w} /> : undefined} />
           ) : (
-            <Rows cards={cards.cards} />
+            <Rows cards={cards.cards} lead={cards.downloads ? <DownloadsRow auto={cards.downloads} /> : undefined} />
           )}
           {/* Room for the New button over the last row. */}
           {cards.newPlaylist ? <View style={{ height: 56 }} /> : null}

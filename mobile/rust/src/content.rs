@@ -2760,29 +2760,34 @@ impl Content {
                 None => Value::Null,
                 Some(u) => self.songs_view(page, &u, hide),
             },
-            Page::Library(tab @ (LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts)) => match &self.library {
-                None => Value::Null,
-                Some(l) => {
-                    let list = match tab {
-                        LibTab::Playlists => &l.playlists,
-                        LibTab::Albums => &l.albums,
-                        LibTab::Artists => &l.artists,
-                        _ => &l.podcasts,
-                    };
-                    let list = cards(list);
-                    let order = self.find.cards(page, &list);
-                    let order = if *tab == LibTab::Playlists { crate::lists::pinned_first(&self.pinned, &list, order) } else { order };
-                    let (sort, label, options) = self.sort_of(page, false);
-                    json!({
-                        "cards": order.iter().map(|&i| &list[i]).collect::<Vec<_>>(),
-                        "newPlaylist": *tab == LibTab::Playlists,
-                        "sort": json!({
-                            "label": label,
-                            "options": options.iter().filter(|_| !list.is_empty()).map(|(s, name)| json!({ "key": sort_key(*s), "label": name, "on": *s == sort })).collect::<Vec<_>>(),
-                        }),
-                    })
+            Page::Library(tab @ (LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts)) => {
+                // The Downloads playlist leads the account's own.
+                let downloads = if *tab == LibTab::Playlists && self.library.is_some() { self.downloads_entry(hide) } else { Value::Null };
+                match &self.library {
+                    None => Value::Null,
+                    Some(l) => {
+                        let list = match tab {
+                            LibTab::Playlists => &l.playlists,
+                            LibTab::Albums => &l.albums,
+                            LibTab::Artists => &l.artists,
+                            _ => &l.podcasts,
+                        };
+                        let list = cards(list);
+                        let order = self.find.cards(page, &list);
+                        let order = if *tab == LibTab::Playlists { crate::lists::pinned_first(&self.pinned, &list, order) } else { order };
+                        let (sort, label, options) = self.sort_of(page, false);
+                        json!({
+                            "cards": order.iter().map(|&i| &list[i]).collect::<Vec<_>>(),
+                            "newPlaylist": *tab == LibTab::Playlists,
+                            "downloads": downloads,
+                            "sort": json!({
+                                "label": label,
+                                "options": options.iter().filter(|_| !list.is_empty()).map(|(s, name)| json!({ "key": sort_key(*s), "label": name, "on": *s == sort })).collect::<Vec<_>>(),
+                            }),
+                        })
+                    }
                 }
-            },
+            }
             Page::Artist(id) => match self.artist.as_ref().filter(|a| &a.id == id) {
                 None => Value::Null,
                 Some(a) => artist_view(a, self.subscribing.is_some(), &shows, &cards),

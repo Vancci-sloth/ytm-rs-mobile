@@ -67,6 +67,8 @@ nav-no-uploads = No uploads yet
 nav-open-folder = Open folder
 nav-kept-playlists = Kept playlists
 nav-all-downloads = All downloads
+# Library's Downloads playlist, made of every song downloaded: what it is, before how many songs.
+nav-auto-playlist = Automatic playlist
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 # The Android app's Library › Downloads note: the songs are on the phone.

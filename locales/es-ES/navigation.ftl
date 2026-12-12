@@ -62,6 +62,7 @@ nav-no-uploads = Aún no hay subidas
 nav-open-folder = Abrir carpeta
 nav-kept-playlists = Listas que se mantienen descargadas
 nav-all-downloads = Todas las descargas
+nav-auto-playlist = Lista automática
 nav-offline-track-missing = Archivo no disponible
 nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
 # The Android app's Library › Downloads note: the songs are on the phone.
