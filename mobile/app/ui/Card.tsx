@@ -78,7 +78,15 @@ export function Card({ card, width, even }: { card: CardData; width: number; eve
       {/* No menu button, as YouTube Music's cards: a long press opens it. */}
       {/* In a grid every card keeps room for two lines under its name, so the rows line up. */}
       <View style={even ? { minHeight: 38 } : null}>
-        <Linked text={card.subtitle} links={card.links} style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]} color={t.color.textDim} lines={2} />
+        <Linked
+          text={card.subtitle}
+          links={card.links}
+          style={[t.font('regular', 14), { textAlign: card.round ? 'center' : 'left' }]}
+          color={t.color.textDim}
+          lines={2}
+          onPress={() => act({ type: 'Open', target: card.target })}
+          onLongPress={menu}
+        />
       </View>
       {/* The play button: 44 across, 30 in from the cover's corner, rising 8 into place. */}
       <Animated.View

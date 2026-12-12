@@ -65,8 +65,28 @@ export function Equalizer({ side, playing, color }: { side: number; playing: boo
   );
 }
 
-/** Artists' names, each with a page opening it (`widgets::linked_text`). */
-export function Linked({ text, links, style, color, linkColor, lines = 1 }: { text: string; links: { name: string; id?: string | null }[]; style: StyleProp<TextStyle>; color: string; linkColor?: string; lines?: number }) {
+/** Artists' names, each with a page opening it (`widgets::linked_text`). The text
+ * holds the touch wherever it's tapped: what isn't a name does `onPress` and
+ * `onLongPress`, those of the row or card it's in. */
+export function Linked({
+  text,
+  links,
+  style,
+  color,
+  linkColor,
+  lines = 1,
+  onPress,
+  onLongPress,
+}: {
+  text: string;
+  links: { name: string; id?: string | null }[];
+  style: StyleProp<TextStyle>;
+  color: string;
+  linkColor?: string;
+  lines?: number;
+  onPress?(): void;
+  onLongPress?(e: GestureResponderEvent): void;
+}) {
   // The names in the text, in order, each found once.
   const parts: { s: string; id?: string }[] = [];
   let rest = text;
@@ -79,7 +99,7 @@ export function Linked({ text, links, style, color, linkColor, lines = 1 }: { te
   }
   if (rest) parts.push({ s: rest });
   return (
-    <Text numberOfLines={lines} style={[style, { color }]}>
+    <Text numberOfLines={lines} style={[style, { color }]} suppressHighlighting onPress={onPress} onLongPress={onLongPress}>
       {parts.map((p, i) =>
         p.id ? (
           <Text key={i} suppressHighlighting style={linkColor ? { color: linkColor } : undefined} onPress={() => act({ type: 'Open', target: { Artist: p.id } })}>
@@ -245,8 +265,9 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
           {sub ? (
             <View pointerEvents="box-none" style={{ flexDirection: 'row', alignItems: 'center' }}>
               {track.dl ? <DownloadMark /> : null}
-              <View pointerEvents="box-none" style={{ flex: 1 }}>
-                <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 14)} color={c.textDim} />
+              {/* As wide as its words, so the row's own press takes the rest of the line. */}
+              <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-start' }}>
+                <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 14)} color={c.textDim} onPress={onPress} onLongPress={menu} />
               </View>
             </View>
           ) : null}
