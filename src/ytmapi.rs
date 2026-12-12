@@ -726,8 +726,9 @@ fn local_tz() -> (String, i32) {
     (name, utc_offset_minutes())
 }
 
+/// How many minutes local time is ahead of UTC now.
 #[cfg(windows)]
-fn utc_offset_minutes() -> i32 {
+pub(crate) fn utc_offset_minutes() -> i32 {
     #[repr(C)]
     struct SystemTime([u16; 8]);
     #[repr(C)]
@@ -755,8 +756,9 @@ fn utc_offset_minutes() -> i32 {
     }
 }
 
+/// How many minutes local time is ahead of UTC now.
 #[cfg(unix)]
-fn utc_offset_minutes() -> i32 {
+pub(crate) fn utc_offset_minutes() -> i32 {
     // SAFETY: localtime_r fills the out-parameter from a valid time_t.
     unsafe {
         let now = libc::time(std::ptr::null_mut());

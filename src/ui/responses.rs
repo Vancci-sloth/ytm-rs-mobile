@@ -800,6 +800,8 @@ impl App {
                 self.online_wait = wait;
             }
             Resp::Reachable(_) => {}
+            // Asked for only by the phone's Your Recap.
+            Resp::Recap(_) => {}
             // A playlist's panel on a phone's Home.
             Resp::Preview { .. } => {}
             Resp::Offline => self.on_offline(None),

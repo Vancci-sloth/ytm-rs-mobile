@@ -57,7 +57,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
             Page::Artist(id) => artist(app, ui, id, now),
             Page::Library(tab) => library(app, ui, *tab, now),
-            Page::Settings => {}
+            // Your Recap is the phone's: the desktop has no way there.
+            Page::Settings | Page::Recap => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
         }

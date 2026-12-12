@@ -78,3 +78,38 @@ nav-offline-downloads = Songs saved on this computer. They play from their files
 nav-offline-downloads-android = Songs saved on this phone. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.
 nav-find-music = Find music
+
+## Your Recap, from the Android app's account page.
+
+nav-recap = Your Recap
+# The app's own count of this year's listening, as its section's title.
+recap-year = Your { $year } in this app
+# Before a date, such as "Counting since December 12, 2026".
+recap-since = Counting since
+recap-minutes = { $count ->
+    [one] minute listened
+   *[other] minutes listened
+}
+recap-plays = { $count ->
+    [one] play
+   *[other] plays
+}
+recap-songs = { $count ->
+    [one] song
+   *[other] songs
+}
+recap-artists = { $count ->
+    [one] artist
+   *[other] artists
+}
+# Under a song or an artist: the minutes and plays counted for it this year.
+recap-time-plays = { $minutes } min · { $count ->
+    [one] { $plays } play
+   *[other] { $plays } plays
+}
+recap-top-songs = Top songs
+recap-top-artists = Top artists
+recap-nothing-yet = Play some music and your minutes will show up here.
+recap-count-note = Counted while music plays in this app. YouTube Music's own Recap counts everything you play on YouTube, but it only shows your full year in its own app.
+recap-playlists = Your Recap playlists
+recap-sign-in = Sign in to see your Recap playlists and what you've had on repeat.

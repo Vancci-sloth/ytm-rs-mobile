@@ -147,7 +147,7 @@ only).
 | Name and handle, Switch account, Manage your Google Account | Partly: channels of the one account, in Settings |
 | Your channel | Missing |
 | Downloads, History, Settings | Have |
-| Your Recap | Partly: Recaps come as playlists on Home |
+| Your Recap | Partly: its own page, with this app's own count of the year (minutes, plays, top songs and artists, from the day it started counting), the Recap playlists and what's on repeat. YouTube gives its full Recap (the year's minutes, the cards) only to its own apps |
 | Badges | Missing |
 | Help & feedback, Privacy, Terms | Missing |
 | Get Music Premium | Not ours |

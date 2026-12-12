@@ -77,3 +77,37 @@ nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde 
 nav-offline-downloads-android = Canciones guardadas en este teléfono. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
 nav-no-downloads = Aún no hay descargas. Descarga una canción desde su menú ⋮, o un álbum o lista completos desde su página.
 nav-find-music = Buscar música
+## Your Recap, from the Android app's account page.
+
+nav-recap = Tu Recap
+# The app's own count of this year's listening, as its section's title.
+recap-year = Tu { $year } en esta app
+# Before a date, such as "Counting since December 12, 2026".
+recap-since = Contando desde el
+recap-minutes = { $count ->
+    [one] minuto escuchado
+   *[other] minutos escuchados
+}
+recap-plays = { $count ->
+    [one] reproducción
+   *[other] reproducciones
+}
+recap-songs = { $count ->
+    [one] canción
+   *[other] canciones
+}
+recap-artists = { $count ->
+    [one] artista
+   *[other] artistas
+}
+# Under a song or an artist: the minutes and plays counted for it this year.
+recap-time-plays = { $minutes } min · { $count ->
+    [one] { $plays } reproducción
+   *[other] { $plays } reproducciones
+}
+recap-top-songs = Canciones más escuchadas
+recap-top-artists = Artistas más escuchados
+recap-nothing-yet = Pon algo de música y aquí aparecerán tus minutos.
+recap-count-note = Se cuenta mientras suena música en esta app. El Recap de YouTube Music cuenta todo lo que escuchas en YouTube, pero tu año completo solo lo muestra en su propia app.
+recap-playlists = Tus playlists del Recap
+recap-sign-in = Inicia sesión para ver tus playlists del Recap y lo que has tenido en repetición.

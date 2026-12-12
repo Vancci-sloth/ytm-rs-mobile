@@ -91,7 +91,7 @@ export type Jam = {
 
 /** `nav::Page`, as the core writes it. */
 export type Page =
-  | { kind: 'Home' | 'Explore' | 'Settings' | 'Transfer' | 'Jam' }
+  | { kind: 'Home' | 'Explore' | 'Settings' | 'Transfer' | 'Jam' | 'Recap' }
   | { kind: 'Library'; id: LibTab }
   | { kind: 'Mood' | 'Search' | 'Album' | 'Playlist' | 'Artist'; id: string };
 export type LibTab = 'Playlists' | 'Saved' | 'Songs' | 'Albums' | 'Artists' | 'Podcasts' | 'History' | 'Uploads' | 'Downloads';

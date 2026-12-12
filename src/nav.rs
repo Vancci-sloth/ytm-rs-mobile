@@ -20,6 +20,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// Your Recap: the phone's, from its account page.
+    Recap,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug, Serialize, Deserialize)]

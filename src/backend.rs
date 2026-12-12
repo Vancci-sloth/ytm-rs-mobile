@@ -65,6 +65,9 @@ pub enum Req {
     Preview(String),
     Library,
     History,
+    /// What YouTube Music gives of the account's Recap (`ytm::recap`): the phone's Your Recap.
+    #[allow(dead_code)]
+    Recap,
     /// Songs the account uploaded to YouTube Music.
     Uploads,
     /// The signed-in account's name and photo.
@@ -205,6 +208,7 @@ impl Req {
             Req::Playlist { .. } | Req::Preview(_) => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
+            Req::Recap => crate::tr!("nav-recap"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
@@ -611,6 +615,8 @@ pub enum Resp {
     /// What was played, and the days it's filed under: the phone heads its list with
     /// them, the desktop shows one list.
     History(Vec<Track>, #[allow(dead_code)] ytm::HistoryDays),
+    #[allow(dead_code)]
+    Recap(ytm::Recap),
     Uploads(Vec<Track>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
@@ -746,6 +752,7 @@ impl Resp {
                 | Resp::SearchMore { .. }
                 | Resp::Library(_)
                 | Resp::History(..)
+                | Resp::Recap(_)
                 | Resp::Uploads(_)
                 | Resp::Account { .. }
                 | Resp::Channels(_)
@@ -1762,6 +1769,7 @@ impl Backend {
                     let (tracks, days) = ytm::history(api).await?;
                     Resp::History(tracks, days)
                 }
+                Req::Recap => Resp::Recap(ytm::recap(api).await?),
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;

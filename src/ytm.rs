@@ -1958,6 +1958,103 @@ pub async fn history(api: &Api) -> anyhow::Result<(Vec<Track>, HistoryDays)> {
     Ok((tracks, days))
 }
 
+/// What YouTube Music shows a web client of the account's Recap. The Recap itself (the
+/// year's minutes, its top artist, the cards) only goes to its own apps: the web gets
+/// "Update YouTube Music" for `FEmusic_listening_review`. What it does give is the Recap's
+/// playlists, on Home, and what's been on repeat lately, on the account's own channel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recap {
+    /// The year's Recap and each season's, as Home lists them (newest first).
+    pub playlists: Vec<Card>,
+    /// Songs, artists and videos on repeat lately, from the account's channel: private,
+    /// with their plays or minutes in each one's subtitle.
+    pub on_repeat: Vec<Shelf>,
+}
+
+/// How many of Home's pages are looked through for the Recaps shelf, which comes far down.
+const RECAP_PAGES: usize = 8;
+
+/// The Recap's playlists and what's on repeat, as [`Recap`] says.
+pub async fn recap(api: &Api) -> anyhow::Result<Recap> {
+    let mut v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_home" })).await?;
+    let mut sec = v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"].clone();
+    let (mut playlists, mut channel) = (Vec::new(), None);
+    for page in 0..RECAP_PAGES {
+        let found = recap_shelf(&sec["contents"]);
+        channel = channel.or_else(|| own_channel(&sec["contents"]));
+        if let Some(cards) = found {
+            playlists = cards;
+            break;
+        }
+        let Some(token) = continuation(&sec).filter(|_| page + 1 < RECAP_PAGES) else { break };
+        v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+        sec = v["continuationContents"]["sectionListContinuation"].clone();
+    }
+    let on_repeat = match &channel {
+        Some(id) => {
+            let page = api.call_signed_in("browse", json!({ "browseId": id })).await?;
+            on_repeat(&page["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"])
+        }
+        None => Vec::new(),
+    };
+    log::info!("recap: {} playlist(s), {} shelf(s) on repeat, channel {}", playlists.len(), on_repeat.len(), channel.is_some());
+    Ok(Recap { playlists, on_repeat })
+}
+
+/// The Recaps shelf among Home's: the one whose cards have Recap covers, which come from
+/// `gstatic.com/music/listening_review/` in any language.
+fn recap_shelf(contents: &Value) -> Option<Vec<Card>> {
+    arr(contents).iter().find_map(|s| {
+        let items = arr(&s["musicCarouselShelfRenderer"]["contents"]);
+        let recap = |i: &&Value| {
+            arr(&i["musicTwoRowItemRenderer"]["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"])
+                .iter()
+                .any(|t| t["url"].as_str().is_some_and(|u| u.contains("/music/listening_review/")))
+        };
+        let cards: Vec<Card> = items.iter().filter(recap).filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect();
+        (!cards.is_empty()).then_some(cards)
+    })
+}
+
+/// The account's own channel, from a Home shelf heading that leads to it (Listen again's
+/// picture, the Recaps' title).
+fn own_channel(contents: &Value) -> Option<String> {
+    arr(contents).iter().find_map(|s| {
+        let h = &s["musicCarouselShelfRenderer"]["header"]["musicCarouselShelfBasicHeaderRenderer"];
+        let leads = [&h["thumbnail"]["musicThumbnailRenderer"]["onTap"], &h["title"]["runs"][0]["navigationEndpoint"]];
+        leads.into_iter().find_map(|nav| {
+            let nav = if nav["browseEndpoint"].is_null() { &nav["navigationEndpoint"] } else { nav };
+            (page_type(nav) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL")).then(|| nav["browseEndpoint"]["browseId"].as_str()).flatten().filter(|id| id.starts_with("UC")).map(str::to_owned)
+        })
+    })
+}
+
+/// The account channel's shelves of what's on repeat: its songs as rows, its artists as
+/// cards. Its public playlists aren't. Videos are left out, as on Home.
+fn on_repeat(contents: &Value) -> Vec<Shelf> {
+    arr(contents)
+        .iter()
+        .filter_map(|s| {
+            let r = &s["musicShelfRenderer"];
+            if r.is_null() {
+                return shelf(s);
+            }
+            let tracks: Vec<Track> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect();
+            let rows = tracks.len().max(1);
+            (!tracks.is_empty()).then(|| Shelf {
+                title: text(&r["title"]).unwrap_or_default(),
+                strapline: text(&r["strapline"]),
+                strap_thumb: None,
+                own: false,
+                look: ShelfLook::Row,
+                more: None,
+                kind: ShelfKind::Songs { tracks, rows },
+            })
+        })
+        .filter(|s| !matches!(&s.kind, ShelfKind::Cards(cards) if cards.iter().all(|c| matches!(c.target, Target::Playlist(_)))))
+        .collect()
+}
+
 /// Songs the account uploaded (Library > Uploads on music.youtube.com).
 pub async fn uploads(api: &Api) -> anyhow::Result<Vec<Track>> {
     let v = api.call_signed_in("browse", json!({ "browseId": format!("{UPLOADS}tracks") })).await?;
@@ -3466,6 +3563,64 @@ mod tests {
     /// A card of a Home shelf, trimmed from YouTube Music's answers (December 2026).
     fn home_card(title: &str, nav: Value) -> Value {
         json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": title}]}, "subtitle": {"runs": [{"text": "Someone"}]}, "navigationEndpoint": nav}})
+    }
+
+    /// A card with a picture, as the Recaps shelf has them.
+    fn pictured_card(title: &str, cover: &str, playlist: &str) -> Value {
+        let nav = json!({"browseEndpoint": {"browseId": format!("VL{playlist}"), "params": "ggMEgAKvCA%3D%3D", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}});
+        let mut c = home_card(title, nav);
+        c["musicTwoRowItemRenderer"]["thumbnailRenderer"] = json!({"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": cover, "width": 544, "height": 544}]}}});
+        c
+    }
+
+    /// Home's Recaps shelf (December 2026, trimmed), told by its covers whatever the
+    /// language, and the account's channel from its title.
+    #[test]
+    fn finds_the_recap_playlists_and_the_channel() {
+        let channel = json!({"browseEndpoint": {"browseId": "UCqToQ_KibhO8-QNZAET9LPQ", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
+        let contents = json!([
+            {"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Mixes para ti"}]}}}, "contents": [pictured_card("Mix 1", "https://lh3.googleusercontent.com/x", "RDAMPL1")]}},
+            {"musicCarouselShelfRenderer": {
+                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Resúmenes", "navigationEndpoint": channel}]}}},
+                "contents": [
+                    pictured_card("Resumen de 2026", "https://www.gstatic.com/music/listening_review/YEARLY_REVIEW_2026_544x544.png", "LRYRUoBd2DBA"),
+                    pictured_card("Resumen de sep.-nov. de 2026", "https://www.gstatic.com/music/listening_review/FALL_2026_544x544.png", "RDRPUCqToQ"),
+                ],
+            }},
+        ]);
+        let cards = recap_shelf(&contents).unwrap();
+        assert_eq!(cards.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Resumen de 2026", "Resumen de sep.-nov. de 2026"]);
+        assert_eq!(cards[0].target, Target::Playlist("LRYRUoBd2DBA".into()));
+        assert_eq!(own_channel(&contents).as_deref(), Some("UCqToQ_KibhO8-QNZAET9LPQ"));
+        assert_eq!(recap_shelf(&json!([contents[0].clone()])), None);
+    }
+
+    /// The account's channel page (December 2026, trimmed): its songs on repeat as rows,
+    /// its artists on repeat as cards; its public playlists left out.
+    #[test]
+    fn reads_what_is_on_repeat() {
+        let artist = |id: &str| json!({"browseEndpoint": {"browseId": id, "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}});
+        let song = json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "La Bachata", "navigationEndpoint": {"watchEndpoint": {"videoId": "TiM_TFpT_DE"}}}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Manuel Turizo", "navigationEndpoint": artist("UCfh2j2Dq-aSeLhzuPOsnhVg")}, {"text": " • "}, {"text": "4 plays"}]}}},
+            ],
+            "playlistItemData": {"videoId": "TiM_TFpT_DE"},
+        }});
+        let mut feid = home_card("Feid", artist("UCc3e8O2V5_7OA300ursDyFQ"));
+        feid["musicTwoRowItemRenderer"]["subtitle"] = json!({"runs": [{"text": "49 minutes"}]});
+        let contents = json!([
+            {"musicShelfRenderer": {"title": {"runs": [{"text": "Songs on repeat"}]}, "strapline": {"runs": [{"text": "RECENT • PRIVATE"}]}, "contents": [song]}},
+            {"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Artists on repeat"}]}}}, "contents": [feid]}},
+            {"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Playlists"}]}}}, "contents": [pictured_card("Mine", "https://x", "PL1")]}},
+        ]);
+        let shelves = on_repeat(&contents);
+        assert_eq!(shelves.len(), 2);
+        let ShelfKind::Songs { tracks, .. } = &shelves[0].kind else { panic!("songs as rows") };
+        assert_eq!((tracks[0].title.as_str(), tracks[0].plays), ("La Bachata", Some(4)));
+        assert_eq!(shelves[0].strapline.as_deref(), Some("RECENT • PRIVATE"));
+        let ShelfKind::Cards(cards) = &shelves[1].kind else { panic!("artists as cards") };
+        assert_eq!((cards[0].title.as_str(), cards[0].subtitle.as_str()), ("Feid", "49 minutes"));
     }
 
     fn home_playlist(id: &str, params: &str) -> Value {
