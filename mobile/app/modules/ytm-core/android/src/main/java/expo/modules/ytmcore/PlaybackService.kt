@@ -1,6 +1,9 @@
 package expo.modules.ytmcore
 
 import android.app.PendingIntent
+import android.os.Build
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -18,11 +21,17 @@ class PlaybackService : MediaSessionService() {
     CoreHost.start(this)
     val player = CorePlayer(this)
     val builder = MediaSession.Builder(this, player)
+    // Android 13's player, on the lock screen and in the shade, shows the cover as "Tajo".
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      builder.setBitmapLoader(CacheBitmapLoader(TajoBitmapLoader(this)))
+    }
     // A tap on the notification opens the app.
     packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
       builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     }
     session = builder.build()
+    // The app's own mark where Android's player shows whose it is, not Media3's ▶.
+    setMediaNotificationProvider(DefaultMediaNotificationProvider(this).apply { setSmallIcon(R.drawable.onii_notification) })
   }
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

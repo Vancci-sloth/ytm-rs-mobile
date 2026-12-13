@@ -225,7 +225,17 @@ class CorePlayer(private val context: Context) : SimpleBasePlayer(Looper.getMain
       if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) mediaCommand(MediaCommand.Pause)
     }
   }
-  private var noisyRegistered = false
+  private var listening = false
+
+  /** The screen off or on while music plays: Settings › Playback › Lock screen › Full's page. */
+  private val screen = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      when (intent.action) {
+        Intent.ACTION_SCREEN_OFF -> LockScreen.onScreenOff(context)
+        Intent.ACTION_SCREEN_ON -> LockScreen.onScreenOn(context)
+      }
+    }
+  }
 
   private val wakeLock =
     context.getSystemService(PowerManager::class.java)
@@ -249,12 +259,18 @@ class CorePlayer(private val context: Context) : SimpleBasePlayer(Looper.getMain
   }
 
   private fun setPlaying(playing: Boolean) {
-    if (playing && !noisyRegistered) {
+    if (playing && !listening) {
       ContextCompat.registerReceiver(context, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
-      noisyRegistered = true
-    } else if (!playing && noisyRegistered) {
+      val screenFilter = IntentFilter().apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+        addAction(Intent.ACTION_SCREEN_ON)
+      }
+      ContextCompat.registerReceiver(context, screen, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+      listening = true
+    } else if (!playing && listening) {
       context.unregisterReceiver(noisy)
-      noisyRegistered = false
+      context.unregisterReceiver(screen)
+      listening = false
     }
     // Songs stream: the next one downloads while this one plays, screen off or not.
     if (playing) {

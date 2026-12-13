@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -33,6 +34,9 @@ object CoreHost {
   /** What the system's media controls show, as last told; the session follows it. */
   var media: MediaState? = null
     private set
+  /** When `media` came (`SystemClock.elapsedRealtime`): its position counts on from then while playing. */
+  var mediaAt = 0L
+    private set
   private val mediaListeners = mutableListOf<(MediaState) -> Unit>()
 
   private val listener = object : Listener {
@@ -40,6 +44,7 @@ object CoreHost {
       if (event is Event.Media) {
         main.post {
           media = event.state
+          mediaAt = SystemClock.elapsedRealtime()
           mediaListeners.toList().forEach { it(event.state) }
         }
         return

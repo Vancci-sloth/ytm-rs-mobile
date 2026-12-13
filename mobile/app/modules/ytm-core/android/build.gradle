@@ -25,4 +25,6 @@ dependencies {
   implementation "net.java.dev.jna:jna:5.17.0@aar"
   // The media session: notification, lock screen, headphone and Bluetooth buttons.
   implementation "androidx.media3:media3-session:1.9.1"
+  // Its loader of covers, which the lock screen's player gets them drawn through (TajoArt).
+  implementation "androidx.media3:media3-datasource:1.9.1"
 }

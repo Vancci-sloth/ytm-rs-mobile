@@ -248,8 +248,8 @@ macro_rules! tr {
 mod tests {
     use super::*;
 
-    /// Every id that `tr!` asks for in `src` and the Android core, or `tr('…')` in the
-    /// Android app's screens, with where.
+    /// Every id that `tr!` asks for in `src` and the Android core, `tr('…')` in the
+    /// Android app's screens or `tr("…")` in its Kotlin, with where.
     fn used_ids() -> Vec<(String, String)> {
         fn walk(dir: &std::path::Path, exts: &[&str], call: &str, out: &mut Vec<(String, String)>) {
             let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -279,6 +279,7 @@ mod tests {
         walk(&root.join("src"), &["rs"], "tr!(\"", &mut out);
         walk(&root.join("mobile/rust/src"), &["rs"], "tr!(\"", &mut out);
         walk(&root.join("mobile/app"), &["ts", "tsx"], "tr('", &mut out);
+        walk(&root.join("mobile/app/modules/ytm-core/android/src/main/java/expo"), &["kt"], "tr(\"", &mut out);
         // The Song info pickers construct their IDs from the offered service codes.
         out.extend(crate::locale::LANGUAGES.iter().map(|l| (format!("content-language-{}", l.0.to_ascii_lowercase()), "src/locale.rs".to_owned())));
         out.extend(crate::locale::COUNTRIES.iter().map(|c| (format!("content-country-{}", c.0.to_ascii_lowercase()), "src/locale.rs".to_owned())));

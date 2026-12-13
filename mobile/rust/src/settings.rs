@@ -497,7 +497,17 @@ fn playback(s: &Sources) -> Section {
     }
     rows.push(row("skip_silence", tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), toggle(flag("skip_silence", false))));
     rows.push(row("keep_screen_on", tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), toggle(flag("keep_screen_on", false))));
+    // The phone's own: Android's player on the lock screen, or Onii-Sound's whole page
+    // over it (the app's `LockScreenActivity`, which reads this through `api::setting`).
+    let lock_screens = vec![("simple".to_owned(), tr!("settings-lock-screen-simple").to_owned()), ("full".to_owned(), tr!("settings-lock-screen-full").to_owned())];
+    rows.push(row("lock_screen", tr!("settings-lock-screen"), Some(tr!("settings-lock-screen-desc")), choice(&lock_screen(), lock_screens, 140)));
     section(tr!("settings-playback"), rows)
+}
+
+/// Settings › Playback › Lock screen: `simple` (Android's player) or `full`.
+fn lock_screen() -> String {
+    let full = get("lock_screen").as_deref() == Some("full");
+    (if full { "full" } else { "simple" }).to_owned()
 }
 
 /// A speed as it's shown: 1×, 1.5×, 1.25×.
@@ -1432,6 +1442,7 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
             s.audio.set_spectrum(on);
             crate::look::changed();
         }
+        "lock_screen" => put(key, if text == "full" { "full" } else { "simple" }),
         "keep_screen_on" => {
             put_flag(key, on);
             // How the player stands says whether the screen stays on.

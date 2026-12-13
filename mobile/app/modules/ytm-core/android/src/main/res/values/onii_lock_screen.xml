@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="onii_lock_screen_ink">#0A0A0B</color>
+  <!-- Onii-Sound's lock screen (LockScreenActivity): the brand's ink from its first frame,
+       and none of an app's opening animation, as Android's own lock screen. -->
+  <style name="OniiLockScreen" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+    <item name="android:windowBackground">@color/onii_lock_screen_ink</item>
+    <item name="android:windowAnimationStyle">@null</item>
+  </style>
+</resources>

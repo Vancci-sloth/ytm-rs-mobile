@@ -540,6 +540,23 @@ pub fn settings_set(key: String, value: String) -> Result<String, CoreError> {
     Ok(out.to_string())
 }
 
+/// A setting as kept (`settings::get`), for the little the app's Android side reads
+/// itself: Settings › Playback › Lock screen.
+#[uniffi::export]
+pub fn setting(key: String) -> Option<String> {
+    core().ok()?;
+    crate::settings::get(&key)
+}
+
+/// The song heard and whether it's liked, as the player bar's heart has it, as JSON
+/// (`content::Content::heard_view`): for the app's own lock screen, which, unlike
+/// `ratings`, leaves the rows on show alone.
+#[uniffi::export]
+pub fn heard_rating() -> Result<String, CoreError> {
+    let core = core()?;
+    Ok(core.content.lock().unwrap().heard_view(&core.play).to_string())
+}
+
 /// Song ratings, as JSON (`content::Content::ratings_view`): of `rows` (their songs'
 /// ids, the rows now on show, which are asked about), and of the song heard, with
 /// Settings › Song ratings' switches. Read again on `Event::Content`.

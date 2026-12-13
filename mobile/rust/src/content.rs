@@ -1241,6 +1241,22 @@ impl Content {
     /// The ratings the app shows (`ratings::row`, `player_button`): of the songs in `rows`,
     /// now on show, and of the song heard, with Settings › Song ratings' switches. Liked
     /// songs are known to be liked; an unlike waiting on its Undo shows as none.
+    /// What's heard, as the player bar's heart likes it: a song version standing in for
+    /// the music video. `{track, liked, disliked}`, none before a song.
+    fn heard(&self, play: &Play) -> Option<Value> {
+        use crate::ytm::SongRating;
+        let pending = self.pending_unlikes();
+        let heard = play.with(|p| p.playing_as().or_else(|| p.current()).cloned())?;
+        let liked = play.with(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id)));
+        let disliked = self.song_ratings.get(&heard.id) == Some(SongRating::Dislike);
+        Some(json!({ "track": heard, "liked": liked && !pending.contains(&heard.id), "disliked": disliked }))
+    }
+
+    /// `ratings_view`'s song heard alone, with whether there's an account to like it with.
+    pub(crate) fn heard_view(&self, play: &Play) -> Value {
+        json!({ "signedIn": self.logged_in, "heard": self.heard(play) })
+    }
+
     pub(crate) fn ratings_view(&mut self, rows: Vec<String>, play: &Play) -> Value {
         use crate::ytm::SongRating;
         self.rows_shown = rows;
@@ -1253,14 +1269,7 @@ impl Content {
         let pending = self.pending_unlikes().to_vec();
         let rating = |id: &str| if pending.iter().any(|p| p == id) { Some(SongRating::Indifferent) } else { self.song_ratings.get(id).or(self.liked.contains(id).then_some(SongRating::Like)) };
         let rows: serde_json::Map<String, Value> = self.rows_shown.iter().map(|id| (id.clone(), json!(name(rating(id))))).collect();
-        // What's heard, as the player bar's heart likes it: a song version standing in for
-        // the music video.
-        let heard = play.with(|p| p.playing_as().or_else(|| p.current()).cloned());
-        let heard = heard.map(|t| {
-            let liked = play.with(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id)));
-            let disliked = self.song_ratings.get(&t.id) == Some(SongRating::Dislike);
-            json!({ "track": t, "liked": liked && !pending.contains(&t.id), "disliked": disliked })
-        });
+        let heard = self.heard(play);
         json!({
             "signedIn": self.logged_in,
             "icons": crate::settings::flag("ratings_list_icons", true),

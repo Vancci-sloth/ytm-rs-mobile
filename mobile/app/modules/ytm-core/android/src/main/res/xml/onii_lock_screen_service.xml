@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LockScreenService: no events, no window content, nothing done for the person; only
+     there so that the lock screen page may open as the screen goes off. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/onii_lock_screen_service_description"
+  android:summary="@string/onii_lock_screen_service_summary"
+  android:accessibilityFeedbackType="feedbackGeneric"
+  android:notificationTimeout="0"
+  android:canRetrieveWindowContent="false"
+  android:isAccessibilityTool="false" />

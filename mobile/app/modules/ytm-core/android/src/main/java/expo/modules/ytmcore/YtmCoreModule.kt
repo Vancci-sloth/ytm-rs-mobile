@@ -261,7 +261,12 @@ class YtmCoreModule : Module() {
     }
 
     Function("settingsSet") { key: String, value: String ->
-      uniffi.ytm_mobile.settingsSet(key, value)
+      val out = uniffi.ytm_mobile.settingsSet(key, value)
+      // Settings › Playback › Lock screen › Full shows over the lock screen: Android asks once.
+      if (key == "lock_screen" && value == "\"full\"") {
+        appContext.currentActivity?.let { activity -> activity.runOnUiThread { LockScreen.ask(activity) } }
+      }
+      out
     }
 
     // Settings › Playback › Keep screen on, while playing (the desktop's `awake`).

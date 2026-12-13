@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android's own Settings › Accessibility shows these, so they're Android's strings rather
+     than the locales' (`locales/`). -->
+<resources>
+  <string name="onii_lock_screen_service_label">Onii-Sound lock screen</string>
+  <string name="onii_lock_screen_service_summary">For Settings › Playback › Lock screen › Full</string>
+  <string name="onii_lock_screen_service_description">Lets Onii-Sound\'s full lock screen be there as soon as the screen comes on while music plays, rather than open a moment later. Onii-Sound reads nothing on your screen and does nothing else with it.</string>
+</resources>

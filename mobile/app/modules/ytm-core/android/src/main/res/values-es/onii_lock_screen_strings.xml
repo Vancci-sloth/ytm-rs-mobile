@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="onii_lock_screen_service_label">Pantalla de bloqueo de Onii-Sound</string>
+  <string name="onii_lock_screen_service_summary">Para Ajustes › Reproducción › Pantalla de bloqueo › Completa</string>
+  <string name="onii_lock_screen_service_description">Hace que la pantalla de bloqueo completa de Onii-Sound ya esté ahí en cuanto se enciende la pantalla mientras suena música, en vez de abrirse un momento después. Onii-Sound no lee nada de tu pantalla ni hace nada más con ella.</string>
+</resources>
