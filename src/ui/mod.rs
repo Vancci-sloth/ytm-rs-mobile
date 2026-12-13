@@ -941,6 +941,36 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
 }
 
 impl App {
+    /// The pages' background moves while music plays: the theme's drifting cover, or its
+    /// beat with the music (`scene::page`).
+    fn page_background_moves(&self) -> bool {
+        let b = &self.look().background;
+        matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverFullbleed) && ((self.anim_bg && b.speed > 0.0) || (self.reactive_bg && b.reactive > 0.0))
+    }
+
+    /// How long until the player bar shows a change, while a song plays: its progress line
+    /// a pixel further, or its time turning to the next second (played, or left).
+    fn progress_gap(&self, ctx: &egui::Context) -> Duration {
+        let status = &self.audio.status;
+        let pos = status.position_smooth().as_secs_f64();
+        let total = status.duration().map_or(0.0, |d| d.as_secs_f64());
+        let px = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique(shell::PROGRESS_PX))).unwrap_or(0.0) as f64;
+        // In the song's seconds: up to the next whole second played, ...
+        let mut song = 1.0 - pos.fract();
+        if total > 0.0 {
+            // ... the next whole second left, ...
+            let left = (total - pos).max(0.0).fract();
+            song = song.min(if left < 0.001 { 1.0 } else { left });
+            // ... and the line's next pixel.
+            if px >= 1.0 {
+                song = song.min(total / px);
+            }
+        }
+        // Just past the change, at the speed it plays.
+        let secs = song / f64::from(status.speed().max(0.1)) + 0.01;
+        Duration::from_secs_f64(secs.clamp(0.033, 0.5))
+    }
+
     /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
     /// playing's visualizer. The playing row's bars are drawn without it.
     fn sync_spectrum(&mut self) {
@@ -2238,8 +2268,9 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         recognize::tick(self, ctx);
-        // Frame pacing: idle costs nothing. While a song plays, every page and the
-        // now-playing view run at ~30 fps so the seekbar glides; a page showing the
+        // Frame pacing: idle costs nothing. While a song plays, the now-playing view and
+        // anything else that moves of itself run at ~30 fps; a page with only the seekbar
+        // moving draws when it has a pixel to move or a second to show; a page showing the
         // playing row's bars runs at 60, and the synced lyrics ask for 60 while they
         // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
@@ -2263,11 +2294,15 @@ impl eframe::App for App {
         } else if playing && !self.np_open && !self.mini.busy() && widgets::equalizer_shown(ctx) {
             // The playing row's bars need a steady, full rate to read as smooth.
             pace::repaint_after(ctx, Duration::from_millis(16));
-        } else if playing {
-            // The progress line and the time glide with the extrapolated position
-            // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.
-            // A line a few pixels a second needs no more than the now-playing view's 30.
+        } else if playing && (self.np_open || self.mini.busy() || self.player.shown_video().is_some() || self.page_background_moves()) {
+            // Something moves of itself: the now-playing view, the mini player, a video,
+            // a background that drifts or beats with the music.
             pace::repaint_after(ctx, Duration::from_millis(33));
+        } else if playing {
+            // On a page where only the progress line and the time move: a frame when the
+            // line has moved a whole pixel or the time shown turns, so it glides as at 30 fps
+            // (a frame for each step it can show) for a few frames a second.
+            pace::repaint_after(ctx, self.progress_gap(ctx));
         } else if self.player.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

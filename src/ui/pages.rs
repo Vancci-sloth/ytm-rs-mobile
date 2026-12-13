@@ -322,7 +322,8 @@ fn by_album_artists(song: &[Link], album: &[Link]) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
     let ListCtx { sel, find, drag, movable, page, own, album } = cx;
-    let shown = find.rows(page, tracks);
+    let found = find.found(page, tracks);
+    let shown = found.as_ref().map(|f| &*f.rows);
     let selecting = sel.on(page);
     let mods = ui.input(|i| i.modifiers);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
@@ -330,12 +331,13 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
     let reordered = find.reordered(page);
     let movable = movable && !selecting && !find.searching(page) && !reordered;
-    let n = shown.as_ref().map_or(tracks.len(), Vec::len);
+    let n = shown.map_or(tracks.len(), <[usize]>::len);
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
-    let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
+    // Their key stands for them, rather than hashing them all each frame.
+    let (drag_list, top) = (egui::Id::unique(("list", page)).with(found.as_ref().map(|f| f.key)), ui.cursor().top());
     let g = arrive::group(ui, ("list", page));
     widgets::visible_rows(ui, n, |ui, k| {
-        let i = shown.as_ref().map_or(k, |s| s[k]);
+        let i = shown.map_or(k, |s| s[k]);
         let t = &tracks[i];
         // Keyed on the song as well as the place: a song's open menu closes when the order
         // changes under it, instead of turning into another song's.
@@ -353,8 +355,8 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             if arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts)).clicked() {
                 if selecting || mods.command || mods.shift {
                     // A run of picks is of the rows on show, in their order on screen.
-                    sel.pick(page, i, mods.shift, shown.as_deref());
-                } else if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
+                    sel.pick(page, i, mods.shift, shown);
+                } else if let Some(s) = shown.filter(|_| reordered || find.searching(page)) {
                     // What's on show plays, in its order. (Hidden explicit songs alone: the queue
                     // leaves those out.)
                     acts.push(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k));
@@ -368,7 +370,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
         row_drag::carry(ui, drag, drag_list);
     } else if let Some(d) = row_drag::feedback(ui, drag, drag_list, row_drag::Rows { top, first: 0, lowest: 0, end: n, accent: rows.accent, spaced: None }) {
         // Past the last row on show is the end of the whole list.
-        let whole = |r: usize| shown.as_ref().map_or(r, |s| s.get(r).copied().unwrap_or(tracks.len()));
+        let whole = |r: usize| shown.map_or(r, |s| s.get(r).copied().unwrap_or(tracks.len()));
         acts.push(Action::PlaylistMove { from: whole(d.from), gap: whole(d.gap), id: d.id });
     }
 }
@@ -493,11 +495,11 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     }
     let Some((tracks, own)) = selectable(app, page) else { return };
     // With a list narrowed by find, "all" is what's on show.
-    let shown = app.find.rows(page, tracks);
-    let n = shown.as_ref().map_or(tracks.len(), Vec::len);
+    let found = app.find.found(page, tracks);
+    let n = found.as_ref().map_or(tracks.len(), |f| f.rows.len());
     // In the order on screen.
-    let picked: Vec<Track> = match &shown {
-        Some(s) => s.iter().filter(|i| app.selection.rows.contains(i)).map(|&i| tracks[i].clone()).collect(),
+    let picked: Vec<Track> = match &found {
+        Some(f) => f.rows.iter().filter(|i| app.selection.rows.contains(i)).map(|&i| tracks[i].clone()).collect(),
         None => app.selection.rows.iter().filter_map(|&i| tracks.get(i).cloned()).collect(),
     };
     let all = !picked.is_empty() && picked.len() == n;
@@ -558,7 +560,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
         let page = page.clone();
         app.selection.start(&page);
         if !all {
-            app.selection.rows = shown.map_or_else(|| (0..n).collect(), |s| s.into_iter().collect());
+            app.selection.rows = found.map_or_else(|| (0..n).collect(), |f| f.rows.iter().copied().collect());
         }
     }
     if done || !acts.is_empty() {

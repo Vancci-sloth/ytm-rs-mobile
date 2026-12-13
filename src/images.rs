@@ -15,12 +15,17 @@ use crate::backend::Backend;
 /// A failed download is tried again when it's next needed after this long.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// Thumbnails up to this size are also kept on disk, so the next launch shows them at
-/// once (the account picture, playlist covers, the home feed).
-const DISK_MAX_FILE: usize = 256 * 1024;
+/// once (the account picture, playlist covers, the home feed). Big enough for now
+/// playing's cover at 1200 px (150-400 KB), which is let go 30 s after it's last drawn
+/// and would otherwise come from the network each time it's shown again.
+const DISK_MAX_FILE: usize = 1024 * 1024;
 /// The disk cache is trimmed to this, oldest first, at launch.
 const DISK_BUDGET: u64 = 64 * 1024 * 1024;
 /// A page full of covers doesn't ask for them all at once.
 const MAX_DOWNLOADS: usize = 8;
+/// A picture still coming after this is given up on, and its turn goes to the next: the
+/// client's own timeout is per read, so one sent a trickle at a time would keep its turn.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Downloaded pictures not made into textures yet, kept in memory.
 const BYTES_BUDGET: usize = 32 * 1024 * 1024;
 
@@ -49,7 +54,10 @@ impl HttpImages {
     pub fn new(backend: Backend) -> Self {
         let dir = backend.data_dir().join("thumbs");
         let _ = std::fs::create_dir_all(&dir);
-        trim(&dir);
+        // Off the UI thread: a metadata read per file, thousands of them in a full cache,
+        // would hold up the window's first frame.
+        let trimmed = dir.clone();
+        std::thread::spawn(move || trim(&trimmed));
         Self { backend, cache: Default::default(), dir, turns: Arc::new(tokio::sync::Semaphore::new(MAX_DOWNLOADS)) }
     }
 }
@@ -145,16 +153,25 @@ impl BytesLoader for HttpImages {
                 backend.wake();
                 return;
             }
-            if let Ok(bytes) = std::fs::read(&file) {
-                // Touch it, so trimming drops pictures that aren't used any more.
-                let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            // The disk on the blocking pool: the runtime's few workers also carry the
+            // song's stream, and a slow disk (or a virus scanner) would hold them up.
+            let on_disk = tokio::task::spawn_blocking({
+                let file = file.clone();
+                move || {
+                    let bytes = std::fs::read(&file).ok()?;
+                    // Touch it, so trimming drops pictures that aren't used any more.
+                    let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                    Some(bytes)
+                }
+            });
+            if let Ok(Some(bytes)) = on_disk.await {
                 store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
                 backend.wake();
                 return;
             }
             let res = async {
                 let _turn = turns.acquire().await;
-                let resp = http.get(&uri).send().await?.error_for_status()?;
+                let resp = http.get(&uri).timeout(DOWNLOAD_TIMEOUT).send().await?.error_for_status()?;
                 let mime = resp
                     .headers()
                     .get(reqwest::header::CONTENT_TYPE)
@@ -166,7 +183,8 @@ impl BytesLoader for HttpImages {
             let entry = match res {
                 Ok((bytes, mime)) => {
                     if bytes.len() <= DISK_MAX_FILE {
-                        let _ = std::fs::write(&file, &bytes);
+                        let kept = bytes.clone();
+                        drop(tokio::task::spawn_blocking(move || std::fs::write(&file, &kept)));
                     }
                     Entry::Ready(Arc::from(&bytes[..]), mime)
                 }
@@ -469,13 +487,16 @@ fn downscaled_size([width, height]: [usize; 2], hint: SizeHint) -> Option<[usize
 }
 
 /// Raster decoders don't necessarily honor `SizeHint`; keep song files' embedded covers
-/// small when a row only asks to display a thumbnail.
+/// small when a row only asks to display a thumbnail. On the UI thread, as the texture is
+/// made: an embedded cover can be 3000 px, which Lanczos took a few hundred ms over,
+/// once per row scrolled into view. Averaging the pixels each one covers is many times
+/// quicker, and as clean when shrinking.
 fn downscale_cover(image: &egui::ColorImage, [new_width, new_height]: [usize; 2]) -> egui::ColorImage {
     let [width, height] = image.size;
     let rgba = image::RgbaImage::from_fn(width as u32, height as u32, |x, y| {
         image::Rgba(image.pixels[y as usize * width + x as usize].to_srgba_unmultiplied())
     });
-    let resized = image::imageops::resize(&rgba, new_width as u32, new_height as u32, image::imageops::FilterType::Lanczos3);
+    let resized = image::imageops::thumbnail(&rgba, new_width as u32, new_height as u32);
     egui::ColorImage::new(
         [new_width, new_height],
         resized.pixels().map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect(),

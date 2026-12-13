@@ -40,6 +40,11 @@ if (typeof structuredClone !== "function") {
 const IDLE: Duration = Duration::from_secs(20);
 /// YouTube rolls out new player versions every few days.
 const PLAYER_TTL: Duration = Duration::from_secs(3600);
+/// Preparing a player holds its lock, so every stream lookup waits on these fetches: the
+/// client's own timeout is per read, and a server answering a trickle at a time would
+/// otherwise hold them up for good. The page names the player; the script is ~4 MB.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Far longer than preparing a player or a solve takes, even on a slow machine.
 const JS_LIMIT: Duration = Duration::from_secs(60);
 
@@ -145,13 +150,13 @@ impl Solver {
     async fn prepare(&self, http: &reqwest::Client, variant: Variant) -> anyhow::Result<Player> {
         let id = match variant {
             Variant::Web => {
-                let iframe = http.get("https://www.youtube.com/iframe_api").send().await?.error_for_status()?.text().await?;
+                let iframe = http.get("https://www.youtube.com/iframe_api").timeout(PAGE_TIMEOUT).send().await?.error_for_status()?.text().await?;
                 player_id(&iframe).ok_or_else(|| anyhow::anyhow!("no player version in iframe_api"))?
             }
             // The page a TV opens, as the TV client's own browser asks for it (yt-dlp's
             // `_download_ytcfg`): its player is the one that client's URLs are signed for.
             Variant::Tv => {
-                let page = http.get("https://www.youtube.com/tv").header("User-Agent", crate::webmusic::TV_UA).send().await?.error_for_status()?.text().await?;
+                let page = http.get("https://www.youtube.com/tv").header("User-Agent", crate::webmusic::TV_UA).timeout(PAGE_TIMEOUT).send().await?.error_for_status()?.text().await?;
                 js_url_player_id(&page).ok_or_else(|| anyhow::anyhow!("no player version on YouTube's TV page"))?
             }
         };
@@ -162,7 +167,7 @@ impl Solver {
             _ => {
                 let t = Instant::now();
                 let url = format!("https://www.youtube.com/s/player/{id}/{}", variant.script());
-                let base = http.get(url).send().await?.error_for_status()?.text().await?;
+                let base = http.get(url).timeout(SCRIPT_TIMEOUT).send().await?.error_for_status()?.text().await?;
                 let sts = signature_timestamp(&base).ok_or_else(|| anyhow::anyhow!("no signatureTimestamp in player {id} ({variant:?})"))?;
                 let (reply, rx) = oneshot::channel();
                 self.send(Job::Preprocess { base, reply })?;

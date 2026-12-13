@@ -49,7 +49,9 @@ struct Raw {
 pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Vec<Segment>> {
     let hash = Sha256::digest(video_id.as_bytes());
     let url = url::Url::parse_with_params(&format!("{API}/{:02x}{:02x}", hash[0], hash[1]), [("categories", CATEGORIES), ("actionType", "skip")])?;
-    let resp = http.get(url).send().await?;
+    // The client's own timeout is per read: a server answering a trickle at a time
+    // would keep this waiting for good.
+    let resp = http.get(url).timeout(std::time::Duration::from_secs(15)).send().await?;
     // No video with that prefix has any.
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(Vec::new());

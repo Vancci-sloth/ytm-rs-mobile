@@ -1364,8 +1364,11 @@ impl Backend {
         audio: AudioHandle,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> anyhow::Result<Self> {
+        // Four: some of the work on it still blocks a worker for a while (the credential
+        // store, a file written whole), and with two, two such at once held up every
+        // other request, the song's stream included.
         let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(4)
             .thread_name("net")
             .enable_all()
             .build()?;
