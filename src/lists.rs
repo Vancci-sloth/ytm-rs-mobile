@@ -787,8 +787,13 @@ pub fn pinned_first(pinned: &[String], cards: &[crate::model::Card], order: impl
         _ => None,
     };
     let mut order: Vec<usize> = order.into_iter().collect();
-    // Stable: the rest keep their order.
-    order.sort_by_key(|&i| rank(i).unwrap_or(usize::MAX));
+    // None pinned: nothing to move (the sidebar asks every frame).
+    if pinned.is_empty() {
+        return order;
+    }
+    // Stable: the rest keep their order. Each card's rank is looked up once, not at every
+    // comparison.
+    order.sort_by_cached_key(|&i| rank(i).unwrap_or(usize::MAX));
     order
 }
 

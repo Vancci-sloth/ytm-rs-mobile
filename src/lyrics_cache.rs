@@ -34,6 +34,21 @@ struct Entry {
     set: LyricsSet,
 }
 
+/// Just what the sweep needs of an entry: read without building its lyrics (thousands of
+/// Strings each), which the sweep, going over every entry, would otherwise make and throw
+/// away for each one.
+#[derive(Deserialize)]
+struct EntryHead {
+    version: u32,
+    saved: u64,
+    set: SetHead,
+}
+
+#[derive(Deserialize)]
+struct SetHead {
+    sources: Vec<serde::de::IgnoredAny>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct CustomEntry {
     version: u32,
@@ -202,7 +217,7 @@ impl DiskCache {
                 }
                 continue;
             }
-            let expired = std::fs::read(&path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
+            let expired = std::fs::read(&path).ok().and_then(|b| decode::<EntryHead>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
                 en.version != VERSION || now.saturating_sub(en.saved) >= ttl
             });

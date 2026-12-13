@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use crate::model::{Card, Track};
 use crate::nav::{LibTab, Page};
@@ -46,49 +47,108 @@ pub struct ListFind {
     /// The last answer: looking through thousands of songs every frame shows.
     memo: RefCell<Option<Memo>>,
     /// The Library grid's last order, the same way: its sort, its cards and their order.
-    card_memo: RefCell<Option<(Sort, ListKey, Vec<usize>)>>,
+    card_memo: RefCell<Option<(Sort, CardsKey, Vec<usize>)>>,
 }
+
+/// Which cards, in which order: where they're kept, how many, and their titles' hash.
+type CardsKey = (usize, usize, u64);
 
 struct Memo {
     query: String,
     hide_explicit: bool,
     sort: Sort,
     list: ListKey,
-    rows: Vec<usize>,
+    found: Found,
 }
 
-/// Which songs, in which order: where they're kept, how many, and their ids (a row moved
-/// in place keeps the first two, and rows go by number).
-type ListKey = (usize, usize, u64);
+/// The rows a narrowed or sorted list shows, in the order shown. Shared rather than
+/// copied: the list, its find box and the selection bar can each ask for them every frame.
+#[derive(Clone)]
+pub struct Found {
+    pub rows: Arc<[usize]>,
+    /// Tells these rows from others (their hash, made once with them): a drag among them
+    /// goes by it, and ends when they change.
+    pub key: u64,
+}
 
-fn list_key(tracks: &[Track]) -> ListKey {
-    let mut ids = DefaultHasher::new();
-    for t in tracks {
-        t.id.hash(&mut ids);
+/// Which songs, in which order: where they're kept, and every id, one after another with
+/// their lengths. Checked id by id, so a song moved, removed or put in another's place is
+/// never missed, and no two lists are taken for each other. Several times quicker than
+/// hashing them all.
+struct ListKey {
+    at: usize,
+    ids: Vec<u8>,
+    lens: Vec<u32>,
+}
+
+impl ListKey {
+    fn of(tracks: &[Track]) -> Self {
+        let mut ids = Vec::with_capacity(tracks.iter().map(|t| t.id.len()).sum());
+        for t in tracks {
+            ids.extend_from_slice(t.id.as_bytes());
+        }
+        Self { at: tracks.as_ptr() as usize, ids, lens: tracks.iter().map(|t| t.id.len() as u32).collect() }
     }
-    (tracks.as_ptr() as usize, tracks.len(), ids.finish())
+
+    /// `tracks` are still these songs, in this order, where they were.
+    fn is(&self, tracks: &[Track]) -> bool {
+        if self.at != tracks.as_ptr() as usize || self.lens.len() != tracks.len() {
+            return false;
+        }
+        let mut rest = self.ids.as_slice();
+        tracks.iter().zip(&self.lens).all(|(t, &n)| match rest.split_at_checked(n as usize) {
+            Some((id, after)) => {
+                rest = after;
+                same_id(&t.id, id)
+            }
+            None => false,
+        })
+    }
+}
+
+/// `id` is `was`. Ids of 8 to 16 bytes (a video's has 11) as two 8-byte words that
+/// overlap, which covers every byte without a call to compare them.
+fn same_id(id: &str, was: &[u8]) -> bool {
+    let id = id.as_bytes();
+    if id.len() != was.len() {
+        return false;
+    }
+    if (8..=16).contains(&id.len()) {
+        id.first_chunk::<8>() == was.first_chunk() && id.last_chunk::<8>() == was.last_chunk()
+    } else {
+        id == was
+    }
 }
 
 impl ListFind {
     /// The rows of `tracks` to show on `page`, in the order shown; `None` when it's
     /// neither narrowed nor sorted.
+    #[cfg_attr(not(ytm_mobile), allow(dead_code, reason = "the phone's lists"))]
     pub fn rows(&self, page: &Page, tracks: &[Track]) -> Option<Vec<usize>> {
+        self.found(page, tracks).map(|f| f.rows.to_vec())
+    }
+
+    /// [`Self::rows`], shared: worked out again only when the list, what's looked for,
+    /// its sort or hiding explicit songs changes.
+    pub fn found(&self, page: &Page, tracks: &[Track]) -> Option<Found> {
         let asked = if self.page.as_ref() == Some(page) { self.query.as_str() } else { "" };
         let sort = self.sort(page);
         if asked.trim().is_empty() && sort == Sort::Default && !(self.hide_explicit && tracks.iter().any(|t| t.explicit)) {
             return None;
         }
-        let list = list_key(tracks);
         let mut memo = self.memo.borrow_mut();
-        if let Some(m) = memo.as_ref().filter(|m| m.query == asked && m.hide_explicit == self.hide_explicit && m.sort == sort && m.list == list) {
-            return Some(m.rows.clone());
+        if let Some(m) = memo.as_ref().filter(|m| m.query == asked && m.hide_explicit == self.hide_explicit && m.sort == sort && m.list.is(tracks)) {
+            return Some(m.found.clone());
         }
         let query = fold(asked);
         let words: Vec<&str> = query.split_whitespace().collect();
         let mut rows: Vec<usize> = tracks.iter().enumerate().filter(|(_, t)| !(self.hide_explicit && t.explicit) && matches(t, &words)).map(|(i, _)| i).collect();
         sort_rows(&mut rows, tracks, sort);
-        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, sort, list, rows: rows.clone() });
-        Some(rows)
+        let mut key = DefaultHasher::new();
+        rows.hash(&mut key);
+        let found = Found { rows: rows.into(), key: key.finish() };
+        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, sort, list: ListKey::of(tracks), found: found.clone() });
+        Some(found)
     }
 
     /// All of `tracks` in the order `page` sorts them, for its Play button; `None` when
@@ -331,7 +391,9 @@ fn matches(t: &Track, words: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run};
+    use std::sync::Arc;
+
+    use super::{KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run, same_id};
     use crate::model::{Card, Link, Target};
 
     /// The playlist picker's search: each word anywhere in the name, case and accents aside.
@@ -403,6 +465,44 @@ mod tests {
         // Another list's search doesn't apply, but hiding still does.
         assert_eq!(f.rows(&Page::Playlist("b".into()), &tracks), Some(vec![0, 1, 3]));
         assert_eq!(f.rows(&page, &songs()[..2]), Some(vec![0]));
+    }
+
+    #[test]
+    fn rows_are_kept_until_the_list_changes_even_in_place() {
+        let page = Page::Playlist("a".into());
+        let f = ListFind { page: Some(page.clone()), hide_explicit: true, ..Default::default() };
+        let mut tracks = songs();
+        tracks[1].explicit = true;
+        let first = f.found(&page, &tracks).unwrap();
+        assert_eq!(*first.rows, [0, 2, 3]);
+        // Asked again with nothing changed: the same rows, shared, not worked out again.
+        let again = f.found(&page, &tracks).unwrap();
+        assert!(Arc::ptr_eq(&first.rows, &again.rows));
+        assert_eq!(first.key, again.key);
+        // A song dragged to the top: the same list where it was, as long, other rows.
+        let at = tracks.as_ptr();
+        let dragged = tracks.remove(3);
+        tracks.insert(0, dragged);
+        assert_eq!(tracks.as_ptr(), at);
+        let moved = f.found(&page, &tracks).unwrap();
+        assert_eq!(*moved.rows, [0, 1, 3]);
+        assert_ne!(moved.key, first.key);
+        // A song put in another's place, its id as long.
+        tracks[3] = Track { explicit: true, ..track("One More Tim3", "Daft Punk", "Discovery") };
+        assert_eq!(f.rows(&page, &tracks), Some(vec![0, 1]));
+    }
+
+    #[test]
+    fn ids_are_told_apart_by_every_byte() {
+        for id in ["", "a", "abcdefg", "abcdefgh", "dQw4w9WgXcQ", "abcdefghijklmnop", "abcdefghijklmnopq"] {
+            assert!(same_id(id, id.as_bytes()));
+            for i in 0..id.len() {
+                let mut other = id.as_bytes().to_vec();
+                other[i] ^= 1;
+                assert!(!same_id(id, &other), "{id:?}, byte {i}");
+            }
+            assert!(!same_id(id, &[id.as_bytes(), b"x"].concat()));
+        }
     }
 
     fn sorted(sort: Sort, query: &str, tracks: &[Track]) -> Option<Vec<usize>> {

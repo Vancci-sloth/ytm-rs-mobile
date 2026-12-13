@@ -303,6 +303,10 @@ fn cover_play_rect(cover: Rect) -> Rect {
 /// The expanded sidebar's width where the theme sets none and it was never dragged (points).
 pub const SIDEBAR_W: f32 = 236.0;
 
+/// The player bar's progress line's width in physical pixels, as last drawn (`f32` in the
+/// context's temp data).
+pub(super) const PROGRESS_PX: &str = "progress-line-px";
+
 /// The least the player bar's title gets before the thumbs-down makes way for it.
 const MIN_TITLE_W: f32 = 80.0;
 /// The least of an album name the player bar's byline shows after the artists.
@@ -1811,6 +1815,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let above = look.chrome.progress_at == crate::preset::ProgressAt::AboveTransport;
     // Over the transport, as wide as a third of the bar.
     let track_rect = if above { Rect::from_center_size(pos2(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width(), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
+    // How wide the line is on screen, for the frame pacing to move it a pixel a frame.
+    // Worked out before `data_mut`: asking the context inside it would wait on its own lock.
+    let line_px = track_rect.width() * ui.ctx().pixels_per_point();
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(PROGRESS_PX), line_px));
     // The time sits over the line, the line coming down to make room.
     let time_over = above && look.chrome.time_at == crate::preset::TimeAt::AboveProgress;
     let edge_y = if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
