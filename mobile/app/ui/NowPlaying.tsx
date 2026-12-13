@@ -8,10 +8,10 @@
 // width behind the title; a swipe down takes the panel back down, then closes Now playing.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core.
 import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Easing, FlatList, PixelRatio, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, BackHandler, Easing, FlatList, PixelRatio, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, go, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
-import { colorOf, css, ForceDark, lerpColor, useTheme } from '../theme';
+import { act, go, menuOf, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
+import { colorOf, css, ForceDark, lerpColor, useTheme, withAlpha } from '../theme';
 import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
@@ -21,11 +21,12 @@ import { Fullbleed } from './Fullbleed';
 import { IconButton } from './controls';
 import { Cover } from './Cover';
 import { I, Icon, M, MIcon } from './icon';
+import { LyricsOptionsButton } from './Lyrics';
 import { openItems, openMenu } from './Menu';
 import { openPlayOn } from './PlayOn';
 import { RelatedPanel } from './Related';
 import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
-import { Equalizer } from './SongRow';
+import { Equalizer, PickMark } from './SongRow';
 import { ROOMY, SeekLine } from './SeekLine';
 import { SkeletonRows } from './skeleton';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
@@ -317,9 +318,15 @@ function Controls({ onTake }: { onTake(): void }) {
   };
   const timeStyle = [t.font(chrome.time_weight ?? 'regular', 12), { color: t.color.textDim, opacity: chrome.time_alpha ?? 1 }];
   const toggleLeft = () => shell({ type: 'ToggleTimeLeft' });
+  // Not for a jam's guest: what plays is the host's.
+  const holdAt = (secs: number, x: number, y: number) => {
+    const rows = menuOf({ player: 'loop', secs });
+    if (rows.length) openItems(rows, x, y);
+  };
   return (
     <View>
-      <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} />
+      {/* Held, it offers an A-B loop from or to there (`ab_loop::loop_menu`). */}
+      <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} loop={state?.abLoop} onHold={state?.jam?.guest ? undefined : holdAt} />
       <View style={{ height: TIMES_H, marginTop: -4, flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={timeStyle} onPress={toggleLeft}>
           {fmtTime(shownPos)}
@@ -361,6 +368,7 @@ const Row = memo(function Row({
   grip,
   lifted,
   line,
+  picked,
 }: {
   track: Track;
   index: number;
@@ -371,25 +379,31 @@ const Row = memo(function Row({
   grip?: ReactNode;
   lifted?: boolean;
   line?: 'top' | 'bottom' | null;
+  /** Picking songs out of the queue: whether this one is (undefined: not picking). */
+  picked?: boolean;
 }) {
   const t = useTheme();
   const artists = track.artists.map((a) => a.name).join(', ');
+  const picking = picked != null;
   return (
     <View style={{ opacity: lifted ? 0.35 : 1 }}>
     <Pressable
-      // The playing row pauses or goes on instead of starting again.
-      onPress={() => player(current ? { type: 'Toggle' } : { type: 'QueueJump', index })}
+      // Picking, a tap picks it, the playing row like the rest; otherwise the playing row
+      // pauses or goes on instead of starting again.
+      onPress={() => (picking ? act({ type: 'QueuePick', row: index }) : player(current ? { type: 'Toggle' } : { type: 'QueueJump', index }))}
       // Its menu: Play next moves it up, and Remove from queue takes it out (not the one playing).
       onLongPress={(e) => openMenu({ track, queued: current ? undefined : index, entry: index }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      accessibilityState={picking ? { checked: picked } : undefined}
       style={({ pressed }) => ({
         flexDirection: 'row',
         alignItems: 'center',
         height: QUEUE_ROW,
         paddingLeft: 16,
         paddingRight: grip ? 0 : 16,
-        backgroundColor: pressed ? t.glass(0.07) : 'transparent',
+        backgroundColor: picked ? css(withAlpha(colorOf(t.color.accent), 0.14 + 0.06 * (pressed ? 1 : 0))) : pressed ? t.glass(0.07) : 'transparent',
       })}
     >
+      {picked != null ? <PickMark on={picked} /> : null}
       <View>
         <Cover thumbs={track.thumbs} side={48} radius={t.tokens.radius.thumb} />
         {current ? (
@@ -433,7 +447,11 @@ function UpNext({ onScroll }: { onScroll(): void }) {
     },
     onScroll,
   );
-  const movable = !state?.jam?.guest;
+  // Picking songs out of it to act on together (`shell::pick_bar`): nothing moves meanwhile.
+  const picks = state?.picks ?? null;
+  const picked = useMemo(() => (picks ? new Set(picks.rows) : null), [picks]);
+  const movable = !state?.jam?.guest && !picks;
+  const extra = useMemo(() => [drag.at, picks], [drag.at, picks]);
   const { width } = useWindowDimensions();
   // Scrolled by hand to its end, more songs like its last one are asked for (`Player::more`);
   // not when it gets there by itself, following the song playing.
@@ -456,8 +474,11 @@ function UpNext({ onScroll }: { onScroll(): void }) {
         <View style={{ flex: 1 }}>
           <PlayingFromLine />
         </View>
-        {account.signedIn ? <IconButton glyph={I.LIST_PLUS} size={24} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
-        {state.queue.length > (index != null ? 1 : 0) ? <IconButton glyph={I.TRASH_2} size={24} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
+        {/* Select, then Done while picking, when Save queue and Clear queue stand down so
+            neither reads as working on just the picks. */}
+        <IconButton glyph={I.LIST_CHECKS} size={24} label={tr(picks ? 'ui-done' : 'ui-select')} onPress={() => act({ type: 'QueueSelect', on: !picks })} />
+        {account.signedIn && !picks ? <IconButton glyph={I.LIST_PLUS} size={24} label={tr('ui-save-queue')} onPress={() => act({ type: 'SaveQueue' })} /> : null}
+        {state.queue.length > (index != null ? 1 : 0) && !picks ? <IconButton glyph={I.TRASH_2} size={24} label={tr('ui-clear-queue')} onPress={() => act({ type: 'QueueClear' })} /> : null}
       </View>
       <AutoplayCheck on={state.settings?.autoplay ?? true} />
       {state.jam?.host ? <JamOrder order={state.jam.order} /> : null}
@@ -465,7 +486,7 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       <FlatList
       ref={list}
       data={state.queue}
-      extraData={drag.at}
+      extraData={extra}
       keyExtractor={(tr, i) => `${i}:${tr.id}`}
       getItemLayout={(_, i) => ({ length: QUEUE_ROW, offset: QUEUE_ROW * i, index: i })}
       initialScrollIndex={index ?? 0}
@@ -484,6 +505,8 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       }}
       scrollEventThrottle={16}
       ListFooterComponent={state.moreComing ? <SkeletonRows n={2} width={width} /> : undefined}
+      // Room under the last song for the pick bar, so it scrolls clear of the bar.
+      contentContainerStyle={picks ? { paddingBottom: 72 } : undefined}
       renderItem={({ item, index: i }) => (
         <Row
           track={item}
@@ -494,10 +517,60 @@ function UpNext({ onScroll }: { onScroll(): void }) {
           grip={movable && i !== index ? <Grip drag={drag} row={i} height={QUEUE_ROW} wide /> : movable ? <View style={{ width: 56 }} /> : undefined}
           lifted={drag.at?.from === i}
           line={lineAt(drag.at, i, state.queue.length)}
+          picked={picked ? picked.has(i) : undefined}
         />
       )}
       />
       <Carried drag={drag} track={drag.at ? state.queue[drag.at.from] : undefined} height={QUEUE_ROW} />
+      {picks ? <PickBar picks={picks} all={picks.rows.length === state.queue.length} /> : null}
+      </View>
+    </View>
+  );
+}
+
+/** While picking songs out of the queue: what to do with the picks, afloat over the foot
+ * of the list as a list's selection bar is (`shell::pick_bar`). Back ends the picking. */
+function PickBar({ picks, all }: { picks: { rows: number[]; label: string }; all: boolean }) {
+  const t = useTheme();
+  const c = t.color;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      act({ type: 'QueueSelect', on: false });
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+  const any = picks.rows.length > 0;
+  return (
+    <View pointerEvents="box-none" style={{ position: 'absolute', left: 16, right: 16, bottom: 14, alignItems: 'center' }}>
+      <View
+        style={{
+          maxWidth: '100%',
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: c.menuSolid,
+          borderRadius: t.tokens.radius.menu,
+          paddingLeft: 16,
+          paddingRight: 4,
+          paddingVertical: 4,
+          elevation: 12,
+          shadowColor: '#000',
+          shadowOpacity: 0.45,
+          shadowRadius: 24,
+          shadowOffset: { width: 0, height: 8 },
+        }}
+      >
+        <Text numberOfLines={1} style={[t.font('semibold', 14), { color: c.text, flexShrink: 1, marginRight: 6 }]}>
+          {picks.label}
+        </Text>
+        {any ? (
+          <>
+            <IconButton glyph={I.LIST_PLUS} size={18} color={c.text} label={tr('ui-add-playlist')} onPress={() => act({ type: 'QueuePicksDo', what: 'add' })} />
+            <IconButton glyph={I.TRASH_2} size={18} color={c.text} label={tr('ui-remove-queue')} onPress={() => act({ type: 'QueuePicksDo', what: 'remove' })} />
+          </>
+        ) : null}
+        <IconButton glyph={I.LIST_CHECKS} size={18} color={c.text} label={tr(all ? 'ui-select-none' : 'ui-select-all')} onPress={() => act({ type: 'QueuePickAll' })} />
+        <IconButton glyph={I.X} size={18} color={c.text} label={tr('ui-done-selecting')} onPress={() => act({ type: 'QueueSelect', on: false })} />
       </View>
     </View>
   );
@@ -575,15 +648,20 @@ function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
   const at = useRef({ x: 0, y: 0 });
   useEffect(() => onLyricMenu((items) => openItems(items, at.current.x, at.current.y)), []);
   return (
-    <Stage
-      kind="lyrics"
-      style={{ flex: 1 }}
-      onTouchStart={(e) => {
-        at.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-      }}
-      // The lyrics scroll under the finger: it's not a swipe closing Now playing.
-      onTouchMove={swipeTake}
-    />
+    <View style={{ flex: 1 }}>
+      <Stage
+        kind="lyrics"
+        style={{ flex: 1 }}
+        onTouchStart={(e) => {
+          at.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+        }}
+        // The lyrics scroll under the finger: it's not a swipe closing Now playing.
+        onTouchMove={swipeTake}
+      />
+      {/* The lyrics' options (`lyric_options`): their source, translation, romanization,
+          this song's timing, Search lyrics. */}
+      <LyricsOptionsButton />
+    </View>
   );
 }
 
@@ -770,7 +848,9 @@ function Sheet() {
         <HeaderButton glyph={M.DOWN} size={30} label={tr('ui-close-now-playing')} onPress={close} />
         <View style={{ flex: 1 }} />
         {state?.playOn ? <PlayOnButton on={state.playOn} /> : null}
-        <HeaderButton glyph={M.MORE_VERT} size={24} label={tr('ui-more-options')} onPress={(x, y) => openMenu({ track }, x, y)} />
+        {/* The song heard (the song version a music video stands in for), with what the
+            player does for it: the sleep timer, Speed and effects, the video's quality. */}
+        <HeaderButton glyph={M.MORE_VERT} size={24} label={tr('ui-more-options')} onPress={(x, y) => openMenu({ track: state?.playingAs ?? track, player: true, lyrics: !videoMode }, x, y)} />
       </View>
       {video?.switch ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', top, left: 0, right: 0, height: HEADER, alignItems: 'center', justifyContent: 'center' }}>

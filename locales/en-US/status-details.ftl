@@ -31,6 +31,7 @@ status-library-removed = Removed from library
 status-speed-dial-pinned = Pinned to Listen again
 status-speed-dial-unpinned = Unpinned from Listen again
 status-hidden-from-sidebar = Hidden from the sidebar. Show it again from its menu in Library › Playlists.
+status-hidden-from-library-android = Hidden from Library. Show it again from the hidden playlists at the end of Library › Playlists.
 status-unsubscribed = Unsubscribed
 status-subscribe-failed = Couldn't subscribe
 status-unsubscribe-failed = Couldn't unsubscribe

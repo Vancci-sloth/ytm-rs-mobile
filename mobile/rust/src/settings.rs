@@ -136,8 +136,20 @@ pub(crate) fn restricted_mode() -> bool {
     flag("restricted_mode", false)
 }
 
+/// Settings › Playback › Crossfade style.
+fn crossfade_style() -> crate::audio::CrossfadeStyle {
+    get("crossfade_style").map_or_else(Default::default, |v| crate::audio::CrossfadeStyle::from_key(&v))
+}
+
+/// Settings › General › Sharing › Copy as YouTube links: Copy link hands out youtube.com's.
+pub(crate) fn youtube_links() -> bool {
+    flag("youtube_links", false)
+}
+
 /// What the desktop sets as its window opens (`App::new`), from what's kept.
 pub(crate) fn apply_at_start(audio: &AudioHandle, backend: &Backend) {
+    audio.set_crossfade_style(crossfade_style());
+    crate::downloads::set_cleanup(flag("kept_cleanup", false));
     audio.set_normalize(normalize());
     audio.set_pause_fade(flag("pause_fade", true));
     audio.set_skip_silence(flag("skip_silence", false));
@@ -145,7 +157,8 @@ pub(crate) fn apply_at_start(audio: &AudioHandle, backend: &Backend) {
     backend.set_high_quality(flag("high_quality", true));
     backend.set_locale(locale());
     crate::ytm::set_podcasts(podcasts());
-    audio.set_spectrum(flag("visualizer", false));
+    // Only while the visualizer is drawn (`Play::sync_spectrum`).
+    audio.set_spectrum(false);
     set_eq(audio);
     sync_tempo(audio);
 }
@@ -172,11 +185,25 @@ fn reverb_room() -> crate::audio::reverb::RoomSize {
     get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default()
 }
 
-/// Speed and effects to the engine (`sync_tempo`): normal with Playback speed off. The
-/// speed, transpose and reverb aren't kept: normal at each launch. Fast with the pitch
-/// kept, the transpose can only go so low; it's held there.
+/// In a Listen together room, as last looked (`tick`): Speed and effects are held normal.
+static IN_JAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Looked after with the player (the desktop does it each frame): joining or leaving a
+/// Listen together room puts Speed and effects back to normal, or as they were.
+pub(crate) fn tick(play: &Play, audio: &AudioHandle) {
+    let jam = play.jam_active();
+    if IN_JAM.swap(jam, std::sync::atomic::Ordering::Relaxed) != jam {
+        sync_tempo(audio);
+        changed();
+    }
+}
+
+/// Speed and effects to the engine (`sync_tempo`): normal with Playback speed off, or in a
+/// Listen together room, so everyone hears the same song. The speed, transpose and reverb
+/// aren't kept: normal at each launch. Fast with the pitch kept, the transpose can only go
+/// so low; it's held there.
 fn sync_tempo(audio: &AudioHandle) {
-    let normal = !flag("tempo", false);
+    let normal = IN_JAM.load(std::sync::atomic::Ordering::Relaxed) || !flag("tempo", false);
     let keep_pitch = flag("keep_pitch", true);
     let (speed, transpose, reverb) = passing(|ps| {
         let speed = ps.speed.unwrap_or(1.0);
@@ -456,7 +483,7 @@ pub(crate) struct Sources<'a> {
 
 fn pages_of(tab: Tab, s: &mut Sources) -> Vec<Section> {
     match tab {
-        Tab::Playback => vec![playback(s), tempo()],
+        Tab::Playback => vec![playback(s), tempo(s.play.jam_active())],
         Tab::Sound => vec![sound(s)],
         Tab::Equalizer => vec![equalizer()],
         Tab::Lyrics => lyrics(s),
@@ -485,6 +512,8 @@ fn playback(s: &Sources) -> Section {
         row("autoplay", tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), toggle(p.autoplay)),
         row("pick_up_queue", tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), toggle(p.pick_up_queue)),
         row("resume_on_open", tr!("settings-resume-on-open"), Some(tr!("settings-resume-on-open-desc")), toggle(flag("resume_on_open", false))),
+        // Read as Shuffle is turned on during an album (`play.rs`, `ToggleShuffle`).
+        row("shuffle_unplayed_albums", tr!("settings-shuffle-unplayed-albums"), Some(tr!("settings-shuffle-unplayed-albums-desc")), toggle(flag("shuffle_unplayed_albums", false))),
         row("smart_shuffle", tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), toggle(p.smart_shuffle)),
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
         row("gapless", tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), toggle(!p.crossfade && p.gapless)).enabled(!p.crossfade),
@@ -493,6 +522,8 @@ fn playback(s: &Sources) -> Section {
     if p.crossfade {
         let max = crate::player::CROSSFADE_MAX as f32;
         rows.push(row("crossfade_secs", tr!("settings-crossfade-length"), None, slider(p.crossfade_secs as f32, (1.0, max, 1.0), None, None, |v| format!("{v} s"))));
+        let styles = crate::audio::CrossfadeStyle::ALL.iter().map(|c| (c.key().to_owned(), c.label().to_owned())).collect();
+        rows.push(row("crossfade_style", tr!("settings-crossfade-style"), Some(tr!("settings-crossfade-style-desc")), choice(crossfade_style().key(), styles, 160)));
         rows.push(row("crossfade_skips", tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), toggle(p.crossfade_skips)));
     }
     rows.push(row("skip_silence", tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), toggle(flag("skip_silence", false))));
@@ -514,26 +545,47 @@ fn semitones(n: i32) -> String {
     }
 }
 
-/// Settings › Playback › Speed and effects (`settings_tempo`). There's no Listen
-/// together on a phone yet, to hold them normal.
-fn tempo() -> Section {
+/// What Speed and effects has off normal, as the player bar's speed button says it
+/// (`shell::tempo_parts`): "1.25×", "+2 semitones", "Reverb 40%". For Now playing's menu's
+/// row; nothing while it's off, or held normal in a jam.
+pub(crate) fn tempo_parts() -> Vec<String> {
+    if IN_JAM.load(std::sync::atomic::Ordering::Relaxed) || !flag("tempo", false) {
+        return Vec::new();
+    }
+    let (speed, transpose, reverb) = passing(|ps| (ps.speed.unwrap_or(1.0), ps.transpose, ps.reverb));
+    [
+        ((speed - 1.0).abs() > 0.001).then(|| times(speed)),
+        (transpose != 0).then(|| tr!("player-pitch-semitones", pitch = semitones(transpose), count = transpose.abs())),
+        (reverb > 0).then(|| tr!("player-reverb-amount", percent = reverb)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Settings › Playback › Speed and effects (`settings_tempo`). In a Listen together room
+/// they're held normal (`sync_tempo`), and say so.
+fn tempo(jam: bool) -> Section {
     use crate::audio::reverb::RoomSize;
     use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
-    let on = flag("tempo", false);
+    let tempo_on = flag("tempo", false);
+    let on = tempo_on && !jam;
     let (speed, transpose, reverb) = passing(|ps| (ps.speed.unwrap_or(1.0), ps.transpose, ps.reverb));
     let max = MAX_SEMITONES as f32;
     let rooms = RoomSize::ALL.iter().map(|r| (r.key().to_owned(), r.label().to_owned())).collect();
-    section(
+    let mut sec = section(
         tr!("settings-playback-speed"),
         vec![
-            row("tempo", tr!("settings-playback-speed"), Some(tr!("settings-playback-speed-desc")), toggle(on)),
+            row("tempo", tr!("settings-playback-speed"), Some(tr!("settings-playback-speed-desc")), toggle(tempo_on)),
             row("speed", tr!("settings-speed"), None, slider(speed, (MIN_SPEED, MAX_SPEED, 0.05), Some(1.0), Some(1.0), times)).enabled(on),
             row("keep_pitch", tr!("settings-keep-pitch"), Some(tr!("settings-keep-pitch-desc")), toggle(flag("keep_pitch", true))).enabled(on),
             row("transpose", tr!("settings-transpose"), Some(tr!("settings-transpose-desc")), slider(transpose as f32, (-max, max, 1.0), Some(0.0), Some(0.0), |v| semitones(v.round() as i32))).enabled(on),
             row("reverb", tr!("settings-reverb"), Some(tr!("settings-reverb-desc")), slider(f32::from(reverb), (0.0, 100.0, 5.0), Some(0.0), Some(0.0), |v| if v < 0.5 { tr!("ui-off").to_owned() } else { format!("{v}%") })).enabled(on),
             row("reverb_room", tr!("settings-reverb-room-size"), None, choice(reverb_room().key(), rooms, 120)).enabled(on),
         ],
-    )
+    );
+    sec.note = jam.then(|| tr!("settings-playback-speed-jam-note").to_owned());
+    sec
 }
 
 /// A preset's name, in the interface language (`eq_preset_label`).
@@ -650,6 +702,7 @@ fn lyrics(s: &Sources) -> Vec<Section> {
                     row("lyric_look", tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), choice(p.look.as_deref().unwrap_or(""), looks, 210)),
                     row("lyric_scale", tr!("settings-text-size"), Some(tr!("settings-text-size-desc")), stepper(p.text_scale, TEXT_SCALE, tr!("settings-larger"), tr!("settings-smaller"))),
                     row("lyric_weight", tr!("settings-line-weight"), Some(tr!("settings-line-weight-desc")), choice(p.weight.map_or("", Weight::key), weights, 160)),
+                    row("lyric_font", tr!("settings-lyrics-font"), Some(tr!("settings-lyrics-font-desc")), lyric_font()),
                     row("lyric_deco_scale", tr!("settings-translation-size"), Some(tr!("settings-translation-size-desc")), stepper(p.deco_scale, DECO_SCALE, tr!("settings-larger"), tr!("settings-smaller"))),
                     row("quick_lyric_scroll", tr!("settings-quick-line-changes"), Some(tr!("settings-quick-line-changes-desc")), toggle(flag("quick_lyric_scroll", false))),
                 ],
@@ -667,8 +720,21 @@ fn lyrics(s: &Sources) -> Vec<Section> {
     })
 }
 
+/// Settings › Lyrics › Lyrics font (`pages::font_picker`): the app's, or a font the app
+/// brings (a phone has no fonts of its own to pick from); one kept from a desktop's
+/// settings file shows by its name.
+fn lyric_font() -> Value {
+    let now = crate::theme::lyric_font_choice();
+    let mut fonts = vec![(String::new(), tr!("settings-lyrics-font-app").to_owned())];
+    fonts.extend(crate::theme::BUNDLED_FONTS.iter().map(|f| ((*f).to_owned(), (*f).to_owned())));
+    if !fonts.iter().any(|(f, _)| *f == now) {
+        fonts.push((now.clone(), now.clone()));
+    }
+    choice(&now, fonts, 210)
+}
+
 /// The lyrics settings changed by `f`: kept, handed on as the desktop's are, and drawn.
-fn change_lyrics(play: &Play, f: impl FnOnce(&mut crate::ui::lyric_prefs::Prefs)) {
+pub(crate) fn change_lyrics(play: &Play, f: impl FnOnce(&mut crate::ui::lyric_prefs::Prefs)) {
     play.lyric_prefs_mut(|p| {
         f(p);
         p.save(&mut Kept);
@@ -950,7 +1016,18 @@ fn account(s: &mut Sources) -> Section {
         sec
     } else {
         let control = if signing_in { busy() } else { pills(vec![pill(tr!("settings-sign-in-with-google"), Some("CIRCLE_USER"), true, "signIn")]) };
-        section(tr!("settings-account"), vec![row("account", tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), control)])
+        // Or the Cookie header, copied from a computer's browser and pasted in a sheet.
+        let cookies = json!({
+            "kind": "cookies", "label": tr!("settings-paste-cookies"), "title": tr!("settings-sign-in-with-cookies"),
+            "instructions": tr!("settings-cookie-instructions-android"), "hint": tr!("settings-cookie-hint"), "submit": tr!("settings-sign-in"),
+        });
+        section(
+            tr!("settings-account"),
+            vec![
+                row("account", tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), control),
+                row("cookies", tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), cookies).enabled(!signing_in),
+            ],
+        )
     };
     if signing_in && !signed_in {
         sec.below = Some(tr!("settings-sign-in-finish").to_owned());
@@ -1019,14 +1096,18 @@ fn connections() -> Section {
     section(tr!("settings-connections"), rows)
 }
 
-/// Settings › Connections › Import (`transfer::settings_section`): the Spotify transfer
-/// and its account.
+/// Settings › Connections › Import (`transfer::settings_section`): the Spotify transfer,
+/// its account, and how often synced playlists are checked.
 fn import(backend: &crate::backend::Backend) -> Section {
     let (rows, below) = crate::transfer_view::settings_rows(backend);
     let rows = rows
         .into_iter()
         .map(|r| {
-            let control = if r.busy { busy() } else { pills(r.pills.iter().map(|(label, primary, act)| pill(label, None, *primary, act)).collect()) };
+            let control = match r.control {
+                Some(c) => c,
+                None if r.busy => busy(),
+                None => pills(r.pills.iter().map(|(label, primary, act)| pill(label, None, *primary, act)).collect()),
+            };
             let mut row = row(r.key, &r.title, Some(&r.desc), control);
             row.badge = (r.key == "transfer").then_some("spotify");
             row
@@ -1052,6 +1133,7 @@ fn downloads(s: &Sources) -> Section {
     let mut rows = vec![
         row("download_dir", tr!("settings-download-folder"), Some(&folder), none()),
         row("download_liked", tr!("settings-download-liked"), Some(tr!("settings-download-liked-desc")), toggle(s.content.download_liked())),
+        row("kept_cleanup", tr!("settings-kept-cleanup"), Some(tr!("settings-kept-cleanup-desc")), toggle(crate::downloads::cleanup())),
         row("download_folder_per_list", tr!("settings-folder-per-list"), Some(tr!("settings-folder-per-list-desc")), toggle(crate::downloads::per_list())),
         row(
             "download_lyrics",
@@ -1113,8 +1195,22 @@ fn general() -> Vec<Section> {
                 row("content_country", tr!("settings-song-info-country"), Some(tr!("settings-song-info-country-desc")), choice(loc.gl, countries, 210)),
             ],
         ),
+        // What Copy link hands out (`content.rs`, `Share`).
+        section(tr!("settings-sharing"), vec![row("youtube_links", tr!("settings-youtube-links"), Some(tr!("settings-youtube-links-desc")), toggle(youtube_links()))]),
+        hidden_on_home(),
         section(tr!("settings-window"), vec![row("start_page", tr!("settings-open-on"), Some(tr!("settings-open-on-desc")), choice(start_key, pages, 200))]),
     ]
+}
+
+/// Settings › General › Hidden on Home (`settings_home`): the sections hidden from Home
+/// (each one's ⋮ › Hide this section), each with Show, which brings it back.
+fn hidden_on_home() -> Section {
+    let hidden = crate::content::hidden_home();
+    if hidden.is_empty() {
+        return section(tr!("settings-hidden-home"), vec![row("hidden_home_none", tr!("settings-hidden-home-none"), None, none())]);
+    }
+    let rows = hidden.iter().map(|t| row("hidden_home_show", crate::model::shelf_title(t), None, pills(vec![pill(tr!("settings-hidden-home-show"), None, false, t)]))).collect();
+    section(tr!("settings-hidden-home"), rows)
 }
 
 fn proxy_key(s: &Setting) -> &'static str {
@@ -1125,10 +1221,9 @@ fn proxy_key(s: &Setting) -> &'static str {
     }
 }
 
-/// Settings › Advanced: of it, Network and Storage (the rest is how the desktop's window
-/// is drawn).
+/// Settings › Advanced: of it, the settings file, Network and Storage (the rest is how the
+/// desktop's window is drawn).
 fn advanced(s: &Sources) -> Vec<Section> {
-    let p = player_settings(s);
     let (mode, url, saved, error, test) = passing(|ps| {
         let saved = ps.proxy_saved.get_or_insert_with(|| proxy::active().clone()).clone();
         let mode = ps.proxy_mode.clone().unwrap_or_else(|| saved.clone());
@@ -1139,7 +1234,7 @@ fn advanced(s: &Sources) -> Vec<Section> {
     let mut net = section(
         tr!("settings-network"),
         vec![
-            row("backup_stream", tr!("settings-backup-stream"), Some(tr!("settings-backup-stream-desc")), toggle(p.backup_stream)),
+            // No Backup stream: it's yt-dlp's, which a phone can't run.
             row("proxy", tr!("settings-proxy"), Some(tr!("settings-proxy-desc")), choice(proxy_key(&mode), modes, 220)),
         ],
     );
@@ -1188,7 +1283,14 @@ fn advanced(s: &Sources) -> Vec<Section> {
         Cache::Unknown | Cache::Measuring => tr!("settings-measuring").to_owned(),
     };
     let storage = section(tr!("settings-storage"), vec![row("cache", tr!("settings-cache"), Some(&desc), pills(vec![pill(tr!("settings-clear-cache"), None, false, "clear")]))]);
-    vec![net, storage]
+    // Export… and Import… (`settings_advanced`), through Android's own Save and Open.
+    let file = row(
+        "settings_file",
+        tr!("settings-settings-file"),
+        Some(tr!("settings-settings-file-desc-android")),
+        pills(vec![pill(tr!("settings-import-settings"), None, false, "import"), pill(tr!("settings-export-settings"), None, false, "export")]),
+    );
+    vec![section(tr!("settings-advanced"), vec![file]), net, storage]
 }
 
 fn measure_cache(backend: &Backend) {
@@ -1376,6 +1478,12 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
             }
         }
         "ambient_light" => put_flag(key, on),
+        // A Home section hidden from its ⋮, shown again: its Show pill names it.
+        "hidden_home_show" => {
+            let mut hidden = crate::content::hidden_home();
+            hidden.retain(|t| t != text);
+            crate::content::set_hidden_home(&hidden);
+        }
         // "Play on": this phone (""), or a network speaker by its id. Now playing's button
         // says where it plays, so the player's state goes out again.
         "output_device" => {
@@ -1429,7 +1537,7 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "ratings_unlike_hold_ms" => put(key, ((value.as_f64().unwrap_or(600.0) / 50.0).round() * 50.0).clamp(200.0, 3000.0).to_string()),
         "visualizer" => {
             put_flag(key, on);
-            s.audio.set_spectrum(on);
+            s.play.sync_spectrum();
             crate::look::changed();
         }
         "keep_screen_on" => {
@@ -1498,7 +1606,15 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "proxy_test" => test_proxy(s.backend),
         "cache" => s.content.ask_clear_cache(),
         "channel" => s.content.switch_channel(text),
-        "transfer" | "spotify" => {
+        // The Cookie header pasted in its sheet (`cookie_paste_box`): signed in with it, or
+        // told why not.
+        "cookies" => {
+            let cookie = crate::signin::normalize_cookie_header(text);
+            if !cookie.is_empty() {
+                s.backend.request(crate::backend::Req::SetCookie(cookie));
+            }
+        }
+        "transfer" | "spotify" | "spotify_cookies" | "sync_auto" => {
             if let Some(page) = crate::transfer_view::settings_set(key, text, s.backend) {
                 out["go"] = json!(page);
             }
@@ -1630,6 +1746,12 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
         "lyric_lang" => change_lyrics(s.play, |p| p.target = text.to_owned()),
         "lyric_look" => change_lyrics(s.play, |p| p.look = (!text.is_empty()).then(|| text.to_owned())),
         "lyric_weight" => change_lyrics(s.play, |p| p.weight = crate::preset::Weight::ALL.into_iter().find(|w| w.key() == text)),
+        "lyric_font" => {
+            crate::theme::set_lyric_font_choice(text);
+            put("lyric_font", text);
+            // The lyrics are laid out again in it.
+            crate::look::changed();
+        }
         "lyric_scale" | "lyric_deco_scale" => {
             use crate::ui::lyric_prefs::{DECO_SCALE, TEXT_SCALE};
             let up = text == "more";
@@ -1721,9 +1843,189 @@ pub(crate) fn set(key: &str, value: &Value, s: &mut Sources) -> anyhow::Result<V
             };
             choose_look(json!({ "animSpeed": v }))?;
         }
+        "shuffle_unplayed_albums" | "youtube_links" => put_flag(key, on),
+        "crossfade_style" => {
+            let style = crate::audio::CrossfadeStyle::from_key(text);
+            put(key, style.key());
+            s.audio.set_crossfade_style(style);
+        }
+        // Settings › Downloads › Delete songs that leave kept playlists: the downloads are
+        // told again which songs the kept playlists list (`relist_kept`).
+        "kept_cleanup" => {
+            put_flag(key, on);
+            crate::downloads::set_cleanup(on);
+            s.content.relist_kept();
+        }
+        // Settings › Advanced › Settings file: the app saves the text where the person
+        // picks (`saveText`), or picks a file and hands it back (`pickFile`).
+        "settings_file" if text == "export" => {
+            let file = crate::settings_file::export(|k| file_value(k, s));
+            out["saveText"] = json!({ "name": "Onii-Sound settings.json", "mime": "application/json", "text": file, "back": { "type": "Saved", "what": "settings" } });
+        }
+        "settings_file" => out["pickFile"] = json!({ "mime": ["application/json", "text/plain", "application/octet-stream"], "key": "settings_file_import" }),
+        // The file picked, copied where the core can read it: nothing changes unless it's
+        // all good, and then the app starts again with it, as the desktop does.
+        "settings_file_import" => {
+            let path = url::Url::parse(text).ok().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok()).unwrap_or_else(|| PathBuf::from(text));
+            let read = crate::settings_file::read(&path);
+            // The picker's copy, in the app's cache.
+            let _ = std::fs::remove_file(&path);
+            match read {
+                Err(bad) => out["toast"] = json!(bad.say()),
+                Ok(settings) => {
+                    import_file(&settings, s)?;
+                    out["toast"] = json!(tr!("status-settings-imported"));
+                    out["restart"] = json!(true);
+                }
+            }
+        }
         other => anyhow::bail!("unknown setting {other}"),
     }
     Ok(out)
+}
+
+/// A preference as a settings file has it (`settings_file::KEYS`), under the desktop's key
+/// and as the desktop writes it, from where the phone keeps it: the player's own, the look,
+/// or here. Never changed, it's the default the phone goes by. The desktop's alone (the
+/// window's, the mini player's) are as an imported file left them, so they go back out.
+fn file_value(key: &str, s: &Sources) -> Option<String> {
+    let b = |on: bool| Some(if on { "1" } else { "0" }.to_owned());
+    let p = player_settings(s);
+    let c = crate::look::choices();
+    let st = stereo();
+    match key {
+        "autoplay" => b(p.autoplay),
+        "smart_shuffle" => b(p.smart_shuffle),
+        "pick_up_queue" => b(p.pick_up_queue),
+        "gapless" => b(p.gapless),
+        "crossfade" => b(p.crossfade),
+        "crossfade_secs" => Some(p.crossfade_secs.to_string()),
+        "crossfade_skips" => b(p.crossfade_skips),
+        "play_songs" => b(p.play_songs),
+        "show_video" => b(p.show_video),
+        "hide_explicit" => b(p.hide_explicit),
+        "backup_stream" => b(p.backup_stream),
+        "appearance" => Some(if c.mode.is_empty() { "system".to_owned() } else { c.mode }),
+        "custom_accent" => Some(c.accent),
+        "theme" => Some(crate::preset::get(&c.theme).id.clone()),
+        "font" => Some(c.font),
+        "accent_controls" => b(c.accent_controls),
+        "seek_knob_always" => b(c.seek_knob),
+        "anim_bg" => b(c.anim_bg.unwrap_or(true)),
+        "reactive_bg" => b(c.reactive_bg.unwrap_or(true)),
+        "dim_bright" => b(c.dim_bright.unwrap_or(true)),
+        "flat_bg" => b(c.flat_bg),
+        "flat_color" => crate::preset::hex(&c.flat_color).is_some().then_some(c.flat_color),
+        "bg_speed" => Some(format!("{:.2}", c.bg_speed.unwrap_or(1.0))),
+        "bg_brightness" => Some(format!("{:.2}", c.bg_brightness.unwrap_or(1.0))),
+        "anim_speed" => Some(match c.anim_speed.unwrap_or(1.0) {
+            v if v >= crate::theme::ANIM_OFF => "off".to_owned(),
+            v => format!("{v:.2}"),
+        }),
+        "normalize" => Some(normalize().key().to_owned()),
+        "crossfade_style" => Some(crossfade_style().key().to_owned()),
+        "crossfeed" => Some(st.crossfeed.key().to_owned()),
+        "mono" => b(st.mono),
+        "balance" => Some(st.balance.to_string()),
+        "reverb_room" => Some(reverb_room().key().to_owned()),
+        "eq_gains" => Some(eq_gains().map(|g| g.to_string()).join(",")),
+        "video_quality" => Some(crate::play::video_quality().to_string()),
+        "video_fill" => b(crate::play::video_fill()),
+        "ambient_light" => b(crate::play::ambient_light()),
+        "animated_covers" => b(crate::play::animated_covers()),
+        "ratings_unlike_hold_ms" => Some(get(key).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(600.0, |v| v.round().clamp(200.0, 3000.0)).to_string()),
+        "download_liked" => b(s.content.download_liked()),
+        "kept_cleanup" => b(crate::downloads::cleanup()),
+        "download_folder_per_list" => b(crate::downloads::per_list()),
+        "download_lyrics" => Some(crate::downloads::file_lyrics().key().to_owned()),
+        "download_format" => Some(crate::downloads::format().key().to_owned()),
+        "download_opus_only" => b(crate::downloads::opus_only()),
+        "language" => Some(language().unwrap_or_default()),
+        "start_page" => Some(get(key).filter(|k| START_PAGES.iter().any(|(page, ..)| *page == k.as_str())).unwrap_or_else(|| "home".to_owned())),
+        "shuffle_unplayed_albums" | "skip_silence" | "resume_on_open" | "keep_screen_on" | "sponsorblock" | "eq" | "tempo" | "hide_search_videos" | "podcasts"
+        | "comments" | "restricted_mode" | "youtube_links" | "ratings_skip_disliked" | "visualizer" | "quick_lyric_scroll" => b(flag(key, false)),
+        "pause_fade" | "high_quality" | "eq_no_clip" | "keep_pitch" | "ratings_player_button" | "ratings_list_icons" | "ratings_dim_disliked"
+        | "ratings_dislike_notices" | "ratings_unlike_notices" | "ratings_confirm_unlike" | "show_roman" | "show_trans" => b(flag(key, true)),
+        // The lyrics' own, as `lyric_prefs` writes them.
+        "lyric_providers" | "lyric_lang" | "lyric_offset" | "lyric_trim_word" | "lyric_trim_line" | "lyric_scale" | "lyric_weight" | "lyric_deco_scale" | "lyric_look" => {
+            let mut written = Written::default();
+            s.play.lyric_prefs(|p| p.save(&mut written));
+            written.0.remove(key)
+        }
+        _ => get(key),
+    }
+}
+
+/// What shared code writes as the desktop's settings, caught (`file_value`).
+#[derive(Default)]
+struct Written(BTreeMap<String, String>);
+
+impl eframe::Storage for Written {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    fn flush(&mut self) {}
+}
+
+/// A settings file's preferences, checked already (`settings_file::read`), kept where the
+/// phone keeps each: the player's own with it, the look with the look, the rest here under
+/// the desktop's keys, read as the app starts again.
+fn import_file(settings: &BTreeMap<String, String>, s: &mut Sources) -> anyhow::Result<()> {
+    use serde_json::Map;
+    let (mut player, mut look) = (Map::new(), Map::new());
+    let number = |v: &str, (lo, hi, _): (f32, f32, f32)| v.parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(lo, hi));
+    for (k, v) in settings {
+        let on = v == "1";
+        let to = |map: &mut Map<String, Value>, name: &str, value: Value| {
+            map.insert(name.to_owned(), value);
+        };
+        match k.as_str() {
+            "autoplay" => to(&mut player, "autoplay", json!(on)),
+            "smart_shuffle" => to(&mut player, "smartShuffle", json!(on)),
+            "pick_up_queue" => to(&mut player, "pickUpQueue", json!(on)),
+            "gapless" => to(&mut player, "gapless", json!(on)),
+            "crossfade" => to(&mut player, "crossfade", json!(on)),
+            "crossfade_secs" => to(&mut player, "crossfadeSecs", json!(v.parse::<f64>().unwrap_or(5.0).round().max(1.0) as u64)),
+            "crossfade_skips" => to(&mut player, "crossfadeSkips", json!(on)),
+            "play_songs" => to(&mut player, "playSongs", json!(on)),
+            "show_video" => to(&mut player, "showVideo", json!(on)),
+            "hide_explicit" => to(&mut player, "hideExplicit", json!(on)),
+            "backup_stream" => to(&mut player, "backupStream", json!(on)),
+            "appearance" => to(&mut look, "mode", json!(v)),
+            "custom_accent" => to(&mut look, "accent", json!(v)),
+            "theme" => to(&mut look, "theme", json!(v)),
+            "font" => to(&mut look, "font", json!(v)),
+            "accent_controls" => to(&mut look, "accentControls", json!(on)),
+            "seek_knob_always" => to(&mut look, "seekKnob", json!(on)),
+            "anim_bg" => to(&mut look, "animBg", json!(on)),
+            "reactive_bg" => to(&mut look, "reactiveBg", json!(on)),
+            "dim_bright" => to(&mut look, "dimBright", json!(on)),
+            "flat_bg" => to(&mut look, "flatBg", json!(on)),
+            "flat_color" => to(&mut look, "flatColor", json!(v)),
+            "bg_speed" => to(&mut look, "bgSpeed", json!(number(v, crate::scene::BG_SPEED))),
+            "bg_brightness" => to(&mut look, "bgBrightness", json!(number(v, crate::scene::BG_BRIGHTNESS))),
+            "anim_speed" => to(&mut look, "animSpeed", json!(if v == "off" { Some(crate::theme::ANIM_OFF) } else { number(v, crate::theme::ANIM_SPEED_RANGE) })),
+            _ => put(k, v.as_str()),
+        }
+    }
+    if !player.is_empty() {
+        player.insert("type".to_owned(), json!("Settings"));
+        s.play.command(&Value::Object(player).to_string())?;
+        s.play.save();
+    }
+    if !look.is_empty() {
+        crate::look::choose(&Value::Object(look).to_string())?;
+    }
+    Ok(())
 }
 
 /// A toast, from what runs on its own.

@@ -14,6 +14,7 @@ use super::{Action, App, widgets};
 
 use crate::song_ratings::Entry;
 pub(super) use crate::song_ratings::Ratings;
+use crate::song_ratings::player_reads;
 #[cfg(test)]
 use crate::song_ratings::{REFRESH_AFTER, RETRY_DELAY};
 pub(super) const MIN_UNLIKE_MS: f32 = 200.0;
@@ -379,25 +380,6 @@ impl App {
     }
 }
 
-/// The player's songs whose ratings are wanted, put first in `wanted`; returns how many of
-/// them are asked even when liked. What's playing always is, for the dislike button or a
-/// remote. Otherwise only a heart that Liked Music can't tell is asked for: a song not in
-/// it while not all of it is here, as when one resumes before it loads (#933).
-fn player_reads(wanted: &mut Vec<String>, playing: Option<&str>, listed: Option<&str>, button: bool, liked: &HashSet<String>, liked_whole: bool) -> usize {
-    let unknown = |id: &str| !liked_whole && !liked.contains(id);
-    let mut always = 0;
-    if let Some(id) = playing
-        && (button || unknown(id))
-    {
-        wanted.push(id.to_owned());
-        always = usize::from(button);
-    }
-    if let Some(id) = listed.filter(|id| unknown(id)) {
-        wanted.push(id.to_owned());
-    }
-    always
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,25 +586,6 @@ mod tests {
         ratings.invalidate("song");
         assert_eq!(ratings.get("song"), None);
         assert!(ratings.is_liked("song", &liked));
-    }
-
-    #[test]
-    fn the_player_asks_for_a_heart_only_when_liked_music_cannot_tell() {
-        let liked = HashSet::from(["liked".to_owned()]);
-        let reads = |playing, listed, button, whole| {
-            let mut wanted = Vec::new();
-            let always = player_reads(&mut wanted, playing, listed, button, &liked, whole);
-            (wanted, always)
-        };
-        // The dislike button (or a remote) wants what's playing, liked or not.
-        assert_eq!(reads(Some("liked"), None, true, true), (vec!["liked".to_owned()], 1));
-        // Otherwise a liked song needs no read.
-        assert_eq!(reads(Some("liked"), Some("liked"), false, false), (vec![], 0));
-        // Nor does any song once all of Liked Music is here.
-        assert_eq!(reads(Some("other"), Some("other"), false, true), (vec![], 0));
-        // A song not (yet) in it is asked for: playing, or resumed with the queue.
-        assert_eq!(reads(Some("other"), Some("next"), false, false), (vec!["other".to_owned(), "next".to_owned()], 0));
-        assert_eq!(reads(None, Some("next"), true, false), (vec!["next".to_owned()], 0));
     }
 
     #[test]

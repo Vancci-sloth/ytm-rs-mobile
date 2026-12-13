@@ -20,7 +20,9 @@ use crate::player::media::{MediaSync, Shown};
 use crate::jam::Cmd;
 use crate::player::jam::{Order, Session};
 use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
+use crate::player::queue::QueueList;
 
+mod lyrics;
 mod videos;
 pub(crate) use videos::{ambient_light, animated_covers, fill as video_fill, quality as video_quality};
 
@@ -40,12 +42,19 @@ pub(crate) struct Play {
     /// What the queue was started from (the desktop's `queue_source`): the album, playlist
     /// or artist whose page shows Pause while it plays.
     source: Mutex<Option<Target>>,
+    /// The song list the queue was started from (the desktop's `queue_list`), kept with the
+    /// session: a tap on the song playing in another list plays it again from there.
+    list: Mutex<Option<QueueList>>,
+    /// The song each playlist was played up to, for its Resume (`App::left_lists`).
+    left_lists: Mutex<crate::player::resume::Lists>,
     /// Counts the player's `DropPendingPlay`s: a play waiting for its list since an
     /// earlier count doesn't start any more.
     drops: AtomicU64,
     /// The playing song's lyrics, and the listener's lyrics settings.
     sung: Mutex<Sung>,
     lyric_prefs: Mutex<crate::ui::lyric_prefs::Prefs>,
+    /// When the lyrics are asked for, their edits, and Search lyrics (`lyrics.rs`).
+    asking: Mutex<lyrics::Asking>,
     /// What Last.fm and ListenBrainz were last told (`App::scrobble`).
     scrobbling: Mutex<crate::scrobbling::Scrobbling>,
     /// Your Recap's own count of what's been played.
@@ -55,6 +64,10 @@ pub(crate) struct Play {
     /// Now playing is open: the Song/Video switch is looked into only then, as the
     /// desktop does while drawing it.
     np_open: std::sync::atomic::AtomicBool,
+    /// When the A-B loop's end comes (`Player::keep_looping`): the events loop wakes for it.
+    loop_due: Mutex<Option<Instant>>,
+    /// The audio engine works out the visualizer's bands (`sync_spectrum`).
+    spectrum: std::sync::atomic::AtomicBool,
 }
 
 /// The playing song's lyrics as the desktop window keeps them (`lyrics`, `lyrics_extras`,
@@ -66,6 +79,13 @@ pub(crate) struct Sung {
     pub lyrics: Option<Arc<(String, crate::lyrics::LyricsSet)>>,
     pub extras: Option<Arc<(String, String, String, crate::translate::Extras)>>,
     asked: Option<(String, String, String)>,
+    /// The lyrics are the ones picked or imported for the song (`lyrics_custom`).
+    pub custom: bool,
+    /// Counts the lyrics romanization and translation are asked for (`lyrics_extras_gen`):
+    /// an answer about lyrics picked anew or reset meanwhile is left out.
+    extras_gen: u64,
+    /// Counts what changed of all this (`Sung::drawn`).
+    changes: u64,
 }
 
 /// Settings › Lyrics › Romanization.
@@ -125,6 +145,9 @@ struct Kept {
     repeat: Option<String>,
     #[serde(default)]
     settings: Option<Value>,
+    /// Where each playlist was left, as the desktop keeps it.
+    #[serde(default)]
+    playlist_left_at: Option<String>,
 }
 
 /// The desktop's defaults, for settings never changed (ui/mod.rs reads app.ron the same way).
@@ -217,9 +240,8 @@ impl Play {
         let mut player = Player::new(backend.clone(), audio.clone(), settings, repeat, resume);
         player.set_gapless();
         player.set_crossfade();
-        if let Some(s) = &kept.session {
-            player.restore_session(s);
-        }
+        // The list it was started from is kept with the session (`playback::restore_session`).
+        let list = kept.session.as_deref().and_then(|s| player.restore_session(s));
         Self {
             player: Mutex::new(player),
             jam: Mutex::new(Session::named(crate::settings::get("jam_name").unwrap_or_default())),
@@ -234,6 +256,8 @@ impl Play {
             // The desktop's colours before any cover: red, over the idle backdrop.
             cover: Mutex::new(Cover { key: None, uncovered: false, art: crate::art::idle(), revision: 0, changed: -10.0 }),
             source: Mutex::new(None),
+            list: Mutex::new(list),
+            left_lists: Mutex::new(kept.playlist_left_at.as_deref().and_then(|j| serde_json::from_str(j).ok()).unwrap_or_default()),
             drops: AtomicU64::new(0),
             sung: Mutex::new(Sung::default()),
             scrobbling: Mutex::default(),
@@ -241,10 +265,15 @@ impl Play {
             lyric_prefs: Mutex::new({
                 let p = crate::ui::lyric_prefs::Prefs::load(&crate::settings::get);
                 p.share();
+                // Settings › Lyrics › Lyrics font (the desktop keeps it as `lyric_font` too).
+                crate::theme::set_lyric_font_choice(&crate::settings::get("lyric_font").unwrap_or_default());
                 p
             }),
+            asking: Mutex::default(),
             videos: Mutex::default(),
             np_open: std::sync::atomic::AtomicBool::new(false),
+            loop_due: Mutex::new(None),
+            spectrum: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -270,13 +299,23 @@ impl Play {
             }
             for e in &effects {
                 match e {
-                    Effect::ForgetQueueSource => *self.source.lock().unwrap() = None,
+                    Effect::ForgetQueueSource => {
+                        *self.source.lock().unwrap() = None;
+                        *self.list.lock().unwrap() = None;
+                    }
+                    // A playlist's Resume goes on from the song the queue started from it got to.
+                    Effect::ListPlace(id) => {
+                        if let Some(Target::Playlist(list)) = &*self.source.lock().unwrap() {
+                            self.left_lists.lock().unwrap().note(list, id);
+                        }
+                    }
                     Effect::DropPendingPlay => {
                         self.drops.fetch_add(1, Ordering::Relaxed);
                     }
                     // A guest's queue is the host's: what was about to play here doesn't.
                     Effect::RoomQueue => {
                         *self.source.lock().unwrap() = None;
+                        *self.list.lock().unwrap() = None;
                         self.drops.fetch_add(1, Ordering::Relaxed);
                     }
                     Effect::RefreshLyrics(playing) => self.refresh_lyrics(playing),
@@ -374,7 +413,10 @@ impl Play {
                 let at = Duration::from_millis(v.get("ms").and_then(Value::as_u64).unwrap_or(0));
                 self.with(|p| p.seek_to(at));
             }
-            "ToggleShuffle" => self.with(Player::toggle_shuffle),
+            "ToggleShuffle" => {
+                let unplayed_only = self.shuffles_unplayed();
+                self.with(|p| p.toggle_shuffle_with_history(unplayed_only));
+            }
             // The Repeat button: off, all, one (or the one asked for).
             "Repeat" => self.with(|p| {
                 p.queue.repeat = v.get("mode").and_then(Value::as_str).map_or(p.queue.repeat.next(), repeat_of);
@@ -421,6 +463,17 @@ impl Play {
                 crate::settings::put_flag("video_fill", v.get("on").and_then(Value::as_bool).unwrap_or(false));
                 self.with(|_| ());
             }
+            // A-B repeat, from a long press on Now playing's seek line (`ab_loop::loop_menu`):
+            // a loop from or to `secs`, or none. Not for a jam's guests (the player says no).
+            "LoopStart" | "LoopEnd" => {
+                let secs = v.get("secs").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as f32;
+                if kind == "LoopStart" {
+                    self.with(|p| p.loop_start_at(secs));
+                } else {
+                    self.with(|p| p.loop_end_at(secs));
+                }
+            }
+            "LoopClear" => self.with(Player::loop_clear),
             "PlayMusicVideo" => self.with(Player::play_music_video),
             "PlayListedUpload" => self.with(Player::play_listed_upload),
             // `minutes`, or `songEnd`, or neither to call it off.
@@ -523,6 +576,7 @@ impl Play {
     /// headphones, a car), as the desktop takes it from its own (`ui::responses::pump`).
     pub(crate) fn media_command(&self, cmd: MediaCommand) {
         let audio = &self.audio;
+        let unplayed_only = self.shuffles_unplayed();
         self.with(|p| match cmd {
             MediaCommand::Play | MediaCommand::Pause if p.jam.guest() => p.toggle(),
             MediaCommand::Play if p.resume_at.is_some() => p.toggle(),
@@ -550,7 +604,7 @@ impl Play {
             }
             MediaCommand::SetShuffle { on } => {
                 if on != p.queue.shuffled() {
-                    p.toggle_shuffle();
+                    p.toggle_shuffle_with_history(unplayed_only);
                 }
             }
             MediaCommand::SetRepeat { mode } => p.queue.repeat = repeat_of(&mode),
@@ -577,21 +631,12 @@ impl Play {
                 self.with(|p| p.on_play_error(generation, msg, offer_backup_at, logged_in));
             }
             Resp::ServerQueue(q) => self.with(|p| p.adopt_server_queue(q)),
-            Resp::Lyrics { video_id, lyrics, .. } => {
-                if self.player.lock().unwrap().playing_id() == Some(video_id.as_str()) {
-                    let shown = self.lyric_prefs.lock().unwrap().choose(&video_id, &lyrics);
-                    log::info!("lyrics: showing {}", shown.map_or("nothing", |p| p.key()));
-                    self.sung.lock().unwrap().lyrics = Some(Arc::new((video_id, lyrics)));
-                    self.request_lyric_extras();
-                    // Whether the Lyrics chip is on.
-                    self.with(|_| ());
-                }
-            }
-            Resp::LyricsExtras { video_id, source, target, extras, .. } => {
-                if self.player.lock().unwrap().playing_id() == Some(video_id.as_str()) {
-                    self.sung.lock().unwrap().extras = Some(Arc::new((video_id, source, target, extras)));
-                }
-            }
+            // The lyrics and what's done with them (`lyrics.rs`).
+            Resp::Lyrics { video_id, lyrics, custom, edit } => self.on_lyrics(video_id, lyrics, custom, edit),
+            Resp::LyricsExtras { video_id, source, target, extras, generation } => self.on_lyric_extras(video_id, source, target, extras, generation),
+            Resp::CustomLyricsSaved { video_id, lyrics, edit } => self.on_custom_lyrics(video_id, lyrics, edit),
+            Resp::ManualLyricsSearch { video_id, generation, results } => self.on_lyrics_search(video_id, generation, results),
+            Resp::UnisonCredit { video_id, credits } => self.on_unison_credit(video_id, credits),
             Resp::Art { key, art } => {
                 let current = self.player.lock().unwrap().current_id().map(str::to_owned);
                 {
@@ -616,14 +661,10 @@ impl Play {
         None
     }
 
-    /// A song starts: its lyrics are asked for, the last one's gone (the desktop's
-    /// `refresh_lyrics`).
+    /// A song starts: its lyrics are the ones wanted, asked for once they're due (the
+    /// desktop's `refresh_lyrics`).
     fn refresh_lyrics(&self, playing: &Track) {
-        {
-            let mut s = self.sung.lock().unwrap();
-            *s = Sung { revision: s.revision + 1, ..Sung::default() };
-        }
-        self.backend.request(Req::Lyrics { track: playing.clone(), edit: 0 });
+        self.want_lyrics(playing);
         // SponsorBlock's segments are timed to what plays too.
         self.refresh_segments();
     }
@@ -652,9 +693,8 @@ impl Play {
 
     /// The lyrics have come, and no source that's on has any (the desktop's `no_lyrics`).
     fn no_lyrics(&self) -> bool {
-        let Some(sung) = self.sung.lock().unwrap().lyrics.clone() else { return false };
-        let (id, set) = &*sung;
-        self.lyric_prefs(|p| p.choose(id, set).is_none())
+        let sung = self.sung();
+        sung.lyrics.is_some() && self.lyric_prefs(|p| sung.shown(p).is_none())
     }
 
     /// Romanization and translation of the lyrics shown, once (`request_lyric_extras`).
@@ -663,8 +703,9 @@ impl Play {
         let mut s = self.sung.lock().unwrap();
         let Some(sung) = s.lyrics.clone() else { return };
         let (id, set) = &*sung;
-        let Some(l) = prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(show_roman(), show_trans(), &prefs.target, id, l, 0) else { return };
+        let Some(l) = s.shown(&prefs).and_then(|p| set.get(p)) else { return };
+        // Numbered, so an answer about lyrics picked anew (or reset) meanwhile is left out.
+        let Some((want, req)) = crate::ui::lyric_prefs::extras_request(show_roman(), show_trans(), &prefs.target, id, l, s.extras_gen) else { return };
         if s.asked.as_ref() == Some(&want) {
             return;
         }
@@ -691,7 +732,7 @@ impl Play {
             p.playing_as().or_else(|| p.current()).cloned()
         };
         if let Some(t) = track {
-            self.backend.request(Req::Lyrics { track: t, edit: 0 });
+            self.ask_lyrics_now(t);
         }
     }
 
@@ -712,13 +753,14 @@ impl Play {
     /// A line of the lyrics shown, or all of them (`line` none), as text to copy: the
     /// desktop's Copy lyric line and Copy lyrics.
     pub(crate) fn lyric_text(&self, line: Option<usize>) -> Option<String> {
-        let sung = self.sung.lock().unwrap().lyrics.clone()?;
-        let (id, set) = &*sung;
-        let lyrics = self.lyric_prefs(|p| p.choose(id, set)).and_then(|p| set.get(p))?;
-        match line {
-            Some(i) => lyrics.lines.get(i).filter(|l| !l.instrumental).map(crate::lyrics::line_words).filter(|w| !w.is_empty()),
-            None => Some(crate::lyrics::copy_text(lyrics)),
-        }
+        let sung = self.sung();
+        self.lyric_prefs(|p| {
+            let (_, lyrics) = sung.chosen(p)?;
+            match line {
+                Some(i) => lyrics.lines.get(i).filter(|l| !l.instrumental).map(crate::lyrics::line_words).filter(|w| !w.is_empty()),
+                None => Some(crate::lyrics::copy_text(lyrics)),
+            }
+        })
     }
 
     /// The playing song's cover colours, as the desktop's `request_art`: once a song, again
@@ -775,13 +817,36 @@ impl Play {
     }
 
     /// The queue now plays from `source` (an album, playlist or artist), or nothing in
-    /// particular, as the desktop's `queue_source` is set as a play starts.
+    /// particular, as the desktop's `queue_source` is set as a play starts. The song list
+    /// it was started from is that too, unless `set_list` says otherwise after.
     pub(crate) fn set_source(&self, source: Option<Target>) {
+        *self.list.lock().unwrap() = source.as_ref().and_then(QueueList::of);
         *self.source.lock().unwrap() = source;
+    }
+
+    /// The song list the queue was started from (`App::queue_list`): History, Uploads or
+    /// Downloads, which no page source names.
+    pub(crate) fn set_list(&self, list: Option<QueueList>) {
+        *self.list.lock().unwrap() = list;
+    }
+
+    pub(crate) fn list(&self) -> Option<QueueList> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// The song playlist `id` was played up to and left at, for its Resume.
+    pub(crate) fn left_at(&self, id: &str) -> Option<String> {
+        self.left_lists.lock().unwrap().at(id).map(str::to_owned)
     }
 
     pub(crate) fn source(&self) -> Option<Target> {
         self.source.lock().unwrap().clone()
+    }
+
+    /// Settings › Playback: an album shuffled leaves the songs already heard behind
+    /// (the desktop's `toggle_shuffle`).
+    fn shuffles_unplayed(&self) -> bool {
+        crate::settings::flag("shuffle_unplayed_albums", false) && matches!(self.source(), Some(Target::Album(_)))
     }
 
     /// How many plays waiting for their list have been called off (`DropPendingPlay`).
@@ -834,8 +899,32 @@ impl Play {
     }
 
     pub(crate) fn on_audio(&self, ev: AudioEvent) {
-        // No A-B repeat on the phone yet: nothing loops.
-        self.with(|p| p.on_audio(ev, None));
+        self.with(|p| p.on_audio(ev));
+    }
+
+    /// How long the events loop may wait before looking after the player again: a tick,
+    /// or less for an A-B loop's end coming sooner, which goes back on time.
+    pub(crate) fn wait(&self) -> Duration {
+        let due = *self.loop_due.lock().unwrap();
+        due.map_or(TICK, |at| at.saturating_duration_since(Instant::now()).min(TICK))
+    }
+
+    /// The visualizer's bands are worked out only while they're drawn (the desktop's
+    /// `sync_spectrum`): Now playing on screen with the visualizer on, a song playing and
+    /// no video in the cover's place. Not with the app in the background, or Now playing
+    /// closed: its surfaces are hidden then.
+    pub(crate) fn sync_spectrum(&self) {
+        #[cfg(target_os = "android")]
+        let shown = crate::stage::np_shown();
+        #[cfg(not(target_os = "android"))]
+        let shown = true;
+        let running = shown && self.np_open.load(Ordering::Relaxed) && crate::settings::flag("visualizer", false) && {
+            let p = self.player.lock().unwrap();
+            p.playing() && p.current().is_some() && p.shown_video().is_none()
+        };
+        if self.spectrum.swap(running, Ordering::Relaxed) != running {
+            self.audio.set_spectrum(running);
+        }
     }
 
     /// What the desktop window does for the player every frame.
@@ -846,7 +935,7 @@ impl Play {
         if self.jam.lock().unwrap().active() {
             self.with_room(Player::jam_tick);
         }
-        self.with(|p| {
+        let looping = self.with(|p| {
             p.sync_sleep(Instant::now());
             p.sync_staged();
             p.sync_started();
@@ -855,8 +944,14 @@ impl Play {
             let (lastfm, listenbrainz) = (crate::lastfm::user().is_some(), crate::listenbrainz::user().is_some());
             self.scrobbling.lock().unwrap().sync(p, &self.audio.status, &self.backend, lastfm, listenbrainz);
             self.listening.lock().unwrap().sync(p);
+            // A-B repeat goes back at its end (`keep_looping`).
+            p.keep_looping()
         });
+        *self.loop_due.lock().unwrap() = looping.map(|wait| Instant::now() + wait);
         self.skip_segments();
+        self.sync_spectrum();
+        // The playing song's lyrics, once they're due (`ask_lyrics`).
+        self.ask_lyrics();
         let due = self.saved_at.lock().unwrap().elapsed() >= SAVE_EVERY;
         if due {
             self.save();
@@ -871,10 +966,11 @@ impl Play {
         let kept = {
             let p = self.player.lock().unwrap();
             Kept {
-                session: p.session_json(),
+                session: p.session_json_with(self.list.lock().unwrap().as_ref()),
                 resume_points: serde_json::to_string(&p.resume).ok(),
                 repeat: Some(repeat_name(p.queue.repeat).to_owned()),
                 settings: Some(settings_json(&p.settings)),
+                playlist_left_at: serde_json::to_string(&*self.left_lists.lock().unwrap()).ok(),
             }
         };
         let Ok(text) = serde_json::to_string(&kept) else { return };
@@ -904,6 +1000,7 @@ impl Play {
     pub(crate) fn set_np_open(&self, open: bool) {
         if self.np_open.swap(open, Ordering::Relaxed) != open {
             self.with(|_| ());
+            self.sync_spectrum();
         }
     }
 }
@@ -1024,9 +1121,18 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
         "playingAs": p.playing_as(),
         "resumeAtMs": p.resume_at.map(|d| d.as_millis() as u64),
         "sleep": sleep,
+        // A-B repeat's stretch on the seek line (`ab_loop::paint_loop`): where it starts,
+        // and where it goes back from once it has an end.
+        "abLoop": p.ab_loop().map(|l| json!({ "start": l.start, "end": p.ab_stretch().map(|(_, end)| end) })),
         "ended": p.ended,
         // A radio is on its way: Up next's end shows songs coming.
         "moreComing": p.radio_pending.is_some(),
+        // Picking songs out of Up next (`shell::pick_bar`): the rows picked, and the bar's count.
+        "picks": p.queue.sel.on.then(|| {
+            let n = p.queue.sel.rows.len();
+            let label = if n == 0 { crate::tr!("ui-select-songs").to_owned() } else { crate::tr!("ui-selected-count", count = n) };
+            json!({ "rows": p.queue.sel.rows, "label": label })
+        }),
         "backupOffered": p.backup_prompt == crate::player::BackupPrompt::Open,
         "settings": settings_json(&p.settings),
         // Settings › Playback › Keep screen on, while playing (`awake::Keep::of`).
@@ -1069,8 +1175,7 @@ fn effect_json(e: Effect) -> Option<String> {
         | Effect::DropPendingPlay
         | Effect::ForgetQueueSource
         | Effect::DropSeekDrag
-        | Effect::ListPlace(_)
-        | Effect::LoopedBack => return None,
+        | Effect::ListPlace(_) => return None,
     };
     Some(v.to_string())
 }

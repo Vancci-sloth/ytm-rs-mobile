@@ -229,42 +229,8 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
     (last.starts_with('…') && !orig_last.starts_with('…')) || (last.ends_with('…') && !orig_last.ends_with('…'))
 }
 
-/// A description's closing credit, as YouTube Music writes one under text that's
-/// Wikipedia's: "From Wikipedia (https://…) under Creative Commons … (http://…)". Returns
-/// the text above that line, and the line itself in pieces: each run of words with the
-/// address that followed it in brackets, if one did. No pieces when there's no such line.
-pub fn split_credit(text: &str) -> (&str, Vec<(&str, Option<&str>)>) {
-    let text = text.trim_end();
-    let start = text.rfind('\n').map_or(0, |i| i + 1);
-    let line = &text[start..];
-    if !line.contains("wikipedia.org/") {
-        return (text, Vec::new());
-    }
-    let mut parts = Vec::new();
-    let mut rest = line;
-    while let Some(open) = ["(https://", "(http://"].iter().filter_map(|p| rest.find(p)).min() {
-        // An article's address can have brackets of its own ("Prince_(musician)").
-        let mut depth = 0usize;
-        let close = rest[open..].char_indices().find_map(|(i, c)| {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                _ => {}
-            }
-            (depth == 0).then_some(open + i)
-        });
-        let Some(close) = close else { break };
-        parts.push((rest[..open].trim(), Some(&rest[open + 1..close])));
-        rest = &rest[close + 1..];
-    }
-    if parts.is_empty() {
-        return (text, parts);
-    }
-    if !rest.trim().is_empty() {
-        parts.push((rest.trim(), None));
-    }
-    (text[..start].trim_end(), parts)
-}
+/// A description's closing credit (Wikipedia's), taken off the text: shared with the phone.
+pub use crate::model::split_credit;
 
 /// [`split_credit`]'s pieces on a line of their own, small and dim: the ones with an
 /// address open it when clicked.
@@ -520,13 +486,7 @@ fn credit_spans(text: &str, kept: usize, rtl_base: bool, links: &[Link]) -> Vec<
         .collect()
 }
 
-/// Whether another credit in the row has the same name as credit `i`: a name lookup
-/// for it could answer with the other one's profile.
-fn has_namesake(links: &[Link], i: usize) -> bool {
-    let key = |l: &Link| l.name.trim().to_lowercase();
-    let name = key(&links[i]);
-    links.iter().enumerate().any(|(j, l)| j != i && key(l) == name)
-}
+use crate::model::has_namesake;
 
 /// An icon laid out as text: its glyph of the icon font, in `color`.
 pub fn icon_galley(ui: &Ui, glyph: char, size: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
@@ -2731,20 +2691,6 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
 }
 
 #[cfg(test)]
-mod artist_link_tests {
-    use crate::model::Link;
-
-    #[test]
-    fn an_unlinked_namesake_of_a_linked_credit_is_not_looked_up() {
-        let link = |name: &str, id: Option<&str>| Link { name: name.into(), id: id.map(Into::into) };
-        let row = [link("Nova", Some("UCnova")), link("Ash", None), link(" nova ", None)];
-        assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
-        assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
-        assert!(!super::has_namesake(&[link("Nova", None)], 0));
-    }
-}
-
-#[cfg(test)]
 mod shelf_scroll_tests {
     use super::{shelf_page_starts, shelf_page_target};
 
@@ -3420,43 +3366,5 @@ mod credit_tests {
         assert_eq!(s, vec![Some(0..5), Some(8..11)]);
         let (_, s) = spans("Bob & Bob", &[link("Bob", Some("UC1")), link("Bob", None)]);
         assert_eq!(s, vec![Some(0..3), Some(6..9)]);
-    }
-}
-
-#[cfg(test)]
-mod wiki_credit_tests {
-    use super::split_credit;
-
-    #[test]
-    fn wikipedia_credit_comes_off_the_end_in_pieces() {
-        let d = "A singer.\nBorn in 1977.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Shakira) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/legalcode)\n";
-        let (body, parts) = split_credit(d);
-        assert_eq!(body, "A singer.\nBorn in 1977.");
-        assert_eq!(
-            parts,
-            vec![
-                ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Shakira")),
-                ("under Creative Commons Attribution CC-BY-SA 3.0", Some("http://creativecommons.org/licenses/by-sa/3.0/legalcode")),
-            ]
-        );
-    }
-
-    #[test]
-    fn an_address_with_brackets_stays_whole() {
-        let (body, parts) = split_credit("Bio\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Prince_(musician)) under CC (http://c.org/x).");
-        assert_eq!(body, "Bio");
-        assert_eq!(parts[0], ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Prince_(musician)")));
-        assert_eq!(parts[2], (".", None));
-    }
-
-    #[test]
-    fn text_without_a_credit_is_left_alone() {
-        assert_eq!(split_credit("Shaggy aka Mr. Boombastic O.D."), ("Shaggy aka Mr. Boombastic O.D.", Vec::new()));
-        // A link to Wikipedia in someone's own words isn't the credit line.
-        let own = "Read more at wikipedia.org/wiki/Me";
-        assert_eq!(split_credit(own), (own, Vec::new()));
-        // Nor is a line cut off before its address closed.
-        let cut = "Bio\nFrom Wikipedia (https://en.wikipedia.org/wiki/Sh";
-        assert_eq!(split_credit(cut), (cut, Vec::new()));
     }
 }

@@ -20,6 +20,8 @@ pub(super) struct State {
     pending: Option<Link>,
     /// The song behind the link in the box, or why it isn't shown.
     preview: Option<(Link, Result<Track, String>)>,
+    /// Taps on unlinked artist credits so far, to number each one's lookup (`App::link_asks`).
+    asks: u64,
 }
 
 impl Content {
@@ -49,7 +51,7 @@ impl Content {
             Link::Page(Target::Album(_)) => ("DISC_3", crate::tr!("link-open-album")),
             Link::Page(Target::Playlist(_)) => ("LIST_MUSIC", crate::tr!("link-open-playlist")),
             Link::Page(Target::Artist(_)) => ("USER", crate::tr!("link-open-artist")),
-            // Only an album row on the desktop makes these.
+            // Only an album row makes these.
             Link::SongArtist { .. } => ("USER", crate::tr!("link-open-artist")),
             Link::Resolve(_) => ("LINK", crate::tr!("link-open")),
             Link::Jam(_) => ("USERS", crate::tr!("nav-listen-together")),
@@ -84,6 +86,22 @@ impl Content {
         self.link.pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
         Ok(())
+    }
+
+    /// An album row's artist credited without a profile, tapped (`widgets::artist_text`):
+    /// its profile is looked up from the row's song, and opens once found.
+    pub(super) fn open_song_artist(&mut self, video_id: &str, name: &str) {
+        let link = Link::SongArtist { video_id: video_id.to_owned(), name: name.to_owned(), ask: 0 };
+        // Asked once while it's looked up; another tap later is a new ask.
+        let Some(link) = crate::link::ask_song_artist(self.link.pending.as_ref(), link, &mut self.link.asks) else { return };
+        self.link.pending = Some(link.clone());
+        self.backend.request(Req::Link { link, to: LinkUse::Open });
+    }
+
+    /// Another page shown (`App::go`): a page still looked up from a link isn't the newest
+    /// place to go any more.
+    pub(super) fn link_page_left(&mut self) {
+        self.link.pending.take_if(|l| matches!(l, Link::Resolve(_) | Link::SongArtist { .. }));
     }
 
     /// What YouTube Music said a link is (`responses`, `Resp::Link`): a page it leads to opens.

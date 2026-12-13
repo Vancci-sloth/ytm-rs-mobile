@@ -27,6 +27,20 @@ pub fn pasted(events: &[egui::Event]) -> Option<Link> {
     events.iter().find_map(|e| if let egui::Event::Paste(text) = e { parse(text) } else { None })
 }
 
+/// `link`, a click on an unlinked artist credit numbered as a new ask: an answer to an
+/// earlier click on it (before going elsewhere and back) then isn't this one's. `None`:
+/// that credit is being looked up already (`pending`). Other links as they are.
+pub fn ask_song_artist(pending: Option<&Link>, link: Link, asks: &mut u64) -> Option<Link> {
+    let Link::SongArtist { video_id, name, .. } = link else { return Some(link) };
+    if let Some(Link::SongArtist { video_id: v, name: n, .. }) = pending
+        && (v, n) == (&video_id, &name)
+    {
+        return None;
+    }
+    *asks += 1;
+    Some(Link::SongArtist { video_id, name, ask: *asks })
+}
+
 fn parse_one(word: &str) -> Option<Link> {
     let word = word.trim_matches(['<', '>', '(', ')', '"', '\'', ',', '.', '!', ';']);
     if let Some(code) = crate::deeplink::parse(word) {
@@ -105,12 +119,83 @@ fn is_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// The link Copy link and Share hand out for `target`: YouTube Music's, or youtube.com's
+/// with `plain` (Settings › General › Sharing › Copy as YouTube links). For both apps.
+pub fn share_url(target: &Target, plain: bool) -> String {
+    let host = if plain { "www.youtube.com" } else { "music.youtube.com" };
+    match target {
+        Target::Song(t) => format!("https://{host}/watch?v={}", t.id),
+        Target::Playlist(id) => format!("https://{host}/playlist?list={}", crate::ytm::list_id(id)),
+        Target::Album(id) => {
+            // An album's own page only exists on YouTube Music, but its playlist is the same
+            // on youtube.com: a plain link uses it when a card or page has named it.
+            let list = if plain { crate::ytm::album_playlist_id(id) } else { None };
+            match list {
+                Some(list) => format!("https://www.youtube.com/playlist?list={list}"),
+                None => format!("https://music.youtube.com/browse/{id}"),
+            }
+        }
+        Target::Artist(id) => format!("https://{host}/channel/{id}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn shares_youtube_music_urls() {
+        let song = crate::model::Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
+        assert_eq!(share_url(&Target::Song(song), false), "https://music.youtube.com/watch?v=abc123");
+        assert_eq!(share_url(&Target::Playlist("PL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
+        // A podcast show is shared as its playlist.
+        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
+        assert_eq!(share_url(&Target::Album("MPRE123".into()), false), "https://music.youtube.com/browse/MPRE123");
+        assert_eq!(share_url(&Target::Artist("UC123".into()), false), "https://music.youtube.com/channel/UC123");
+    }
+
+    #[test]
+    fn shares_plain_youtube_urls() {
+        let song = crate::model::Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
+        assert_eq!(share_url(&Target::Song(song), true), "https://www.youtube.com/watch?v=abc123");
+        assert_eq!(share_url(&Target::Playlist("PL123".into()), true), "https://www.youtube.com/playlist?list=PL123");
+        // A podcast show is shared as its playlist.
+        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), true), "https://www.youtube.com/playlist?list=PL123");
+        assert_eq!(share_url(&Target::Artist("UC123".into()), true), "https://www.youtube.com/channel/UC123");
+        // An album whose playlist no card or page has named stays on YouTube Music.
+        assert_eq!(share_url(&Target::Album("MPREbNOTCACHED".into()), true), "https://music.youtube.com/browse/MPREbNOTCACHED");
+    }
+
+    #[test]
+    fn plain_album_links_use_the_albums_youtube_playlist() {
+        crate::ytm::remember_album_playlist("MPREbPLAINTEST", "OLAK5uy_test");
+        assert_eq!(share_url(&Target::Album("MPREbPLAINTEST".into()), true), "https://www.youtube.com/playlist?list=OLAK5uy_test");
+        // With the setting off, the album keeps its own YouTube Music page.
+        assert_eq!(share_url(&Target::Album("MPREbPLAINTEST".into()), false), "https://music.youtube.com/browse/MPREbPLAINTEST");
+    }
+
     fn song_link(id: &str, list: Option<&str>) -> Option<Link> {
         Some(Link::Song { id: id.into(), list: list.map(str::to_owned), start: None })
+    }
+
+    /// Gone elsewhere and back, a second click on the same credit isn't answered by the
+    /// first one's lookup; a click while it's looked up asks nothing more.
+    #[test]
+    fn an_earlier_clicks_answer_is_not_taken_for_a_later_ones() {
+        let credit = || Link::SongArtist { video_id: "v".into(), name: "21 Savage".into(), ask: 0 };
+        let mut asks = 0;
+        let first = ask_song_artist(None, credit(), &mut asks).unwrap();
+        let mut pending = Some(first.clone());
+        assert!(ask_song_artist(pending.as_ref(), credit(), &mut asks).is_none(), "the same click again waits for its answer");
+        // Another page: the lookup is no longer wanted (`App::go`).
+        pending.take_if(|l| matches!(l, Link::SongArtist { .. }));
+        let second = ask_song_artist(pending.as_ref(), credit(), &mut asks).unwrap();
+        pending = Some(second.clone());
+        // The first lookup's answer arrives: not the one waited for (`Resp::Link`).
+        assert!(pending.take_if(|l| *l == first).is_none());
+        assert_eq!(pending.take_if(|l| *l == second), Some(second));
+        let other = Link::Song { id: "x".into(), list: None, start: None };
+        assert_eq!(ask_song_artist(None, other.clone(), &mut asks), Some(other));
     }
 
     #[test]

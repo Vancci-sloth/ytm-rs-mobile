@@ -77,6 +77,7 @@ export function Linked({
   lines = 1,
   onPress,
   onLongPress,
+  credit,
 }: {
   text: string;
   links: { name: string; id?: string | null }[];
@@ -86,23 +87,31 @@ export function Linked({
   lines?: number;
   onPress?(): void;
   onLongPress?(e: GestureResponderEvent): void;
+  /** An album's row: the names with no link at `at` are looked up from its song `video`
+   * when tapped (`Link::SongArtist`), and their artist's page opens. */
+  credit?: { video: string; at: number[] } | null;
 }) {
   // The names in the text, in order, each found once.
-  const parts: { s: string; id?: string }[] = [];
+  const parts: { s: string; id?: string; ask?: boolean }[] = [];
   let rest = text;
-  for (const l of links) {
-    const at = l.id ? rest.indexOf(l.name) : -1;
-    if (at < 0 || !l.name) continue;
+  links.forEach((l, k) => {
+    const ask = !l.id && !!credit?.at.includes(k);
+    const at = l.id || ask ? rest.indexOf(l.name) : -1;
+    if (at < 0 || !l.name) return;
     if (at > 0) parts.push({ s: rest.slice(0, at) });
-    parts.push({ s: l.name, id: l.id! });
+    parts.push(l.id ? { s: l.name, id: l.id } : { s: l.name, ask });
     rest = rest.slice(at + l.name.length);
-  }
+  });
   if (rest) parts.push({ s: rest });
   return (
     <Text numberOfLines={lines} style={[style, { color }]} suppressHighlighting onPress={onPress} onLongPress={onLongPress}>
       {parts.map((p, i) =>
         p.id ? (
           <Text key={i} suppressHighlighting style={linkColor ? { color: linkColor } : undefined} onPress={() => act({ type: 'Open', target: { Artist: p.id } })}>
+            {p.s}
+          </Text>
+        ) : p.ask && credit ? (
+          <Text key={i} suppressHighlighting style={linkColor ? { color: linkColor } : undefined} onPress={() => act({ type: 'SongArtist', video: credit.video, name: p.s })}>
             {p.s}
           </Text>
         ) : (
@@ -158,7 +167,7 @@ function DownloadMark() {
 }
 
 /** A row's pick while selecting (`widgets::checkbox`): a ring, or an accent dot with a tick. */
-function PickMark({ on }: { on: boolean }) {
+export function PickMark({ on }: { on: boolean }) {
   const t = useTheme();
   return (
     <View
@@ -267,7 +276,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
               {track.dl ? <DownloadMark /> : null}
               {/* As wide as its words, so the row's own press takes the rest of the line. */}
               <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-start' }}>
-                <Linked text={sub} links={track.albumArtists ? [] : track.artists} style={t.font('regular', 14)} color={c.textDim} onPress={onPress} onLongPress={menu} />
+                <Linked text={sub} links={track.albumArtists ? [] : track.artists} credit={track.credit} style={t.font('regular', 14)} color={c.textDim} onPress={onPress} onLongPress={menu} />
               </View>
             </View>
           ) : null}

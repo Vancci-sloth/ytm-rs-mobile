@@ -1,6 +1,6 @@
 //! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 use egui::{Color32, Ui};
 
@@ -26,50 +26,6 @@ pub(super) struct ManualLyrics {
     /// The import picker, reading the file and parsing it run on their own thread; this is
     /// where it hands back the lyrics, or why it couldn't.
     pub(super) picked_import: std::sync::Arc<std::sync::Mutex<Option<Result<crate::lyrics::Lyrics, String>>>>,
-}
-
-/// The most a lyrics file may be: a `.lrc` is a few KiB, and the picker shouldn't read
-/// something huge into memory because it was pointed at the wrong file.
-const IMPORT_LIMIT: u64 = 2 * 1024 * 1024;
-
-/// Read a picked lyrics file off the UI thread: its size, its encoding (UTF-8 with or
-/// without a BOM, or UTF-16 by its BOM), and a message that says which part went wrong.
-fn read_import_file(path: &std::path::Path) -> Result<String, String> {
-    use std::io::Read;
-    let io = |e: std::io::Error| crate::tr!("dialog-lyrics-import-failed", error = e.to_string());
-    // Read no more than one byte past the limit, whatever size the file says it is (it can
-    // grow while it's read, or be something that has no size).
-    let mut bytes = Vec::new();
-    std::fs::File::open(path).and_then(|f| f.take(IMPORT_LIMIT + 1).read_to_end(&mut bytes)).map_err(io)?;
-    if bytes.len() as u64 > IMPORT_LIMIT {
-        return Err(crate::tr!("dialog-lyrics-import-too-large", limit = (IMPORT_LIMIT / 1024 / 1024).to_string()));
-    }
-    let not_text = || crate::tr!("dialog-lyrics-import-not-utf8").to_owned();
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        return utf16(rest, true).ok_or_else(not_text);
-    }
-    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        return utf16(rest, false).ok_or_else(not_text);
-    }
-    String::from_utf8(bytes.to_vec()).map_err(|_| not_text())
-}
-
-/// A UTF-16 file's text, little or big endian, by its BOM. None when it isn't whole
-/// UTF-16: an odd byte left over, or a half of a pair on its own.
-fn utf16(bytes: &[u8], le: bool) -> Option<String> {
-    let (units, rest) = bytes.as_chunks::<2>();
-    if !rest.is_empty() {
-        return None;
-    }
-    let units: Vec<u16> = units.iter().map(|c| if le { u16::from_le_bytes(*c) } else { u16::from_be_bytes(*c) }).collect();
-    String::from_utf16(&units).ok()
-}
-
-/// A picked lyrics file read and parsed (off the UI thread), for a song `song_ms` long.
-fn import_lyrics(path: &std::path::Path, song_ms: i32) -> Result<crate::lyrics::Lyrics, String> {
-    let text = read_import_file(path)?;
-    crate::lyrics::from_local_file(&text, song_ms).ok_or_else(|| crate::tr!("dialog-lyrics-import-empty").to_owned())
 }
 
 /// A large download asked about before it starts, even while another dialog is open.
@@ -503,7 +459,7 @@ impl App {
                         .pick_file()
                 });
                 if let Some(path) = path {
-                    *slot.lock().unwrap() = Some(import_lyrics(&path, song_ms));
+                    *slot.lock().unwrap() = Some(crate::lyrics::import_file(&path, song_ms));
                     ctx.request_repaint();
                 }
             });
@@ -865,14 +821,8 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
 /// One manual-search lyrics result card: provider, sync badge, line count, and a short preview.
 fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) -> bool {
     use egui::{Sense, pos2, vec2};
-    let preview: Vec<&str> = lyrics
-        .lines
-        .iter()
-        .filter(|l| !l.instrumental && !l.text.trim().is_empty())
-        .take(2)
-        .map(|l| l.text.trim())
-        .collect();
-    let count = lyrics.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).count();
+    let preview: Vec<&str> = crate::lyrics::sung_lines(lyrics).take(2).collect();
+    let count = crate::lyrics::sung_lines(lyrics).count();
     let h = if preview.is_empty() { 40.0 } else if preview.len() == 1 { 56.0 } else { 72.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let resp = widgets::named(resp, lyrics.provider.name()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -956,141 +906,10 @@ fn done_button(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
-/// Which playlists the Add to playlist dialog ticks: what YouTube Music says already
-/// has the song (`initial`), and what's currently ticked in the dialog (`on`). Changes
-/// stay local until Done commits the diff.
-pub(super) struct Ticks {
-    initial: HashSet<String>,
-    pub on: HashSet<String>,
-    known: Membership,
-    /// The pointer went down while YouTube was being asked, and hasn't come up.
-    held: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Membership {
-    /// YouTube Music is being asked which playlists have the song.
-    Asking,
-    /// `initial` is every playlist that has the song: unticking one removes it on Done.
-    Known,
-    /// `on` is only the ones ticked here (several songs, or YouTube Music didn't say).
-    AddOnly,
-}
-
-/// A playlist row's box.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tick {
-    Off,
-    On,
-    /// Not known yet.
-    Unknown,
-}
-
-impl Ticks {
-    pub fn new(known: Membership) -> Self {
-        Ticks { initial: HashSet::new(), on: HashSet::new(), known, held: false }
-    }
-
-    /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
-    /// Only where unticks take songs out, one song's, YouTube having said which have it.
-    pub fn put_back(&mut self, id: &str) {
-        if self.known == Membership::Known {
-            self.initial.insert(id.to_owned());
-            self.on.insert(id.to_owned());
-        }
-    }
-
-    /// Playlist `id` doesn't have the song after all (an earlier add failed).
-    pub fn take_out(&mut self, id: &str) {
-        self.initial.remove(id);
-        self.on.remove(id);
-    }
-
-    /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
-    /// say. Ones ticked meanwhile stay.
-    pub fn answered(&mut self, ids: Option<HashSet<String>>) {
-        if self.known != Membership::Asking {
-            return;
-        }
-        match ids {
-            Some(ids) => {
-                self.on.extend(ids.iter().cloned());
-                self.initial = ids;
-                self.known = Membership::Known;
-            }
-            None => self.known = Membership::AddOnly,
-        }
-    }
-
-    fn toggle(&mut self, id: &str) {
-        match self.tick(id) {
-            Tick::Off | Tick::Unknown => {
-                self.on.insert(id.to_owned());
-            }
-            Tick::On if self.held => {}
-            Tick::On => {
-                self.on.remove(id);
-            }
-        }
-    }
-
-    fn tick(&self, id: &str) -> Tick {
-        match (self.on.contains(id), self.known) {
-            (true, _) => Tick::On,
-            (false, Membership::Asking) => Tick::Unknown,
-            (false, _) => Tick::Off,
-        }
-    }
-
-    /// Playlists newly ticked and newly unticked since the dialog opened.
-    fn diff(&self) -> (Vec<String>, Vec<String>) {
-        let mut added: Vec<String> = self.on.difference(&self.initial).cloned().collect();
-        let mut removed: Vec<String> = if self.known == Membership::Known {
-            self.initial.difference(&self.on).cloned().collect()
-        } else {
-            Vec::new()
-        };
-        added.sort();
-        removed.sort();
-        (added, removed)
-    }
-}
-
-/// What the Add to playlist dialog's Done sent: the adds its toast already told of, and
-/// the playlists that had some of the songs already, asked about one after another.
-#[derive(Default)]
-pub(super) struct DoneAdds {
-    /// Each add sent, by playlist and songs, until YouTube Music answers it.
-    quiet: Vec<(String, Vec<String>)>,
-    /// Duplicates questions waiting for the one showing to be answered.
-    questions: VecDeque<Dialog>,
-}
-
-impl DoneAdds {
-    pub fn sent(&mut self, id: &str, tracks: &[Track]) {
-        self.quiet.push((id.to_owned(), tracks.iter().map(|t| t.id.clone()).collect()));
-    }
-
-    /// YouTube Music answered an add of `video_ids` to playlist `id` that Done sent: whether
-    /// it's still waited for (not after signing in as someone else).
-    pub fn answered(&mut self, id: &str, video_ids: &[String]) -> bool {
-        let Some(i) = self.quiet.iter().position(|(p, v)| p == id && v == video_ids) else { return false };
-        self.quiet.remove(i);
-        true
-    }
-
-    pub fn ask_later(&mut self, question: Dialog) {
-        self.questions.push_back(question);
-    }
-
-    pub fn waiting(&self) -> bool {
-        !self.questions.is_empty()
-    }
-
-    pub fn next_question(&mut self) -> Option<Dialog> {
-        self.questions.pop_front()
-    }
-}
+/// The Add to playlist dialog's ticks and what its Done sent are the core's (`lists`), so
+/// the phone's dialog behaves the same.
+pub(super) use crate::lists::{Membership, Tick, Ticks};
+pub(super) type DoneAdds = crate::lists::DoneAdds<Dialog>;
 
 /// Signed in or out: picks made and questions asked about the last account's playlists
 /// go, so none is sent as this one.
@@ -1380,7 +1199,7 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, forget_account, lyrics_search_stays, read_import_file};
+    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, Membership, Target, Tick, Ticks, Track, forget_account, lyrics_search_stays};
 
     /// Another song playing closes the lyrics search, even when its body (drawn or not)
     /// has nothing to say.
@@ -1551,54 +1370,4 @@ mod tests {
         assert!(confirmations.is_empty());
     }
 
-    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("ytm-rs-import-{name}"));
-        std::fs::write(&path, bytes).unwrap();
-        path
-    }
-
-    #[test]
-    fn import_reads_utf8_and_utf16_and_says_what_it_cannot_read() {
-        let utf8 = temp("utf8.lrc", "[00:01.00]Xin chào\n[00:05.00]Thế giới\n".as_bytes());
-        assert_eq!(read_import_file(&utf8).unwrap(), "[00:01.00]Xin chào\n[00:05.00]Thế giới\n");
-
-        // A UTF-8 BOM is stripped, not left on the first line.
-        let bom = temp("bom.lrc", b"\xEF\xBB\xBF[00:01.00]one\n");
-        assert_eq!(read_import_file(&bom).unwrap(), "[00:01.00]one\n");
-
-        // UTF-16, both byte orders, by its BOM.
-        let mut le = vec![0xFF, 0xFE];
-        le.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_le_bytes));
-        assert_eq!(read_import_file(&temp("le.lrc", &le)).unwrap(), "[00:01.00]một\n");
-        let mut be = vec![0xFE, 0xFF];
-        be.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_be_bytes));
-        assert_eq!(read_import_file(&temp("be.lrc", &be)).unwrap(), "[00:01.00]một\n");
-
-        // Something that isn't text at all says so, instead of a raw UTF-8 error.
-        let bad = temp("bad.lrc", &[0xFF, 0x00, 0xC3, 0x28]);
-        assert_eq!(read_import_file(&bad).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
-
-        // UTF-16 that isn't whole (an odd byte over, or half a surrogate pair) says so too,
-        // instead of reading as replacement characters.
-        let mut odd = le.clone();
-        odd.push(b'a');
-        assert_eq!(read_import_file(&temp("odd.lrc", &odd)).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
-        let lone = [0xFF, 0xFE, 0x00, 0xD8, b'a', 0x00];
-        assert_eq!(read_import_file(&temp("lone.lrc", &lone)).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
-
-        // A file past the limit is refused, and one right at it is read.
-        let big = temp("big.lrc", &vec![b'a'; IMPORT_LIMIT as usize + 1]);
-        assert!(read_import_file(&big).unwrap_err().contains("2 MB"));
-        let full = temp("full.lrc", &vec![b'a'; IMPORT_LIMIT as usize]);
-        assert_eq!(read_import_file(&full).unwrap().len(), IMPORT_LIMIT as usize);
-
-        // Parsed with the file: one with no usable lines says so.
-        let blank = temp("blank.lrc", b" \n\t\n");
-        assert_eq!(super::import_lyrics(&blank, 60_000).unwrap_err(), crate::tr!("dialog-lyrics-import-empty"));
-        assert_eq!(super::import_lyrics(&utf8, 60_000).unwrap().lines.len(), 2);
-
-        for p in [utf8, bom, bad, big, full, blank, temp("odd.lrc", b""), temp("lone.lrc", b"")] {
-            let _ = std::fs::remove_file(p);
-        }
-    }
 }

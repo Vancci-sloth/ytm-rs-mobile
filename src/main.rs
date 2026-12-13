@@ -64,6 +64,8 @@ mod recognize;
 mod remote;
 mod shader;
 mod scene;
+// What a settings file holds, for the window here and the phone.
+mod settings_file;
 mod sponsorblock;
 mod stream;
 mod theme;

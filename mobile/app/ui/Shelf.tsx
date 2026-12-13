@@ -4,12 +4,13 @@
 // page is the right arrow reaching the end (Quick picks, an artist's releases load more).
 import { startTransition, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Image, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { act, tr, type Card as CardData, type Track } from '../core';
+import { act, tr, type Card as CardData, type MenuItem, type Track } from '../core';
 import YtmCore from '../modules/ytm-core';
 import { useTheme } from '../theme';
 import { M, MIcon } from './icon';
 import { Arrive, ArriveGroup, Later } from './arrive';
 import { Card } from './Card';
+import { openItems } from './Menu';
 import { SongRow } from './SongRow';
 
 /** The page's side margin on a phone. */
@@ -34,8 +35,13 @@ export function useRoom(): number {
   return useWindowDimensions().width - 2 * GUTTER;
 }
 
-/** A shelf's heading; `action`: an outlined button at its end (Play all). */
-export function ShelfHeader({ title, strapline, strapThumb, action, more }: { title: string; strapline?: string | null; strapThumb?: string | null; action?: { label: string; onPress(): void }; more?: { label: string; onPress(): void } }) {
+/** A Home section's ⋮ (`widgets::shelf_header_menu`): what the core lists for it (Hide
+ * this section), named for the section. */
+export type ShelfMenu = { label: string; items: MenuItem[] };
+
+/** A shelf's heading; `action`: an outlined button at its end (Play all); `menu`: its ⋮,
+ * at the very end, its rows a sheet under the shelf's name. */
+export function ShelfHeader({ title, strapline, strapThumb, action, more, menu }: { title: string; strapline?: string | null; strapThumb?: string | null; action?: { label: string; onPress(): void }; more?: { label: string; onPress(): void }; menu?: ShelfMenu | null }) {
   const t = useTheme();
   const app = t.tokens.preset.app ?? {};
   const px = app.heading_px ?? 24;
@@ -65,8 +71,19 @@ export function ShelfHeader({ title, strapline, strapThumb, action, more }: { ti
       ) : null}
       {/* The whole of it, on a page of its own: an arrow past the gutter's edge. */}
       {more ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={more.label} onPress={more.onPress} hitSlop={10} style={({ pressed }) => ({ marginLeft: 12, marginRight: -6, opacity: pressed ? 0.6 : 1 })}>
+        <Pressable accessibilityRole="button" accessibilityLabel={more.label} onPress={more.onPress} hitSlop={10} style={({ pressed }) => ({ marginLeft: 12, marginRight: menu ? 0 : -6, opacity: pressed ? 0.6 : 1 })}>
           <MIcon glyph={M.RIGHT} size={24} />
+        </Pressable>
+      ) : null}
+      {menu ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={menu.label}
+          onPress={(e) => openItems(menu.items, e.nativeEvent.pageX, e.nativeEvent.pageY, { title, sub: '' })}
+          hitSlop={8}
+          style={({ pressed }) => ({ width: 32, height: 32, marginLeft: 4, marginRight: -8, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+        >
+          <MIcon glyph={M.MORE_VERT} size={24} filled />
         </Pressable>
       ) : null}
     </View>
@@ -94,7 +111,7 @@ const AHEAD_X = 0.5;
  * is built with the page; the rest once it has settled, so the first swipe builds nothing.
  * Only the items on screen and `AHEAD_X` past its edges are drawn (`useFar` has why): the
  * view itself is that much wider than the screen, each side. */
-export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: number; itemW: number; gap: number; onEnd?(): void; item(i: number): ReactNode; snap?: boolean }) {
+export function HScroll({ count, itemW, gap, onEnd, item, snap, reveal }: { count: number; itemW: number; gap: number; onEnd?(): void; item(i: number): ReactNode; snap?: boolean; reveal?: number | null }) {
   const { width } = useWindowDimensions();
   const step = itemW + gap;
   const content = count * step - gap + 2 * GUTTER;
@@ -119,6 +136,18 @@ export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: numbe
     const node = view.current?.getScrollableNode();
     if (typeof node === 'number') YtmCore.snapScroll(node, step, count).catch(() => {});
   }, [snap, step, count]);
+  // Items asked into view (More releases): the shelf glides to the first of them, or as far
+  // as it goes, the rest built first; once for each, so more coming in later doesn't.
+  const revealed = useRef<number | null>(null);
+  useEffect(() => {
+    if (reveal == null || reveal === revealed.current) return;
+    const id = requestAnimationFrame(() => {
+      revealed.current = reveal;
+      setWhole(true);
+      view.current?.scrollTo({ x: Math.min(reveal * step, max), animated: true });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [reveal, step, max]);
   const built = whole ? count : Math.min(count, Math.ceil(width / step) + 1);
   const items: ReactNode[] = [];
   for (let i = 0; i < built; i++) items.push(item(i));
@@ -146,21 +175,23 @@ export function HScroll({ count, itemW, gap, onEnd, item, snap }: { count: numbe
 /** What a shelf's heading can end in: a button (Play all) or an arrow to a page of its own. */
 export type HeadingEnd = { label: string; onPress(): void };
 
-/** Cards scrolling sideways under a shelf's title (`cards_shelf`). */
-export function CardsShelf({ title, strapline, strapThumb, cards, onEnd, action, more }: { title: string; strapline?: string | null; strapThumb?: string | null; cards: CardData[]; onEnd?(): void; action?: HeadingEnd; more?: HeadingEnd }) {
+/** Cards scrolling sideways under a shelf's title (`cards_shelf`). `reveal`: a card to
+ * glide to (the first of those just brought in). */
+export function CardsShelf({ title, strapline, strapThumb, cards, onEnd, action, more, menu, reveal }: { title: string; strapline?: string | null; strapThumb?: string | null; cards: CardData[]; onEnd?(): void; action?: HeadingEnd; more?: HeadingEnd; menu?: ShelfMenu | null; reveal?: number | null }) {
   const w = useCardWidth();
   if (!cards.length) return null;
   return (
     <Later height={SHELF_HEAD + w + CARD_TEXT + SHELF_GAP}>
       <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} strapline={strapline} strapThumb={strapThumb} action={action} more={more} />
+          <ShelfHeader title={title} strapline={strapline} strapThumb={strapThumb} action={action} more={more} menu={menu} />
         </Arrive>
         <HScroll
           count={cards.length}
           itemW={w}
           gap={CARD_GAP}
           onEnd={onEnd}
+          reveal={reveal}
           item={(i) => (
             <Arrive key={i} seq={1 + i} rise={16} style={{ marginRight: i + 1 < cards.length ? CARD_GAP : 0 }}>
               <Card card={cards[i]} width={w} />
@@ -174,7 +205,7 @@ export function CardsShelf({ title, strapline, strapThumb, cards, onEnd, action,
 
 /** Songs in columns of `rows` (Quick picks, Top songs: `song_grid`), a column a page with
  * the next one's covers at the edge; a row starts its radio, Play all the lot in order. */
-export function SongGrid({ title, strapline, tracks, rows, onEnd, onPlayAll, onPick, more }: { title: string; strapline?: string | null; tracks: Track[]; rows: number; onEnd?(): void; onPlayAll?(): void; onPick?(i: number): void; more?: { label: string; onPress(): void } }) {
+export function SongGrid({ title, strapline, tracks, rows, onEnd, onPlayAll, onPick, more, menu }: { title: string; strapline?: string | null; tracks: Track[]; rows: number; onEnd?(): void; onPlayAll?(): void; onPick?(i: number): void; more?: { label: string; onPress(): void }; menu?: ShelfMenu | null }) {
   const avail = useRoom();
   if (!tracks.length) return null;
   const colW = avail - 16;
@@ -184,7 +215,7 @@ export function SongGrid({ title, strapline, tracks, rows, onEnd, onPlayAll, onP
     <Later height={SHELF_HEAD + Math.min(rows, tracks.length) * ROW + SHELF_GAP}>
       <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} strapline={strapline} action={{ label: tr('ui-play-all'), onPress: onPlayAll ?? (() => act({ type: 'Play', tracks, index: 0 })) }} more={more} />
+          <ShelfHeader title={title} strapline={strapline} action={{ label: tr('ui-play-all'), onPress: onPlayAll ?? (() => act({ type: 'Play', tracks, index: 0 })) }} more={more} menu={menu} />
         </Arrive>
         <HScroll
           snap

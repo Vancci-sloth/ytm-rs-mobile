@@ -52,6 +52,7 @@ settings-paste-cookies = Pegar cookies
 settings-open-in-browser = Abrir en el navegador
 settings-cookie-instructions = Inicia sesión en youtube.com o music.youtube.com en una ventana privada del navegador y abre las herramientas de desarrollo (F12, o ⌥⌘I en un Mac). En Red, recarga la página, haz clic en cualquier solicitud y copia su cabecera Cookie. Después cierra la ventana privada sin cerrar sesión, para que el navegador deje de usar esa sesión.
 settings-cookie-hint = Cabecera Cookie (SAPISID=…; SID=…)
+settings-cookie-instructions-android = En un ordenador, inicia sesión en youtube.com o music.youtube.com en una ventana privada del navegador y abre las herramientas de desarrollo (F12, o ⌥⌘I en un Mac). En Red, recarga la página, haz clic en cualquier solicitud y copia su cabecera Cookie. Envíala a este teléfono y pégala aquí; después cierra la ventana privada sin cerrar sesión.
 settings-sign-in = Iniciar sesión
 settings-no-channel = { $name } (Sin canal)
 settings-another-channel = Otro canal
@@ -473,6 +474,7 @@ settings-disable-rtss = Desactivar la superposición de RTSS
 settings-disable-rtss-desc = Pide a RivaTuner Statistics Server que no muestre su superposición de FPS y hardware sobre esta ventana.
 settings-settings-file = Archivo de ajustes
 settings-settings-file-desc = Guarda tus preferencias en un archivo, o tráelas de uno, por ejemplo en otro equipo. No incluye tu sesión ni tu cuenta, ni la ventana, el dispositivo de audio y la carpeta de descargas de este equipo. Al importar, la app se reinicia.
+settings-settings-file-desc-android = Guarda tus preferencias en un archivo, o tráelas de uno, por ejemplo en otro teléfono o en la app de escritorio. No incluye tu sesión ni tu cuenta. Al importar, la app se reinicia.
 settings-export-settings = Exportar…
 settings-import-settings = Importar…
 settings-export-settings-title = Exportar ajustes

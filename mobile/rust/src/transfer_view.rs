@@ -1,9 +1,11 @@
 //! The Spotify transfer for the app to draw (`ui::transfer`): its page (pick what to copy,
-//! the transfer running, the review of doubtful songs, done or stopped), the Settings rows
-//! that open it, and the banner on the search page while a match is chosen there. The
-//! transfer itself is the desktop's (`crate::transfer`); what's set up on the start screen
-//! is kept here, as the desktop keeps it in `ui::transfer::Setup`. A narrow window's
-//! layout: one column, no review queue beside the card.
+//! the transfer running, the review of doubtful songs, done or stopped; the playlists kept
+//! in sync), the Settings rows that open it, the tag on a synced playlist's page, and the
+//! banner on the search page while a match is chosen there. The transfer itself is the
+//! desktop's (`crate::transfer`), and so is what its page says that isn't drawing
+//! (`transfer::view`); what's set up on the start screen is kept here, as the desktop keeps
+//! it in `ui::transfer::Setup`. A narrow window's layout: one column, no review queue
+//! beside the card.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,10 +14,12 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
-use crate::model::{Thumb, Track as YtTrack};
-use crate::nav::Page;
+use crate::model::Track as YtTrack;
+use crate::nav::{LibTab, Page};
 use crate::tr;
 use crate::transfer::spotify::{Entry, Source, Track};
+use crate::transfer::sync::{Auto, Row};
+use crate::transfer::view::{self, Batch, Completed, LinkAct, MenuItem, Tone, fmt_n, fmt_secs, numbered, progress_of, spotify_thumbs as thumbs, toggle_source};
 use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Transfer, is_likes};
 
 static XFER: OnceLock<Arc<Transfer>> = OnceLock::new();
@@ -23,14 +27,18 @@ static SETUP: Mutex<Setup> = Mutex::new(Setup::new());
 
 /// What's being set up on the start screen, kept while browsing elsewhere.
 struct Setup {
-    /// The chosen library entry, by source.
-    picked: Option<Source>,
+    /// Library entries in the order they were picked: more than one go one after another.
+    picked: Vec<Source>,
+    /// Several of them transferred one after another, and what each one done left.
+    batch: Batch,
     link: String,
     /// Playlist name; follows the picked source until edited.
     name: String,
     name_for: Option<Source>,
     /// For Liked Songs (or a playlist called Likes): add to Liked Music instead of a playlist.
     to_liked: bool,
+    /// Keep the playlists made in sync with Spotify afterwards.
+    keep_synced: bool,
     /// Running list filter.
     tab: Tab,
     /// Rows of the running list shown so far (more as it's scrolled).
@@ -57,11 +65,13 @@ struct Setup {
 impl Setup {
     const fn new() -> Self {
         Self {
-            picked: None,
+            picked: Vec::new(),
+            batch: Batch::new(),
             link: String::new(),
             name: String::new(),
             name_for: None,
             to_liked: false,
+            keep_synced: false,
             tab: Tab::All,
             shown: ROWS,
             pick: None,
@@ -111,36 +121,25 @@ fn setup() -> std::sync::MutexGuard<'static, Setup> {
     SETUP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn fmt_n(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
+/// A new run starts with the running screen as it first shows (`reset_run`).
+fn reset_run(s: &mut Setup) {
+    s.tab = Tab::All;
+    s.shown = ROWS;
+    s.pick = None;
+    s.focus = None;
+    s.seen = None;
+}
+
+/// The library entries picked, in the order they were.
+fn selected(s: &Setup, library: &[Entry]) -> Vec<Entry> {
+    s.picked.iter().filter_map(|p| library.iter().find(|e| &e.source == p).cloned()).collect()
+}
+
+fn library() -> Vec<Entry> {
+    match &*xfer().account.lock().unwrap() {
+        Account::SignedIn { library, .. } => library.clone(),
+        _ => Vec::new(),
     }
-    out
-}
-
-fn numbered(label: &str, count: usize) -> String {
-    tr!("transfer-numbered-label", label = label, count = fmt_n(count))
-}
-
-fn progress_of(count: usize, state: &str) -> String {
-    tr!("transfer-progress-of", count = fmt_n(count), state = state)
-}
-
-fn fmt_secs(s: u64) -> String {
-    match s {
-        0..60 => tr!("transfer-seconds", count = s),
-        _ if s.is_multiple_of(60) || s >= 600 => tr!("transfer-minutes", count = (s + 30) / 60),
-        _ => tr!("transfer-minutes-seconds", minutes = s / 60, seconds = s % 60),
-    }
-}
-
-fn thumbs(art: &Option<String>) -> Vec<Thumb> {
-    art.iter().map(|u| Thumb { url: u.clone(), width: 64, height: 64 }).collect()
 }
 
 fn source_key(s: &Source) -> String {
@@ -171,10 +170,15 @@ pub(crate) fn view(backend: &Backend, logged_in: bool) -> Value {
     let xfer = xfer();
     xfer.ensure_account(backend);
     let phase = xfer.job.lock().unwrap().as_ref().map(|j| j.phase.clone());
-    let reviewing = setup().reviewing;
+    let (reviewing, waiting) = {
+        let s = setup();
+        (s.reviewing, s.batch.waiting())
+    };
     let mut v = match phase {
         None => setup_view(backend, logged_in),
         Some(Phase::Review) if reviewing => review_view(),
+        // One of several done: the next starts in a moment.
+        Some(Phase::Done) if waiting > 0 => running_view(backend),
         Some(Phase::Done) => done_view(),
         Some(Phase::Failed(e)) => failed_view(&e),
         Some(_) => running_view(backend),
@@ -233,6 +237,108 @@ fn account_json(account: &Account, compact: bool) -> Value {
         "title": title, "desc": desc,
         "pill": pill.map(|(label, primary, act)| json!({ "label": label, "primary": primary, "act": act })),
         "busy": busy.then(|| tr!("settings-sign-in-finish")),
+        "cookies": cookie_spec(account),
+    })
+}
+
+/// Signed out of Spotify: signing in with its sp_dc cookie instead, pasted in a sheet
+/// (`spotify_account_row`'s "Paste sp_dc cookie"). Its row, and the sheet's words. A
+/// phone's browser has no developer tools: the cookie is copied on a computer.
+fn cookie_spec(account: &Account) -> Value {
+    let signed_in = matches!(account, Account::SignedIn { .. } | Account::Unknown | Account::Loading);
+    if signed_in || xfer().signing_in.load(Ordering::Relaxed) {
+        return Value::Null;
+    }
+    json!({
+        "title": tr!("settings-sign-in-with-cookies"), "desc": tr!("transfer-sp-dc-desc"),
+        "kind": "cookies", "label": tr!("transfer-paste-sp-dc"),
+        "instructions": tr!("transfer-sp-dc-instructions-android"), "hint": tr!("transfer-sp-dc-hint"), "submit": tr!("settings-sign-in"),
+    })
+}
+
+// ------------------------------------------------------------- synced playlists
+
+fn tone_id(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Plain => "plain",
+        Tone::NeedsYou => "needsYou",
+        Tone::Wrong => "wrong",
+    }
+}
+
+/// What tapping one of a synced playlist's buttons or menu rows sends back (`Sync`).
+/// `here`: on the playlist's own page, where its review is on the transfer's page.
+fn sync_act(key: &str, what: LinkAct, here: bool) -> Value {
+    let (act, on) = match what {
+        LinkAct::Check => ("check", None),
+        LinkAct::Review if here => ("goReview", None),
+        LinkAct::Review => ("review", None),
+        LinkAct::Adopt => ("adopt", None),
+        LinkAct::Stop => ("stop", None),
+        LinkAct::Open => ("open", None),
+        LinkAct::SignIn => ("signIn", None),
+        LinkAct::Remove(on) => ("remove", Some(on)),
+    };
+    json!({ "type": "Sync", "key": key, "act": act, "on": on })
+}
+
+/// A synced playlist's menu (`link_menu`), as the app's menu rows.
+fn menu_json(link: &Row, own: bool, here: bool) -> Vec<Value> {
+    view::menu(link, own, here)
+        .into_iter()
+        .map(|item| match item {
+            MenuItem::Act(what, label) => {
+                let glyph = match what {
+                    LinkAct::Check => "REPEAT",
+                    LinkAct::Stop => "X",
+                    _ => "LIST_MUSIC",
+                };
+                json!({ "glyph": glyph, "label": label, "act": sync_act(&link.key, what, here) })
+            }
+            MenuItem::Choice(what, label, on) => json!({ "glyph": on.then_some("CHECK"), "label": label, "act": sync_act(&link.key, what, here), "choice": true }),
+            MenuItem::Divider => json!({ "divider": true }),
+        })
+        .collect()
+}
+
+/// The playlists kept in sync with Spotify (`synced`): how each stands, the one thing it
+/// needs done, and its menu. Null when there are none.
+fn synced_json(backend: &Backend) -> Value {
+    let xfer = xfer();
+    let links = xfer.rows();
+    if links.is_empty() {
+        return Value::Null;
+    }
+    let checking = xfer.checking();
+    let api = backend.api();
+    let rows: Vec<Value> = links
+        .iter()
+        .map(|link| {
+            let own = Transfer::own(link, &api);
+            let busy = checking.as_deref() == Some(link.key.as_str());
+            let (status, tone) = view::status(link, own, busy);
+            json!({
+                "key": link.key, "name": link.name, "thumbs": thumbs(&link.art), "liked": link.key == Source::Liked.key(),
+                "status": status, "tone": tone_id(tone), "busy": busy,
+                "need": view::need(link, own, busy).map(|(label, what, primary)| json!({ "label": label, "primary": primary, "act": sync_act(&link.key, what, false) })),
+                "menu": menu_json(link, own, false),
+            })
+        })
+        .collect();
+    json!({ "heading": tr!("sync-title").to_uppercase(), "rows": rows, "more": tr!("ui-options") })
+}
+
+/// "Synced from Spotify" by a synced playlist's title on its own page (`synced_tag`): what
+/// it says, and its menu. Null for any other playlist. `own`: the user's own playlist.
+pub(crate) fn synced_tag(id: &str, own: bool, backend: &Backend) -> Value {
+    let Some(xfer) = XFER.get().filter(|_| own) else { return Value::Null };
+    let Some(link) = xfer.row_for_playlist(id, &backend.api()) else { return Value::Null };
+    let busy = xfer.checking().as_deref() == Some(link.key.as_str());
+    json!({
+        "label": if busy { tr!("sync-checking") } else { tr!("sync-tag") },
+        "name": tr!("sync-tag"),
+        "head": { "title": link.name, "sub": view::status(&link, true, busy).0 },
+        "items": menu_json(&link, true, true),
     })
 }
 
@@ -251,6 +357,7 @@ fn setup_view(backend: &Backend, logged_in: bool) -> Value {
             "discard": tr!("transfer-discard"), "resume": tr!("transfer-resume"),
         });
     }
+    v["synced"] = synced_json(backend);
     let account = xfer.account.lock().unwrap().clone();
     let library: &[Entry] = match &account {
         Account::SignedIn { library, .. } => library,
@@ -266,12 +373,10 @@ fn setup_view(backend: &Backend, logged_in: bool) -> Value {
         xfer.lookup.lock().unwrap().clone().filter(|(l, _)| *l == link)
     };
     let pasted = link_entry.as_ref().and_then(|(_, r)| r.as_ref()?.as_ref().ok().cloned());
-    let chosen: Option<Entry> = match &s.picked {
-        Some(p) => library.iter().chain(pasted.iter()).find(|e| &e.source == p).cloned(),
-        None => None,
-    };
-    let chosen = chosen.or_else(|| pasted.clone());
-    let is_chosen = |e: &Entry| chosen.as_ref().is_some_and(|c| c.source == e.source);
+    // Library entries are ticked, one or several; the pasted link is chosen while none are.
+    let selected = selected(&s, library);
+    let chosen: Option<Entry> = selected.first().cloned().or_else(|| pasted.clone());
+    let batch = selected.len() > 1;
 
     let (state, text) = match &account {
         Account::SignedIn { .. } if library.is_empty() => ("empty", tr!("transfer-empty-library")),
@@ -282,12 +387,12 @@ fn setup_view(backend: &Backend, logged_in: bool) -> Value {
     v["what"] = json!({
         "heading": small_caps(1, tr!("transfer-step-what")),
         "state": state, "text": text,
-        "entries": library.iter().map(|e| entry_json(e, is_chosen(e))).collect::<Vec<_>>(),
+        "entries": library.iter().map(|e| entry_json(e, s.picked.contains(&e.source))).collect::<Vec<_>>(),
         "paste": tr!("transfer-paste-link"), "link": s.link, "hint": "https://open.spotify.com/playlist/…",
         "lookup": match &link_entry {
             Some((_, None)) => json!({ "state": "loading", "text": tr!("transfer-looking-up") }),
             Some((_, Some(Err(e)))) => json!({ "state": "error", "text": e }),
-            Some((_, Some(Ok(e)))) => json!({ "state": "found", "entry": entry_json(e, is_chosen(e)) }),
+            Some((_, Some(Ok(e)))) => json!({ "state": "found", "entry": entry_json(e, selected.is_empty()) }),
             None => Value::Null,
         },
     });
@@ -302,9 +407,12 @@ fn setup_view(backend: &Backend, logged_in: bool) -> Value {
         }
         s.name_for = src;
     }
-    let liked_offer = chosen.as_ref().is_some_and(likes_like);
+    // Several: each to a private playlist of its own, Liked Songs to Liked Music.
+    let liked_offer = !batch && chosen.as_ref().is_some_and(likes_like);
     v["dest"] = json!({
-        "heading": small_caps(3, if liked_offer { tr!("transfer-step-where") } else { tr!("transfer-step-new-playlist") }),
+        "heading": small_caps(3, if batch || liked_offer { tr!("transfer-step-where") } else { tr!("transfer-step-new-playlist") }),
+        "batch": batch.then(|| tr!("transfer-batch-destination")),
+        "keep": { "title": tr!("sync-keep"), "desc": tr!("sync-keep-desc"), "on": s.keep_synced },
         "options": if liked_offer {
             json!([
                 { "toLiked": true, "title": tr!("transfer-dest-liked"), "desc": tr!("transfer-dest-liked-desc"), "on": s.to_liked },
@@ -313,7 +421,7 @@ fn setup_view(backend: &Backend, logged_in: bool) -> Value {
         } else {
             json!([])
         },
-        "name": (!liked_offer || !s.to_liked).then(|| json!({
+        "name": (!batch && (!liked_offer || !s.to_liked)).then(|| json!({
             "label": tr!("dialog-name"), "value": s.name, "hint": tr!("transfer-name-hint"), "note": tr!("dialog-private-desc"),
             // What the name follows: the box starts again when it changes.
             "for": s.name_for.as_ref().map(source_key),
@@ -322,26 +430,24 @@ fn setup_view(backend: &Backend, logged_in: bool) -> Value {
     // Liked Songs are only readable signed in.
     let needs_sign_in = chosen.as_ref().is_some_and(|c| c.source == Source::Liked) && !matches!(account, Account::SignedIn { .. });
     let estimate = match chosen.as_ref().and_then(|c| c.count) {
+        _ if batch => tr!("transfer-batch-sequence").to_owned(),
         _ if needs_sign_in => tr!("transfer-sign-in-liked").to_owned(),
         Some(n) => tr!("transfer-estimate", time = fmt_secs((n as u64 / 20).max(5)), count = fmt_n(n)),
         None if chosen.is_some() => tr!("transfer-listen-while-running").to_owned(),
         None => tr!("transfer-pick-playlist").to_owned(),
     };
-    v["start"] = json!({ "label": tr!("transfer-start"), "ready": chosen.is_some() && !needs_sign_in, "estimate": estimate });
+    let label = if batch { tr!("transfer-start-batch", count = fmt_n(selected.len())) } else { tr!("transfer-start").to_owned() };
+    v["start"] = json!({ "label": label, "ready": chosen.is_some() && !needs_sign_in, "estimate": estimate });
     v
 }
 
-/// The entry chosen on the start screen, as `setup_view` finds it.
+/// The entry chosen on the start screen, as `setup_view` finds it: the first picked, else
+/// the pasted link's.
 fn chosen(s: &Setup) -> Option<Entry> {
     let xfer = xfer();
-    let library = match &*xfer.account.lock().unwrap() {
-        Account::SignedIn { library, .. } => library.clone(),
-        _ => Vec::new(),
-    };
     let link = s.link.trim().to_owned();
     let pasted = xfer.lookup.lock().unwrap().clone().filter(|(l, _)| *l == link).and_then(|(_, r)| r?.ok());
-    let picked = s.picked.as_ref().and_then(|p| library.iter().chain(pasted.iter()).find(|e| &e.source == p).cloned());
-    picked.or(pasted)
+    selected(s, &library()).into_iter().next().or(pasted)
 }
 
 fn duplicates(job: &Job) -> usize {
@@ -473,6 +579,8 @@ fn running_view(backend: &Backend) -> Value {
         "cancel": tr!("ui-cancel"),
         "pause": to_check.is_none().then(|| if job.paused { tr!("transfer-resume") } else { tr!("ui-pause") }),
         "check": to_check.map(|n| tr!("transfer-check-count", count = fmt_n(n))),
+        // Several picked: the ones still to start after this.
+        "pending": (s.batch.waiting() > 0).then(|| tr!("transfer-batch-pending", count = s.batch.waiting())),
         "big": big, "of": of, "frac": frac.clamp(0.0, 1.0), "eta": eta,
         "steps": steps, "stats": stats,
         "tabs": (total > 0).then_some(tabs),
@@ -507,7 +615,7 @@ fn candidate_json(t: &YtTrack, video: bool, current: bool, selected: bool) -> Va
     if let Some(a) = &t.album {
         meta = format!("{meta} • {}", a.name);
     } else if let Some(p) = t.plays {
-        meta = format!("{meta} • {}", tr!("transfer-views", count = crate::backend::compact(p)));
+        meta = format!("{meta} • {}", tr!("transfer-views", count = crate::i18n::count(p)));
     }
     json!({
         "title": t.title, "meta": meta, "thumbs": t.thumbs,
@@ -596,53 +704,90 @@ fn review_view() -> Value {
     })
 }
 
-fn done_view() -> Value {
+/// What the transfers done since the last start left (`Batch::completed`), with the one
+/// just finished that `poll` hasn't kept yet.
+fn with_results<T>(f: impl FnOnce(&[&Completed]) -> T) -> T {
     let xfer = xfer();
     let guard = xfer.job.lock().unwrap();
-    let Some(job) = guard.as_ref() else { return json!({ "kind": "setup" }) };
-    let Some(sum) = &job.summary else { return json!({ "kind": "setup" }) };
-    let cover: Vec<Thumb> = job.results.iter().find_map(|r| r.track().map(|t| t.thumbs.clone())).unwrap_or_default();
-    let liked = job.dest == Dest::Liked;
-    let title = match &job.dest {
+    let s = setup();
+    let last = guard.as_ref().filter(|j| j.phase == Phase::Done && s.seen != Some(Phase::Done)).and_then(Completed::from_job);
+    let results: Vec<&Completed> = s.batch.completed.iter().chain(last.iter()).collect();
+    f(&results)
+}
+
+/// One result's Open buttons (`done_links`): Liked Music's, its playlist's, or each part's.
+fn links_json(r: usize, c: &Completed) -> Vec<Value> {
+    c.links().into_iter().enumerate().map(|(part, (label, _))| json!({ "label": label, "r": r, "part": part })).collect()
+}
+
+/// One result's songs not added (`done_missed`).
+fn missed_json(r: usize, c: &Completed) -> Vec<Value> {
+    c.missed
+        .iter()
+        .enumerate()
+        .map(|(k, (t, why))| json!({ "r": r, "k": k, "name": t.name, "artist": t.artist_line(), "thumbs": thumbs(&t.art), "why": why.label() }))
+        .collect()
+}
+
+fn done_view() -> Value {
+    with_results(|results| match results {
+        [] => json!({ "kind": "setup" }),
+        [c] => done_one(c),
+        _ => done_batch(results),
+    })
+}
+
+/// One transfer done (`done_header`, `done_missed`).
+fn done_one(c: &Completed) -> Value {
+    let sum = &c.summary;
+    let liked = c.dest == Dest::Liked;
+    let title = match &c.dest {
         Dest::Liked => tr!("nav-liked-songs").to_owned(),
         Dest::Playlist(t) => t.clone(),
     };
-    let time = tr!("transfer-finished-time", time = fmt_secs(sum.elapsed.as_secs()));
-    let line = match &job.dest {
-        Dest::Liked if sum.already > 0 => format!("{} · {} · {time}", numbered(tr!("transfer-liked"), sum.added), numbered(tr!("transfer-already-liked"), sum.already)),
-        Dest::Liked => format!("{} · {time}", numbered(tr!("transfer-liked"), sum.added)),
-        Dest::Playlist(_) => format!("{} · {} · {time}", numbered(tr!("transfer-private-playlists"), sum.playlists.len()), numbered(tr!("nav-songs"), sum.added)),
-    };
-    let skipped = job.count(|r| *r == Search::Skipped);
-    let missing = job.count(|r| *r == Search::Missing);
+    let missing = c.missing();
+    let skipped = c.missed.len() - missing;
     let mut stats = vec![stat(sum.added, if liked { tr!("transfer-liked") } else { tr!("transfer-added") }, false)];
     if liked {
         stats.push(stat(sum.already, tr!("transfer-already-liked"), false));
     }
     stats.extend([stat(sum.duplicates, tr!("transfer-duplicates"), false), stat(skipped, tr!("transfer-skipped-review"), false), stat(missing, tr!("transfer-not-on-youtube"), false)]);
-    let missed: Vec<Value> = job
-        .tracks
+    json!({
+        "kind": "done", "complete": tr!("transfer-complete").to_uppercase(), "title": title, "line": c.line(),
+        "liked": liked, "cover": c.cover,
+        "another": tr!("transfer-another"),
+        "links": links_json(0, c),
+        "stats": stats,
+        "missedHeading": numbered(tr!("transfer-not-added"), c.missed.len()).to_uppercase(),
+        "copy": tr!("transfer-copy-list"), "search": tr!("settings-search"),
+        "missed": missed_json(0, c),
+    })
+}
+
+/// Several done one after another (`done_batch`): each one's name, counts, Open buttons
+/// and songs not added.
+fn done_batch(results: &[&Completed]) -> Value {
+    let rows: Vec<Value> = results
         .iter()
-        .zip(&job.results)
         .enumerate()
-        .filter_map(|(i, (t, r))| {
-            let why = match r {
-                Search::Missing => tr!("transfer-not-on-youtube"),
-                Search::Skipped => tr!("transfer-skipped-review"),
-                _ => return None,
-            };
-            Some(json!({ "i": i, "name": t.name, "artist": t.artist_line(), "thumbs": thumbs(&t.art), "why": why }))
+        .map(|(r, c)| {
+            let missing = c.missing();
+            let skipped = c.missed.len() - missing;
+            let mut counts = vec![numbered(tr!("transfer-matched"), c.matched), numbered(tr!("transfer-not-found"), missing)];
+            if skipped > 0 {
+                counts.push(numbered(tr!("transfer-skipped-review"), skipped));
+            }
+            json!({
+                "name": c.name, "counts": counts.join(" · "), "links": links_json(r, c),
+                "missedHeading": numbered(tr!("transfer-not-added"), c.missed.len()).to_uppercase(),
+                "missed": missed_json(r, c),
+            })
         })
         .collect();
     json!({
-        "kind": "done", "complete": tr!("transfer-complete").to_uppercase(), "title": title, "line": line,
-        "liked": liked, "cover": cover,
-        "another": tr!("transfer-another"),
-        "open": if liked { tr!("transfer-open-liked") } else { tr!("transfer-open-playlist") },
-        "stats": stats,
-        "missedHeading": numbered(tr!("transfer-not-added"), missed.len()).to_uppercase(),
-        "copy": tr!("transfer-copy-list"), "search": tr!("settings-search"),
-        "missed": missed,
+        "kind": "done", "batch": true, "title": tr!("transfer-batch-complete"),
+        "another": tr!("transfer-another"), "copy": tr!("transfer-copy-list"), "search": tr!("settings-search"),
+        "results": rows,
     })
 }
 
@@ -690,23 +835,30 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
                 }
             }
         }
+        // A library entry ticked, or ticked again to leave it out.
         "Pick" => {
             let key = v.get("key").and_then(Value::as_str).unwrap_or_default();
-            let mut s = setup();
-            s.picked = Some(if key == "liked" { Source::Liked } else { Source::Playlist(key.trim_start_matches("playlist:").to_owned()) });
+            let source = if key == "liked" { Source::Liked } else { Source::Playlist(key.trim_start_matches("playlist:").to_owned()) };
+            toggle_source(&mut setup().picked, &source);
         }
+        // The pasted link's playlist chosen: in place of what's ticked.
+        "PickLink" => setup().picked.clear(),
         "Link" => {
             let mut s = setup();
             s.link = v.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
-            s.picked = None;
+            s.picked.clear();
         }
         "Name" => setup().name = v.get("text").and_then(Value::as_str).unwrap_or_default().to_owned(),
         "ToLiked" => setup().to_liked = v.get("on").and_then(Value::as_bool).unwrap_or(false),
+        "KeepSynced" => setup().keep_synced = v.get("on").and_then(Value::as_bool).unwrap_or(false),
         "Account" => match v.get("act").and_then(Value::as_str).unwrap_or_default() {
             "signIn" => spotify_sign_in(backend),
             act @ ("signOut" | "change") => {
                 xfer.set_cookie(None, backend);
-                setup().picked = None;
+                let mut s = setup();
+                s.batch.clear();
+                s.picked.clear();
+                drop(s);
                 // "Change" signs straight in again.
                 if act == "change" {
                     spotify_sign_in(backend);
@@ -714,19 +866,54 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
             }
             _ => {}
         },
+        // Spotify's sp_dc cookie, pasted in its sheet (`cookie_paste_box`).
+        "Cookie" => {
+            let sp_dc = crate::signin::normalize_spotify_sp_dc(v.get("text").and_then(Value::as_str).unwrap_or_default());
+            if !sp_dc.is_empty() {
+                xfer.set_cookie(Some(sp_dc), backend);
+            }
+        }
+        // A synced playlist's button or menu row (`synced`, `synced_tag`).
+        "Sync" => {
+            let key = v.get("key").and_then(Value::as_str).unwrap_or_default();
+            match v.get("act").and_then(Value::as_str).unwrap_or_default() {
+                "check" => xfer.check_link(backend, key),
+                "review" => {
+                    setup().batch.reset();
+                    xfer.review_link(backend, key);
+                    reset_run(&mut setup());
+                }
+                "goReview" => out.go = Some(Page::Transfer),
+                "adopt" => xfer.adopt_link(key, &backend.api()),
+                "stop" => xfer.unlink(key),
+                "remove" => xfer.set_remove(key, v.get("on").and_then(Value::as_bool).unwrap_or(false)),
+                "signIn" => spotify_sign_in(backend),
+                "open" => {
+                    let playlist = xfer.rows().into_iter().find(|r| r.key == key).and_then(|r| r.playlist);
+                    out.go = Some(playlist.map_or(Page::Library(LibTab::Songs), Page::Playlist));
+                }
+                _ => {}
+            }
+        }
         "Start" => {
-            let go = {
-                let s = setup();
-                chosen(&s).map(|c| (if s.to_liked && likes_like(&c) { Dest::Liked } else { Dest::Playlist(s.name.trim().to_owned()) }, c.source))
-            };
-            if let Some((dest, source)) = go {
-                xfer.start(backend, source, dest, false, false);
+            let (keep, go) = {
                 let mut s = setup();
-                s.tab = Tab::All;
-                s.shown = ROWS;
-                s.pick = None;
-                s.focus = None;
-                s.seen = None;
+                let picks = selected(&s, &library());
+                let go = if picks.len() > 1 {
+                    // One after another, under this YouTube Music sign-in.
+                    s.batch.start(&picks, backend.api().epoch())
+                } else {
+                    s.batch.reset();
+                    chosen(&s).map(|c| {
+                        let dest = if s.to_liked && likes_like(&c) { Dest::Liked } else { Dest::Playlist(s.name.trim().to_owned()) };
+                        (c.source, dest)
+                    })
+                };
+                (s.keep_synced, go)
+            };
+            if let Some((source, dest)) = go {
+                xfer.start(backend, source, dest, false, keep);
+                reset_run(&mut setup());
             }
         }
         // ---- running
@@ -735,6 +922,7 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
             xfer.set_paused(!paused);
         }
         "Cancel" => {
+            setup().batch.clear();
             xfer.cancel();
             out.toast = Some(tr!("transfer-cancelled").to_owned());
         }
@@ -826,41 +1014,29 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
             }
         }
         // ---- done, stopped
+        // A result's Open button: its playlist (or that part of it), or Liked Music.
         "Open" => {
-            let guard = xfer.job.lock().unwrap();
-            if let Some(job) = guard.as_ref() {
-                out.go = match (&job.dest, job.summary.as_ref().and_then(|s| s.playlists.first())) {
-                    (Dest::Liked, _) => Some(Page::Library(crate::nav::LibTab::Songs)),
-                    (_, Some(id)) => Some(Page::Playlist(id.clone())),
-                    _ => None,
-                };
-            }
+            let (r, part) = (int("r").unwrap_or(0), int("part").unwrap_or(0));
+            let to = with_results(|results| results.get(r).and_then(|c| c.links().into_iter().nth(part)));
+            out.go = to.map(|(_, playlist)| playlist.map_or(Page::Library(LibTab::Songs), Page::Playlist));
         }
         "Another" => {
             xfer.dismiss();
             let mut s = setup();
-            s.picked = None;
+            s.batch.reset();
+            s.picked.clear();
             s.link.clear();
             s.name_for = None;
         }
         "CopyList" => {
-            let guard = xfer.job.lock().unwrap();
-            if let Some(job) = guard.as_ref() {
-                let list: Vec<String> = job
-                    .tracks
-                    .iter()
-                    .zip(&job.results)
-                    .filter(|(_, r)| matches!(r, Search::Missing | Search::Skipped))
-                    .map(|(t, _)| format!("{} - {}", t.name, t.artist_line()))
-                    .collect();
-                out.copy = Some(list.join("\n"));
+            if let Some(list) = with_results(|results| results.get(int("r").unwrap_or(0)).map(|c| view::missed_list(&c.missed))) {
+                out.copy = Some(list);
                 out.toast = Some(tr!("transfer-list-copied").to_owned());
             }
         }
         "SearchMissed" => {
-            let guard = xfer.job.lock().unwrap();
-            if let Some(t) = guard.as_ref().zip(int("i")).and_then(|(j, i)| j.tracks.get(i)) {
-                let q = format!("{} {}", t.name, t.artist_line());
+            let (r, k) = (int("r").unwrap_or(0), int("k").unwrap_or(0));
+            if let Some(q) = with_results(|results| results.get(r)?.missed.get(k).map(|(t, _)| format!("{} {}", t.name, t.artist_line()))) {
                 setup().signed_out_query = Some(q.clone());
                 out.go = Some(Page::Search(q));
             }
@@ -873,7 +1049,10 @@ pub(crate) fn act(json: &str, backend: &Backend) -> anyhow::Result<Out> {
                 xfer.start(backend, r.source, r.dest, true, false);
             }
         }
-        "StartOver" => xfer.dismiss(),
+        "StartOver" => {
+            setup().batch.reset();
+            xfer.dismiss();
+        }
         other => anyhow::bail!("unknown transfer act {other}"),
     }
     crate::content::changed();
@@ -960,30 +1139,64 @@ pub(crate) struct ImportRow {
     pub pills: Vec<(String, bool, &'static str)>,
     /// Signing in: a spinner in place of the pills.
     pub busy: bool,
+    /// A control of its own in place of the pills (a choice, the cookie's sheet), as
+    /// Settings' JSON.
+    pub control: Option<Value>,
 }
 
-/// Settings › Connections › Import's rows: the transfer, with Open, and the Spotify
-/// account; and the line under them while signing in.
+/// Settings › Connections › Import's rows: the transfer, with Open; the Spotify account,
+/// and its cookie signed out; how often synced playlists are checked. And the line under
+/// them while signing in.
 pub(crate) fn settings_rows(backend: &Backend) -> (Vec<ImportRow>, Option<String>) {
     let xfer = xfer();
     xfer.ensure_account(backend);
     let account = xfer.account.lock().unwrap().clone();
     let (title, desc, pill, busy) = account_row(&account, false);
-    let rows = vec![
-        ImportRow { key: "transfer", title: tr!("transfer-title").to_owned(), desc: tr!("transfer-intro").to_owned(), pills: vec![(tr!("settings-open").to_owned(), true, "open")], busy: false },
-        ImportRow { key: "spotify", title, desc, pills: pill.into_iter().collect(), busy },
+    let mut rows = vec![
+        ImportRow { key: "transfer", title: tr!("transfer-title").to_owned(), desc: tr!("transfer-intro").to_owned(), pills: vec![(tr!("settings-open").to_owned(), true, "open")], busy: false, control: None },
+        ImportRow { key: "spotify", title, desc, pills: pill.into_iter().collect(), busy, control: None },
     ];
+    let cookies = cookie_spec(&account);
+    if !cookies.is_null() {
+        rows.push(ImportRow { key: "spotify_cookies", title: tr!("settings-sign-in-with-cookies").to_owned(), desc: tr!("transfer-sp-dc-desc").to_owned(), pills: Vec::new(), busy: false, control: Some(cookies) });
+    }
+    // The phone checks only while the app runs: Android stops it once it's neither shown
+    // nor playing, and the next start checks what's due.
+    let auto = xfer.auto();
+    let key = |a: Auto| format!("{a:?}").to_lowercase();
+    let options: Vec<Value> = Auto::ALL.into_iter().map(|a| json!({ "value": key(a), "label": a.label() })).collect();
+    rows.push(ImportRow {
+        key: "sync_auto",
+        title: tr!("sync-auto").to_owned(),
+        desc: tr!("sync-auto-desc-android").to_owned(),
+        pills: Vec::new(),
+        busy: false,
+        control: Some(json!({ "kind": "choice", "value": key(auto), "label": auto.label(), "options": options, "width": 190 })),
+    });
     (rows, busy.then(|| tr!("settings-sign-in-finish").to_owned()))
 }
 
-/// A Settings › Import pill: the transfer page to go to, if any.
+/// A Settings › Import pill, choice or pasted cookie: the transfer page to go to, if any.
 pub(crate) fn settings_set(key: &str, act: &str, backend: &Backend) -> Option<Page> {
     match (key, act) {
         ("transfer", _) => return Some(Page::Transfer),
         ("spotify", "signIn") => spotify_sign_in(backend),
         ("spotify", _) => {
             xfer().set_cookie(None, backend);
-            setup().picked = None;
+            let mut s = setup();
+            s.batch.clear();
+            s.picked.clear();
+        }
+        ("spotify_cookies", text) => {
+            let sp_dc = crate::signin::normalize_spotify_sp_dc(text);
+            if !sp_dc.is_empty() {
+                xfer().set_cookie(Some(sp_dc), backend);
+            }
+        }
+        ("sync_auto", value) => {
+            if let Some(a) = Auto::ALL.into_iter().find(|a| format!("{a:?}").to_lowercase() == value) {
+                xfer().set_auto(a);
+            }
         }
         _ => {}
     }
@@ -998,11 +1211,17 @@ const DONE_LINGER: Duration = Duration::from_secs(6);
 
 /// The card that follows the transfer while browsing (`sidebar_card`; the desktop's is in
 /// its sidebar, the phone's above the player): while it runs, waits or failed, and for a
-/// few seconds after it finishes. As JSON, or null.
-pub(crate) fn card() -> Value {
+/// few seconds after it finishes. With no transfer, a synced playlist that needs the user
+/// (`synced_card`). As JSON, or null.
+pub(crate) fn card(backend: &Backend) -> Value {
     let Some(xfer) = XFER.get() else { return Value::Null };
     let guard = xfer.job.lock().unwrap();
-    let Some(job) = guard.as_ref() else { return Value::Null };
+    let Some(job) = guard.as_ref() else {
+        drop(guard);
+        let Some(row) = xfer.needs_you(&backend.api()) else { return Value::Null };
+        let status = if row.to_review > 0 { tr!("sync-to-review", count = row.to_review) } else { tr!("sync-needs-you").to_owned() };
+        return json!({ "title": row.name, "status": status, "frac": 0.0, "review": true, "synced": true });
+    };
     if job.phase == Phase::Done && setup().card_gone {
         return Value::Null;
     }
@@ -1026,15 +1245,32 @@ pub(crate) fn card() -> Value {
 
 // ------------------------------------------------------------------------- polling
 
-/// Between events: tell the user when the transfer needs them or finished (`poll`).
-/// Whether the library and liked songs should be read again.
-pub(crate) fn poll(on_page: bool) -> bool {
+/// Between events: tell the user when the transfer needs them or finished, start the next
+/// of several, and check synced playlists when they're due (`poll`). The core runs only
+/// while the app is shown or playing, so checks wait for that. Whether the library and
+/// liked songs should be read again.
+pub(crate) fn poll(on_page: bool, backend: &Backend) -> bool {
     let Some(xfer) = XFER.get() else { return false };
-    let (phase, name, doubts) = match xfer.job.lock().unwrap().as_ref() {
-        Some(j) => (Some(j.phase.clone()), j.name.clone(), j.doubts.len()),
-        None => (None, String::new(), 0),
-    };
+    let logged_in = backend.is_logged_in();
+    if logged_in {
+        xfer.ensure_schedule(backend);
+    }
+    let toast = |text: String| crate::api::emit(crate::api::Event::Player { json: json!({ "type": "Toast", "text": text }).to_string() });
+    for notice in xfer.take_notices() {
+        toast(notice);
+    }
+    // The job's lock before the setup's, everywhere.
+    let guard = xfer.job.lock().unwrap();
     let mut s = setup();
+    let (phase, name, doubts, completed) = match guard.as_ref() {
+        Some(j) => {
+            // Kept before the next of several replaces its job.
+            let completed = if j.phase == Phase::Done && s.seen != Some(Phase::Done) { Completed::from_job(j) } else { None };
+            (Some(j.phase.clone()), j.name.clone(), j.doubts.len(), completed)
+        }
+        None => (None, String::new(), 0, None),
+    };
+    drop(guard);
     // The "Done" card leaves: the app draws it once more.
     if phase == Some(Phase::Done) && !s.card_gone && s.done_at.is_some_and(|t| t.elapsed() >= DONE_LINGER) {
         s.card_gone = true;
@@ -1045,19 +1281,27 @@ pub(crate) fn poll(on_page: bool) -> bool {
     if phase == s.seen {
         return false;
     }
+    if let Some(result) = completed {
+        s.batch.completed.push(result);
+    }
     s.done_at = (phase == Some(Phase::Done)).then(Instant::now);
     s.card_gone = false;
     if phase != Some(Phase::Review) {
         s.reviewing = false;
     }
     s.seen = phase.clone();
+    // One of several done: the next starts, while the same YouTube Music sign-in is in.
+    let next = if phase == Some(Phase::Done) && s.batch.waiting() > 0 { s.batch.next(logged_in, backend.api().epoch()).map(|go| (go, s.keep_synced)) } else { None };
     drop(s);
-    let toast = |text: String| crate::api::emit(crate::api::Event::Player { json: json!({ "type": "Toast", "text": text }).to_string() });
     match &phase {
         Some(Phase::Review) if !on_page => toast(tr!("transfer-review-notice", count = fmt_n(doubts))),
         Some(Phase::Done) => {
-            if !on_page {
+            if !on_page || next.is_some() {
                 toast(tr!("transfer-complete-notice", name = name.as_str()));
+            }
+            if let Some(((source, dest), keep)) = next {
+                xfer.start(backend, source, dest, false, keep);
+                reset_run(&mut setup());
             }
             // Liked Music and the library's playlists changed.
             return true;

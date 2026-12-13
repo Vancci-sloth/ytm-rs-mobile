@@ -2,8 +2,10 @@
 // track, the part played in the accent, and while a finger holds it a thicker line, a
 // knob and the time under the finger above it. It takes 6 points above the edge and 14
 // below it for a finger; let go, it seeks there. Now playing's own (`roomy`) stands in
-// its place in the page, thicker, with rounded ends and more room for the finger.
-import { useRef, useState } from 'react';
+// its place in the page, thicker, with rounded ends and more room for the finger. Held
+// still there, it asks for the point's menu (an A-B loop from or to it, `ab_loop`) and
+// doesn't seek; a loop shows on it as the desktop's does.
+import { useEffect, useRef, useState } from 'react';
 import { Animated, Text, View } from 'react-native';
 import { useTheme } from '../theme';
 import { useAnimBool } from './anim';
@@ -13,6 +15,12 @@ const LIP = 6;
 const BELOW = 14;
 /** Now playing's line: this much above and below it for a finger. */
 export const ROOMY = 12;
+/** A finger still this long, within `STILL` points, holds the line. */
+const HOLD_MS = 500;
+const STILL = 8;
+
+/** An A-B loop, seconds: `end` is there once it loops (the player's state's `abLoop`). */
+export type Loop = { start: number; end: number | null };
 
 export function SeekLine({
   pos,
@@ -20,6 +28,8 @@ export function SeekLine({
   seekable,
   onSeek,
   onTake,
+  onHold,
+  loop,
   roomy,
 }: {
   pos: number;
@@ -28,6 +38,9 @@ export function SeekLine({
   onSeek(secs: number): void;
   /** A finger took the line: it isn't a swipe. */
   onTake?(): void;
+  /** A finger held still on the line at `secs`, at that point on the screen. */
+  onHold?(secs: number, x: number, y: number): void;
+  loop?: Loop | null;
   /** Now playing's line, in the page's flow. */
   roomy?: boolean;
 }) {
@@ -47,6 +60,17 @@ export function SeekLine({
   const can = seekable && total > 0;
   // Where the line starts on the screen, from where the finger landed.
   const origin = useRef(0);
+  // Where it landed, and whether it was held there (the menu's up: no seek).
+  const landed = useRef({ x: 0, y: 0 });
+  const held = useRef(false);
+  const holding = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const letGo = () => {
+    if (holding.current) clearTimeout(holding.current);
+    holding.current = null;
+  };
+  useEffect(() => letGo, []);
+  const x = (s: number) => (total > 0 ? Math.min(1, Math.max(0, s / total)) * width : 0);
+  const looping = loop && loop.end != null && total > 0 ? { start: x(loop.start), end: x(loop.end) } : null;
 
   return (
     <View
@@ -56,15 +80,36 @@ export function SeekLine({
       onResponderTerminationRequest={() => false}
       onResponderGrant={(e) => {
         onTake?.();
-        origin.current = e.nativeEvent.pageX - e.nativeEvent.locationX;
-        setDrag(at(e.nativeEvent.locationX));
+        const { pageX, pageY, locationX } = e.nativeEvent;
+        origin.current = pageX - locationX;
+        landed.current = { x: pageX, y: pageY };
+        held.current = false;
+        const secs = at(locationX);
+        setDrag(secs);
+        letGo();
+        if (onHold)
+          holding.current = setTimeout(() => {
+            holding.current = null;
+            held.current = true;
+            setDrag(null);
+            onHold(secs, pageX, pageY);
+          }, HOLD_MS);
       }}
-      onResponderMove={(e) => setDrag(at(e.nativeEvent.pageX - origin.current))}
+      onResponderMove={(e) => {
+        if (held.current) return;
+        const { pageX, pageY } = e.nativeEvent;
+        if (Math.abs(pageX - landed.current.x) > STILL || Math.abs(pageY - landed.current.y) > STILL) letGo();
+        setDrag(at(pageX - origin.current));
+      }}
       onResponderRelease={(e) => {
-        onSeek(at(e.nativeEvent.pageX - origin.current));
+        letGo();
+        if (!held.current) onSeek(at(e.nativeEvent.pageX - origin.current));
         setDrag(null);
       }}
-      onResponderTerminate={() => setDrag(null)}
+      onResponderTerminate={() => {
+        letGo();
+        setDrag(null);
+      }}
     >
       {/* The line grows 2 points each way while held. */}
       <Animated.View
@@ -81,7 +126,24 @@ export function SeekLine({
         }}
       >
         <View style={{ width: `${frac * 100}%`, height: '100%', backgroundColor: t.color.accent }} />
+        {/* Looping: what's before the start dimmed, the stretch it plays in the accent. */}
+        {looping ? (
+          <>
+            <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: Math.min(looping.start, frac * width), backgroundColor: t.shade(0.55) }} />
+            <View style={{ position: 'absolute', left: looping.start, top: 0, bottom: 0, width: Math.max(0, looping.end - looping.start), backgroundColor: t.color.accent, opacity: 0.35 }} />
+          </>
+        ) : null}
       </Animated.View>
+      {/* The loop's ends: its start once set, its end once it loops. */}
+      {loop && total > 0
+        ? [x(loop.start), ...(looping ? [looping.end] : [])].map((mark, i) => (
+            <View
+              key={i}
+              pointerEvents="none"
+              style={{ position: 'absolute', left: mark - 1, top: lip - 4, width: 2, height: px + 8, borderRadius: 1, backgroundColor: t.color.accent, opacity: 0.9, borderWidth: 0.5, borderColor: t.shade(0.35) }}
+            />
+          ))
+        : null}
       {can ? (
         <Animated.View
           pointerEvents="none"

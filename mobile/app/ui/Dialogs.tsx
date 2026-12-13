@@ -3,9 +3,9 @@
 // the song already is; the rest stand in the middle with outlined fields and two pills.
 // New playlist; a question to confirm (`dialogs::confirm`: Clear cache); Song info, with
 // the song's credits as they come; Edit playlist and Collaborate, from your own playlist's
-// More menu. Each mark applies at once, so Add to playlist has only Done; Back or a tap
-// outside closes any of them.
-import { useEffect, useState, type ReactNode } from 'react';
+// More menu. Add to playlist's marks apply on its Done, as the desktop's do; Back or a tap
+// outside closes any of them, Add to playlist with its marks left unmade.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BackHandler, Image, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
 import { act, tr, useDialog, useInsets, type Collaborate as CollabView, type Credit, type PickRow, type Thumb } from '../core';
@@ -114,6 +114,8 @@ function Answers({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
 function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty: boolean; query: string; setQuery(q: string): void }) {
   const t = useTheme();
   const [finding, setFinding] = useState(false);
+  // Done sends what was marked and unmarked (`dialogs::Ticks`); closed any other way, nothing.
+  const done = useRef(false);
   const find = (on: boolean) => {
     setFinding(on);
     if (!on) setQuery('');
@@ -121,7 +123,7 @@ function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty
   return (
     <BottomSheet
       title={tr('ui-add-playlist')}
-      onClose={close}
+      onClose={() => (done.current ? act({ type: 'PickPlaylistDone' }) : close())}
       right={
         <Pressable
           accessibilityRole="button"
@@ -157,7 +159,15 @@ function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty
             {empty ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginHorizontal: 16, marginVertical: 12 }]}>{tr('nav-no-results')}</Text> : null}
           </ScrollView>
           <View style={{ padding: 12 }}>
-            <Btn label={tr('ui-done')} kind="primary" wide onPress={() => leave()} />
+            <Btn
+              label={tr('ui-done')}
+              kind="primary"
+              wide
+              onPress={() => {
+                done.current = true;
+                leave();
+              }}
+            />
           </View>
         </>
       )}
@@ -297,7 +307,7 @@ function NewPlaylist() {
 
 /** A text field of the dialogs (`text_field`): outlined, its label inside over what's
  * typed; the outline thickens and whitens while typing in it. */
-function Field({ label, value, onChange, placeholder, multiline, autoFocus, onSubmit }: { label: string; value: string; onChange(v: string): void; placeholder: string; multiline?: boolean; autoFocus?: boolean; onSubmit?(): void }) {
+export function Field({ label, value, onChange, placeholder, multiline, autoFocus, onSubmit }: { label: string; value: string; onChange(v: string): void; placeholder: string; multiline?: boolean; autoFocus?: boolean; onSubmit?(): void }) {
   const t = useTheme();
   const [focus, setFocus] = useState(false);
   const edge = focus ? 2 : 1;

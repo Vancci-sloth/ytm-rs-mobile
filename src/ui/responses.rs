@@ -32,9 +32,7 @@ impl App {
             self.on_resp(r, now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
-            // A-B repeat is the window's: where its loop starts, for a song ending inside it.
-            let looping = self.ab_stretch().map(|(start, _)| start);
-            self.with_player(|p| p.on_audio(ev, looping));
+            self.with_player(|p| p.on_audio(ev));
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {

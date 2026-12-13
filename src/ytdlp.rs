@@ -1,6 +1,6 @@
-//! Last-resort stream resolution through yt-dlp: age-restricted songs on accounts
-//! without Premium (whose signed-in web streams need a PO token), or when the native
-//! signed-in path in `webmusic` breaks. yt-dlp solves the URL challenges with Node or
+//! Last-resort stream resolution through yt-dlp, on the desktop: when the native
+//! signed-in players in `webmusic` (the web player with Premium, the TV player without)
+//! don't get a song that needs an account. yt-dlp solves the URL challenges with Node or
 //! Deno, which it can't get the audio without; where neither is installed, with the
 //! Node fetched for it (`node`), and with QuickJS while that's on its way.
 //!
@@ -86,8 +86,8 @@ pub struct Stream {
 const MAX_WAIT: Duration = Duration::from_secs(45);
 
 /// How long to wait at `now` (Unix time, s) before a stream that's `available_at` can
-/// be fetched.
-fn wait_for(available_at: Option<f64>, now: f64) -> anyhow::Result<Duration> {
+/// be fetched. The signed-in TV player's own streams wait the same (`webmusic`).
+pub(crate) fn wait_for(available_at: Option<f64>, now: f64) -> anyhow::Result<Duration> {
     let secs = available_at.map_or(0.0, |at| at - now);
     if !secs.is_finite() || secs <= 0.0 {
         return Ok(Duration::ZERO);
@@ -197,6 +197,12 @@ fn has_runtime() -> bool {
 }
 
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format) -> anyhow::Result<Stream> {
+    // Android runs no program an app downloads (its data folder can't be executed from),
+    // and yt-dlp needs Python besides: the phone's signed-in songs come from the TV
+    // player (`webmusic`), and nothing is fetched here for it.
+    if cfg!(ytm_mobile) {
+        anyhow::bail!("{}", crate::tr!("backend-stream-no-ytdlp"));
+    }
     let bin = ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
     // Node or Deno installed, or the Node fetched for it. Until that's here, QuickJS, at

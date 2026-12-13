@@ -75,6 +75,11 @@ nav-offline-track-missing = Archivo no disponible
 nav-offline-downloads = Canciones guardadas en este equipo. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
 # The Android app's Library › Downloads note: the songs are on the phone.
 nav-offline-downloads-android = Canciones guardadas en este teléfono. Se reproducen desde el archivo, sin conexión y sin iniciar sesión.
+# Android: the playlists hidden from Library › Playlists, listed at its end to show again.
+nav-hidden-playlists-android = { $count ->
+    [one] 1 lista oculta
+   *[other] { $count } listas ocultas
+}
 nav-no-downloads = Aún no hay descargas. Descarga una canción desde su menú ⋮, o un álbum o lista completos desde su página.
 nav-find-music = Buscar música
 ## Your Recap, from the Android app's account page.

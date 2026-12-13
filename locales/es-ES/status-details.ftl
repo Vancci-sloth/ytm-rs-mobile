@@ -31,6 +31,7 @@ status-library-removed = Quitado de la biblioteca
 status-speed-dial-pinned = Fijado en Volver a escuchar
 status-speed-dial-unpinned = Desfijado de Volver a escuchar
 status-hidden-from-sidebar = Oculta de la barra lateral. Vuelve a mostrarla desde su menú en Biblioteca › Listas de reproducción.
+status-hidden-from-library-android = Oculta de la biblioteca. Vuelve a mostrarla desde las listas ocultas, al final de Biblioteca › Listas de reproducción.
 status-unsubscribed = Suscripción cancelada
 status-subscribe-failed = No se pudo suscribir
 status-unsubscribe-failed = No se pudo cancelar la suscripción

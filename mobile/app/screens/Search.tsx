@@ -37,6 +37,7 @@ import { SkeletonRows } from '../ui/skeleton';
 import { Linked, SongRow } from '../ui/SongRow';
 import { PageScroll, PageTitle, Placeholder } from './common';
 import { ExploreTiles } from './Home';
+import { Grid } from './Library';
 
 type Results = {
   empty: boolean;
@@ -55,8 +56,17 @@ type Results = {
   community: Card[];
   podcasts: Card[];
   episodes: Track[];
+  /** The spelling YouTube Music's answer went by; `query` when it's a Did you mean, to search. */
+  spelling?: { text: string; query: string | null } | null;
+  /** The shelves that open every one found from Show all. */
+  artistsAll?: boolean;
+  albumsAll?: boolean;
+  playlistsAll?: boolean;
 };
-type All = { all: 'Songs' | 'Videos'; title: string; tracks: Track[]; more: boolean; loadingMore: boolean };
+type All =
+  | { all: 'Songs' | 'Videos'; title: string; tracks: Track[]; more: boolean; loadingMore: boolean }
+  /** Every artist, album or playlist found, in a grid (`search_all_cards`). */
+  | { all: 'Artists' | 'Albums' | 'Playlists'; title: string; cards: Card[] };
 
 /** A search's song: choosing a transfer match picks it; the one playing pauses or goes on;
  * another starts its radio (`search_play`). */
@@ -106,6 +116,11 @@ function PickBanner({ b }: { b: TransferPick }) {
 /** A section's name, as a shelf's; `showAll` at the line's end opens the whole of it. */
 function Heading({ text, showAll, onShowAll }: { text: string; showAll?: boolean; onShowAll?(): void }) {
   return <ShelfHeader title={text} action={showAll && onShowAll ? { label: tr('nav-show-all'), onPress: onShowAll } : undefined} />;
+}
+
+/** Show all at a shelf of cards' heading, when YouTube Music found more of them (`found_cards`). */
+function showAll(more: boolean | undefined, section: 'Artists' | 'Albums' | 'Playlists') {
+  return more ? { label: tr('nav-show-all'), onPress: () => act({ type: 'SearchAll', section }) } : undefined;
 }
 
 /** Show all, under a section's first rows: an outlined pill, as YouTube Music's. */
@@ -182,7 +197,7 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   const t = useTheme();
   const room = useRoom();
   return (
-    <PageScroll onNearEnd={() => a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
+    <PageScroll onNearEnd={() => 'tracks' in a && a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
       {pick ? <View style={{ marginHorizontal: -GUTTER }}><PickBanner b={pick} /></View> : null}
       <View style={{ height: 56, marginLeft: -GUTTER, flexDirection: 'row', alignItems: 'center' }}>
         <Pressable accessibilityRole="button" accessibilityLabel={tr('nav-back')} onPress={() => act({ type: 'SearchAll', section: null })} style={({ pressed }) => ({ width: 56, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
@@ -193,8 +208,17 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
         </Text>
         {a.all === 'Songs' && a.tracks.length ? <Pill label={tr('ui-play')} glyph={I.PLAY} primary onPress={() => act({ type: 'PlayFound', tracks: a.tracks, index: 0 })} /> : null}
       </View>
-      <Rows tracks={a.tracks} onPress={(i) => searchPlay(a.tracks[i], !!pick)} />
-      {a.more ? <SkeletonRows n={2} width={room} /> : null}
+      {'cards' in a ? (
+        <>
+          <View style={{ height: 8 }} />
+          <Grid cards={a.cards} />
+        </>
+      ) : (
+        <>
+          <Rows tracks={a.tracks} onPress={(i) => searchPlay(a.tracks[i], !!pick)} />
+          {a.more ? <SkeletonRows n={2} width={room} /> : null}
+        </>
+      )}
     </PageScroll>
   );
 }
@@ -407,6 +431,23 @@ function Suggested({ box }: { box: Box }) {
   );
 }
 
+/** The spelling the answer went by, as it says so (`pages::search`): "Did you mean" searches
+ * for what it offers when tapped. */
+function Spelling({ s }: { s: NonNullable<Results['spelling']> }) {
+  const t = useTheme();
+  const words = s.query;
+  return (
+    <Text
+      accessibilityRole={words ? 'link' : 'text'}
+      onPress={words ? () => go({ kind: 'Search', id: words }) : undefined}
+      suppressHighlighting
+      style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 6, textDecorationLine: words ? 'underline' : 'none' }]}
+    >
+      {s.text}
+    </Text>
+  );
+}
+
 /** YT Music, Library and Uploads over a search's results, as on music.youtube.com
  * (`pages::scope_tabs`): like the library's tabs they swap in place, and the one shown
  * refreshes. */
@@ -458,6 +499,7 @@ export function Search({ query }: { query: string }) {
             <PageTitle text={r.emptyTitle} />
           ) : (
             <>
+              {r.spelling ? <Spelling s={r.spelling} /> : null}
               {r.top ? (
                 <ArriveGroup>
                   <Heading text={tr('nav-top-result')} />
@@ -472,8 +514,8 @@ export function Search({ query }: { query: string }) {
                   {r.songsShowAll ? <More onPress={() => act({ type: 'SearchAll', section: 'Songs' })} /> : null}
                 </>
               ) : null}
-              <CardsShelf title={tr('nav-artists')} cards={r.artists} />
-              <CardsShelf title={tr('nav-albums')} cards={r.albums} />
+              <CardsShelf title={tr('nav-artists')} cards={r.artists} action={showAll(r.artistsAll, 'Artists')} />
+              <CardsShelf title={tr('nav-albums')} cards={r.albums} action={showAll(r.albumsAll, 'Albums')} />
               {r.videos.length || r.videosShowAll ? (
                 <>
                   <View style={{ height: 8 }} />
@@ -490,7 +532,7 @@ export function Search({ query }: { query: string }) {
                   <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(r.moreSongs[i], !!pick)} />
                 </>
               ) : null}
-              <CardsShelf title={tr('nav-playlists')} cards={r.playlists} />
+              <CardsShelf title={tr('nav-playlists')} cards={r.playlists} action={showAll(r.playlistsAll, 'Playlists')} />
               <CardsShelf title={tr('nav-community-playlists')} cards={r.community} />
               <CardsShelf title={tr('nav-podcasts')} cards={r.podcasts} />
               {r.episodes.length ? (

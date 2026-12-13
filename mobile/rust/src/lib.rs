@@ -46,7 +46,8 @@ mod shared {
     pub mod model;
     pub mod nav;
     pub mod opus;
-    // Its file picker is the desktop's; the phone offers no Export yet.
+    // A playlist's Export: its file picker is the desktop's, the phone saves the text
+    // through Android's own (content/export.rs).
     pub mod playlist_export;
     // The player without a window: queue, shuffle, what plays next, session restore (see
     // docs/mobile/PLAN.md, milestone 2).
@@ -60,6 +61,8 @@ mod shared {
     #[cfg(test)]
     pub mod scrobble_tests;
     pub mod scene;
+    // Settings › Advanced › Settings file: what one holds and how it's checked.
+    pub mod settings_file;
     pub mod shader;
     pub mod signin;
     pub mod song_ratings;
@@ -79,6 +82,8 @@ mod shared {
         pub mod karaoke;
         pub mod loader;
         pub mod lyric_prefs;
+        // When the playing song's lyrics are asked for (`play/lyrics.rs`).
+        pub mod lyrics_ask;
         pub mod saved;
         // The icons the icon font hasn't got, drawn as the desktop draws them.
         pub mod vector;

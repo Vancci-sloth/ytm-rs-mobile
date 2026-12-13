@@ -6,14 +6,17 @@
 // Each row does its act and closes the menu; a tap outside or Back closes it.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Animated, BackHandler, Easing, PanResponder, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { act, menuOf, tr, useInsets, useRatings, type MenuItem, type MenuOf } from '../core';
+import { act, menuOf, player, tr, useInsets, useRatings, type MenuItem, type MenuOf } from '../core';
 import { useTheme } from '../theme';
 import { fmtTime } from './time';
 import { glyphOf, I, Icon, M, MIcon, symbolFor } from './icon';
+import { openTempo, TempoLayer } from './Tempo';
 
 /** Whose menu it is, at the top of its sheet. */
 type Head = { title: string; sub: string };
-type Open = { items: MenuItem[]; of?: MenuOf; head?: Head; x: number; y: number; at: number };
+/** `onAct`: where its rows' acts go, when not to the pages (the transfer's own menus). */
+type OnAct = (a: object) => void;
+type Open = { items: MenuItem[]; of?: MenuOf; head?: Head; x: number; y: number; at: number; onAct?: OnAct };
 type Row = Exclude<MenuItem, { divider: true }>;
 
 let open: Open | null = null;
@@ -30,8 +33,8 @@ export function openMenu(of: MenuOf, x: number, y: number) {
 
 /** Pop up rows made here (a sort's choices) at the point pressed; with a `head` (a page's
  * ⋮) they come up as a sheet under it. */
-export function openItems(items: MenuItem[], x: number, y: number, head?: Head) {
-  set({ items, head, x, y, at: Date.now() });
+export function openItems(items: MenuItem[], x: number, y: number, head?: Head, onAct?: OnAct) {
+  set({ items, head, x, y, at: Date.now(), onAct });
 }
 
 export const closeMenu = () => set(null);
@@ -44,6 +47,18 @@ const subscribe = (f: () => void) => {
 };
 
 const typeOf = (it: Row) => (it.act as { type?: string }).type;
+
+/** A row's act, done; or the rows it leads to (a page's ⋮ › Export), as a sheet of their
+ * own, phones having no submenus. */
+const press = (it: Row, onAct?: OnAct) => {
+  const a = it.act as { type?: string; items?: MenuItem[]; head?: Head; cmd?: object };
+  if (onAct) onAct(it.act);
+  else if (a.type === 'Items' && a.items) openItems(a.items, 0, 0, a.head);
+  // Now playing's: a player command (the sleep timer, an A-B loop), Speed and effects.
+  else if (a.type === 'Player' && a.cmd) player(a.cmd);
+  else if (a.type === 'Tempo') openTempo();
+  else act(it.act);
+};
 
 /** A row that throws something away (a song's Delete from downloads folder) is red, so
  * it's told apart at a glance; lighter on a dark theme, deeper on a light one. */
@@ -59,8 +74,13 @@ export function MenuLayer() {
     });
     return () => sub.remove();
   }, [shown]);
-  if (!shown) return null;
-  return shown.of || shown.head ? <Sheet key={shown.at} items={shown.items} of={shown.of} head={shown.head} /> : <Popup key={shown.at} shown={shown} />;
+  return (
+    <>
+      {/* Speed and effects, from Now playing's menu, comes up in the menu's place. */}
+      <TempoLayer />
+      {!shown ? null : shown.of || shown.head ? <Sheet key={shown.at} items={shown.items} of={shown.of} head={shown.head} onAct={shown.onAct} /> : <Popup key={shown.at} shown={shown} />}
+    </>
+  );
 }
 
 /** A row's glyph: the core's, or the arrow of a row that leads somewhere. */
@@ -93,6 +113,13 @@ function symbolOf(it: Row): string | null {
       return M.CREDITS;
     case 'EditPlaylist':
       return M.EDIT;
+    case 'Tempo':
+      return M.SPEED;
+    case 'Items': {
+      // The sleep timer's row.
+      const first = (it.act as { items?: MenuItem[] }).items?.[0];
+      return first && !first.divider && (first.act as { cmd?: { type?: string } }).cmd?.type === 'Sleep' ? M.SLEEP : null;
+    }
     case 'Collaborate':
       return M.PERSON_ADD;
     case 'Open':
@@ -154,7 +181,7 @@ function Popup({ shown }: { shown: Open }) {
               accessibilityLabel={it.label}
               onPress={() => {
                 closeMenu();
-                act(it.act);
+                press(it, shown.onAct);
               }}
               style={({ pressed }) => ({ height: rowH, marginVertical: 1, borderRadius: t.tokens.radius.menuRow, backgroundColor: pressed ? t.glass(0.12) : 'transparent', justifyContent: 'center' })}
             >
@@ -186,7 +213,7 @@ const ROW_H = 48;
 const EDGE = 8;
 const PAD = 16;
 
-function Sheet({ items, of, head: given }: { items: MenuItem[]; of?: MenuOf; head?: Head }) {
+function Sheet({ items, of, head: given, onAct }: { items: MenuItem[]; of?: MenuOf; head?: Head; onAct?: OnAct }) {
   const t = useTheme();
   const { height } = useWindowDimensions();
   const insets = useInsets();
@@ -243,7 +270,7 @@ function Sheet({ items, of, head: given }: { items: MenuItem[]; of?: MenuOf; hea
     act({ ...like.act, like: on });
   };
 
-  const run = (it: Row) => leave(() => act(it.act));
+  const run = (it: Row) => leave(() => press(it, onAct));
   const maxH = height - insets.top - 48 - insets.bottom - EDGE;
   return (
     <View style={{ position: 'absolute', inset: 0, justifyContent: 'flex-end' }}>
@@ -331,6 +358,12 @@ function Sheet({ items, of, head: given }: { items: MenuItem[]; of?: MenuOf; hea
               <Text numberOfLines={1} style={[t.font('regular', 16), { color: tint(it, t, t.color.text), marginLeft: 24, flex: 1 }]}>
                 {it.label}
               </Text>
+              {/* What it's set to (the sleep timer's minutes left, the speed). */}
+              {it.value ? (
+                <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim, marginLeft: 12, maxWidth: '55%' }]}>
+                  {it.value}
+                </Text>
+              ) : null}
             </Pressable>
           ))}
         </ScrollView>

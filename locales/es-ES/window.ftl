@@ -59,6 +59,9 @@ widget-pin-playlist = Fijar lista
 widget-unpin-playlist = Desfijar lista
 widget-hide-from-sidebar = Ocultar de la barra lateral
 widget-show-in-sidebar = Mostrar en la barra lateral
+# Android: the phone has no sidebar; Library › Playlists is where a playlist can be hidden.
+widget-hide-from-library-android = Ocultar de la biblioteca
+widget-show-in-library-android = Mostrar en la biblioteca
 widget-pin-speed-dial = Fijar en Volver a escuchar
 widget-unpin-speed-dial = Desfijar de Volver a escuchar
 widget-show-in-folder = Mostrar en carpeta

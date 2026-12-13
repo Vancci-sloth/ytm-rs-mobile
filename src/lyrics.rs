@@ -420,6 +420,69 @@ pub fn parse_duration_input(input: &str) -> Option<u32> {
     (1..=86_400).contains(&total).then_some(total)
 }
 
+/// A song `secs` long as Search lyrics' Duration field starts with it (what
+/// [`parse_duration_input`] reads back), and in milliseconds, which an imported file's
+/// lines end by. A day at most: no song is longer, and it keeps the milliseconds in range.
+pub fn search_duration(secs: Option<u32>) -> (String, i32) {
+    let text = match secs {
+        Some(s) if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
+        Some(s) => format!("{}:{:02}", s / 60, s % 60),
+        None => String::new(),
+    };
+    (text, secs.map_or(0, |s| s.min(86_400) as i32 * 1000))
+}
+
+/// The lines a search result previews and counts: the sung ones, trimmed.
+pub fn sung_lines(l: &Lyrics) -> impl Iterator<Item = &str> {
+    l.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).map(|l| l.text.trim())
+}
+
+/// The most a lyrics file may be: a `.lrc` is a few KiB, and the picker shouldn't read
+/// something huge into memory because it was pointed at the wrong file.
+pub const IMPORT_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Read a picked lyrics file (off the interface's thread): its size, its encoding (UTF-8
+/// with or without a BOM, or UTF-16 by its BOM), and a message that says which part went
+/// wrong.
+pub fn read_import_file(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let io = |e: std::io::Error| crate::tr!("dialog-lyrics-import-failed", error = e.to_string());
+    // Read no more than one byte past the limit, whatever size the file says it is (it can
+    // grow while it's read, or be something that has no size).
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(IMPORT_LIMIT + 1).read_to_end(&mut bytes)).map_err(io)?;
+    if bytes.len() as u64 > IMPORT_LIMIT {
+        return Err(crate::tr!("dialog-lyrics-import-too-large", limit = (IMPORT_LIMIT / 1024 / 1024).to_string()));
+    }
+    let not_text = || crate::tr!("dialog-lyrics-import-not-utf8").to_owned();
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16(rest, true).ok_or_else(not_text);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return utf16(rest, false).ok_or_else(not_text);
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| not_text())
+}
+
+/// A UTF-16 file's text, little or big endian, by its BOM. None when it isn't whole
+/// UTF-16: an odd byte left over, or a half of a pair on its own.
+fn utf16(bytes: &[u8], le: bool) -> Option<String> {
+    let (units, rest) = bytes.as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let units: Vec<u16> = units.iter().map(|c| if le { u16::from_le_bytes(*c) } else { u16::from_be_bytes(*c) }).collect();
+    String::from_utf16(&units).ok()
+}
+
+/// A picked lyrics file read and parsed (off the interface's thread), for a song `song_ms`
+/// long.
+pub fn import_file(path: &Path, song_ms: i32) -> Result<Lyrics, String> {
+    let text = read_import_file(path)?;
+    from_local_file(&text, song_ms).ok_or_else(|| crate::tr!("dialog-lyrics-import-empty").to_owned())
+}
+
 /// Lyrics as LRC, a `[mm:ss.xx]` line each, for players that read timed lyrics from a
 /// file's lyrics tag. A break nobody sings over is an empty timed line, so the last
 /// line sung doesn't stay up through it. Lyrics without timing are just their words.
@@ -3127,5 +3190,56 @@ Two");
 
         let pins = HashMap::from([("v1".to_owned(), Provider::LocalPlain)]);
         assert_eq!(choose(&order, &pins, "v1", &set), Some(Provider::LocalPlain));
+    }
+
+    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("ytm-rs-import-{name}"));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn import_reads_utf8_and_utf16_and_says_what_it_cannot_read() {
+        let utf8 = temp("utf8.lrc", "[00:01.00]Xin chào\n[00:05.00]Thế giới\n".as_bytes());
+        assert_eq!(read_import_file(&utf8).unwrap(), "[00:01.00]Xin chào\n[00:05.00]Thế giới\n");
+
+        // A UTF-8 BOM is stripped, not left on the first line.
+        let bom = temp("bom.lrc", b"\xEF\xBB\xBF[00:01.00]one\n");
+        assert_eq!(read_import_file(&bom).unwrap(), "[00:01.00]one\n");
+
+        // UTF-16, both byte orders, by its BOM.
+        let mut le = vec![0xFF, 0xFE];
+        le.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(read_import_file(&temp("le.lrc", &le)).unwrap(), "[00:01.00]một\n");
+        let mut be = vec![0xFE, 0xFF];
+        be.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(read_import_file(&temp("be.lrc", &be)).unwrap(), "[00:01.00]một\n");
+
+        // Something that isn't text at all says so, instead of a raw UTF-8 error.
+        let bad = temp("bad.lrc", &[0xFF, 0x00, 0xC3, 0x28]);
+        assert_eq!(read_import_file(&bad).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+
+        // UTF-16 that isn't whole (an odd byte over, or half a surrogate pair) says so too,
+        // instead of reading as replacement characters.
+        let mut odd = le.clone();
+        odd.push(b'a');
+        assert_eq!(read_import_file(&temp("odd.lrc", &odd)).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+        let lone = [0xFF, 0xFE, 0x00, 0xD8, b'a', 0x00];
+        assert_eq!(read_import_file(&temp("lone.lrc", &lone)).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+
+        // A file past the limit is refused, and one right at it is read.
+        let big = temp("big.lrc", &vec![b'a'; IMPORT_LIMIT as usize + 1]);
+        assert!(read_import_file(&big).unwrap_err().contains("2 MB"));
+        let full = temp("full.lrc", &vec![b'a'; IMPORT_LIMIT as usize]);
+        assert_eq!(read_import_file(&full).unwrap().len(), IMPORT_LIMIT as usize);
+
+        // Parsed with the file: one with no usable lines says so.
+        let blank = temp("blank.lrc", b" \n\t\n");
+        assert_eq!(import_file(&blank, 60_000).unwrap_err(), crate::tr!("dialog-lyrics-import-empty"));
+        assert_eq!(import_file(&utf8, 60_000).unwrap().lines.len(), 2);
+
+        for p in [utf8, bom, bad, big, full, blank, temp("odd.lrc", b""), temp("lone.lrc", b"")] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

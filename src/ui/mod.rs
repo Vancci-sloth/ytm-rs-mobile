@@ -728,9 +728,6 @@ pub struct App {
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: f64,
-    /// A-B repeat's stretch, and when it last went back to its start.
-    ab_loop: Option<ab_loop::AbLoop>,
-    loop_sought: Option<std::time::Instant>,
     /// The system-wide media shortcuts.
     hotkeys: hotkeys::State,
     /// The animated background's clocks.
@@ -1302,8 +1299,6 @@ impl App {
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
             segment_skipped: f64::NEG_INFINITY,
-            ab_loop: None,
-            loop_sought: None,
             hotkeys,
             clock: crate::scene::Clock::default(),
             search_rect: None,
@@ -1850,13 +1845,7 @@ impl App {
         let secs = track
             .duration
             .or_else(|| self.audio.status.duration().map(|d| d.as_secs() as u32).filter(|&s| s > 0));
-        let duration = match secs {
-            Some(s) if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
-            Some(s) => format!("{}:{:02}", s / 60, s % 60),
-            None => String::new(),
-        };
-        // A day at most: no song is longer, and it keeps the milliseconds in range.
-        let track_duration_ms = secs.map_or(0, |s| s.min(86_400) as i32 * 1000);
+        let (duration, track_duration_ms) = crate::lyrics::search_duration(secs);
         self.dialog = Some(Dialog::ManualLyrics(dialogs::ManualLyrics {
             video_id: track.id.clone(),
             title: track.title.clone(),

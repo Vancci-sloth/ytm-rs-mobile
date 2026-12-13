@@ -19,6 +19,7 @@ backend-offline-in-downloads = No se puede conectar con YouTube Music. Las canci
 backend-offline-proxy = No se puede conectar con YouTube Music a través del proxy (Ajustes › Red › Proxy). Las canciones descargadas siguen sonando.
 backend-unreachable = no se puede conectar con YouTube Music
 backend-stream-refused = YouTube rechazó últimamente todos los flujos que tenía para esta canción; inténtalo de nuevo más tarde
+backend-stream-no-ytdlp = Solo yt-dlp podría conseguir el flujo de esta canción, y un teléfono no puede ejecutar yt-dlp
 backend-proxy-region = YouTube Music no está disponible en el lugar desde el que se conecta tu proxy. Prueba con otro proxy o servidor (Ajustes › Red)
 backend-signed-out = YouTube Music cerró esta sesión; vuelve a iniciar sesión
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.

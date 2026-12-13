@@ -5,6 +5,7 @@
 //! the same; what it needs of the interface around it (a toast, the system's media
 //! controls, lyrics for the song now playing) it asks for as [`Effect`]s.
 
+pub mod ab_loop;
 pub mod jam;
 pub mod media;
 mod playback;
@@ -109,8 +110,6 @@ pub enum Effect {
     /// Play `from` goes on as play `to` (a download that broke off, a video swapped for
     /// its song): Last.fm and ListenBrainz have heard of it already.
     PlayContinues { from: u64, to: u64 },
-    /// A song that ran out inside its A-B loop went back to the loop's start.
-    LoopedBack,
     /// The queue has got to this song (its id) in the order it was started in: not one
     /// that joined after (autoplay's, or one played next), nor shuffled, nor in a jam's
     /// shared queue. A playlist the queue was started from goes on from here with Resume.
@@ -185,6 +184,10 @@ pub struct Player {
     pub link_start: Option<(String, Duration)>,
     /// The offer to play a broken-off song from the backup stream.
     pub backup_prompt: BackupPrompt,
+    /// A-B repeat: the stretch of the song playing that it goes back over (`ab_loop`).
+    ab_loop: Option<ab_loop::AbLoop>,
+    /// When it last went back to the loop's start: the seek takes a moment to show.
+    loop_sought: Option<std::time::Instant>,
     effects: Vec<Effect>,
 }
 
@@ -225,6 +228,8 @@ impl Player {
             sleep: None,
             link_start: None,
             backup_prompt: BackupPrompt::default(),
+            ab_loop: None,
+            loop_sought: None,
             effects: Vec::new(),
         }
     }

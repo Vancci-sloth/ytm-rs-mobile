@@ -16,24 +16,65 @@ pub(crate) enum Format {
 }
 
 impl Format {
-    /// The phone has no save dialog here (and offers no Export yet): nothing picked.
+    /// The phone has no save dialog here: its Export fetches the list and hands the text to
+    /// Android's own (mobile/rust/src/content/export.rs). Nothing picked.
     #[cfg(ytm_mobile)]
     pub(crate) fn pick_path(self, _title: &str) -> anyhow::Result<Option<PathBuf>> {
         Ok(None)
     }
 
-    #[cfg(not(ytm_mobile))]
-    pub(crate) fn pick_path(self, title: &str) -> anyhow::Result<Option<PathBuf>> {
-        let (label, extension) = match self {
-            Self::Csv => ("CSV", "csv"),
-            Self::Json => ("JSON", "json"),
-        };
+    /// The file's extension, without its dot.
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Json => "json",
+        }
+    }
+
+    /// What kind of file it is, for Android's save dialog.
+    #[cfg(ytm_mobile)]
+    pub(crate) fn mime(self) -> &'static str {
+        match self {
+            Self::Csv => "text/csv",
+            Self::Json => "application/json",
+        }
+    }
+
+    /// The name a save dialog offers: the playlist's own, made safe for a file.
+    pub(crate) fn file_name(self, title: &str) -> String {
         let name = crate::downloads::safe_name(title, 100);
         let name = if name.is_empty() { crate::tr!("transfer-playlist") } else { &name };
+        format!("{name}.{}", self.extension())
+    }
+
+    /// The playlist written out in this format.
+    fn write(self, out: &mut impl Write, playlist: &Collection) -> anyhow::Result<()> {
+        match self {
+            Self::Csv => write_csv(&mut *out, &playlist.tracks)?,
+            Self::Json => serde_json::to_writer_pretty(&mut *out, &Playlist::from(playlist))?,
+        }
+        Ok(())
+    }
+
+    /// The playlist as this format's text, for the phone to save: what `save` writes.
+    #[cfg(ytm_mobile)]
+    pub(crate) fn text(self, playlist: &Collection) -> anyhow::Result<String> {
+        let mut out = Vec::new();
+        self.write(&mut out, playlist)?;
+        Ok(String::from_utf8(out)?)
+    }
+
+    #[cfg(not(ytm_mobile))]
+    pub(crate) fn pick_path(self, title: &str) -> anyhow::Result<Option<PathBuf>> {
+        let label = match self {
+            Self::Csv => "CSV",
+            Self::Json => "JSON",
+        };
+        let extension = self.extension();
         let path = crate::ui::picking(|| rfd::FileDialog::new()
             .set_title(crate::tr!("dialog-export-playlist"))
             .add_filter(label, &[extension])
-            .set_file_name(format!("{name}.{extension}"))
+            .set_file_name(self.file_name(title))
             .save_file());
         if let Some(path) = &path {
             // Validate the name from the picker so its overwrite confirmation stays valid.
@@ -50,10 +91,7 @@ impl Format {
         let temp = path.with_file_name(format!(".ytm-export-{}.tmp", uuid::Uuid::new_v4()));
         let mut out = BufWriter::new(std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?);
         let result = (|| {
-            match self {
-                Self::Csv => write_csv(&mut out, &playlist.tracks)?,
-                Self::Json => serde_json::to_writer_pretty(&mut out, &Playlist::from(playlist))?,
-            }
+            self.write(&mut out, playlist)?;
             out.flush()?;
             drop(out);
             std::fs::rename(&temp, path)?;

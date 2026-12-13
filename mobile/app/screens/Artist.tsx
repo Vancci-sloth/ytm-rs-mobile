@@ -7,6 +7,7 @@ import { act, tr, usePlayerOf, useContent, useInsets, type Card, type Thumb, typ
 import { colorOf, useTheme } from '../theme';
 import { activeState } from '../ui/Card';
 import { Pill } from '../ui/controls';
+import { CreditLine, type Credit } from '../ui/CreditLine';
 import { I, M, MIcon } from '../ui/icon';
 import { openMenu } from '../ui/Menu';
 import { CardsShelf, GUTTER, ShelfHeader, SongGrid, useCardWidth } from '../ui/Shelf';
@@ -19,6 +20,8 @@ type ArtistData = {
   name: string;
   banner: Thumb | null;
   subscribers: string | null;
+  /** Its subscribers and monthly audience, as the language shortens them, joined. */
+  numbers?: string | null;
   subscribed: boolean;
   /** A subscription is being changed: the pill waits for it. */
   subscribing: boolean;
@@ -36,6 +39,8 @@ type ArtistData = {
   playlists: Card[];
   similar: Card[];
   description: string | null;
+  /** The description's closing credit (Wikipedia's), taken off it. */
+  credit?: Credit;
 };
 
 /** How tall the banner stands: five sixths of the screen's width, as YouTube Music's
@@ -66,7 +71,7 @@ function Hero({ a }: { a: ArtistData }) {
           {a.name}
         </Text>
         <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 8 }]}>
-          {a.subscribers ?? ' '}
+          {a.numbers ?? a.subscribers ?? ' '}
         </Text>
       </View>
     </View>
@@ -82,27 +87,55 @@ function Tool({ glyph, label, onPress }: { glyph: string; label: string; onPress
   );
 }
 
-/** The About text: eight lines, and More shows the rest in place. */
-function About({ text }: { text: string }) {
+/** The About text: eight lines, and More shows the rest in place; Wikipedia's credit on a
+ * line of its own under it, its links opening in the browser. */
+function About({ text, credit }: { text: string | null; credit?: Credit }) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const [cut, setCut] = useState(false);
   return (
     <View>
       <ShelfHeader title={tr('settings-about')} />
-      <Text
-        selectable
-        numberOfLines={open ? undefined : 8}
-        onTextLayout={(e) => !open && setCut(e.nativeEvent.lines.length >= 8)}
-        style={[t.font('regular', 14), { color: t.color.textDim }]}
-      >
-        {text}
-      </Text>
+      {text ? (
+        <Text
+          selectable
+          numberOfLines={open ? undefined : 8}
+          onTextLayout={(e) => !open && setCut(e.nativeEvent.lines.length >= 8)}
+          style={[t.font('regular', 14), { color: t.color.textDim }]}
+        >
+          {text}
+        </Text>
+      ) : null}
       {cut ? (
         <Text onPress={() => setOpen(!open)} style={[t.font('medium', 14), { color: t.color.text, marginTop: 4 }]}>
           {tr(open ? 'player-less' : 'player-more')}
         </Text>
       ) : null}
+      <CreditLine credit={credit} />
+    </View>
+  );
+}
+
+/** A shelf of the artist's releases, More releases under it (`pages::artist`). What that
+ * button loads comes in at the shelf's far end, out of sight: the shelf glides to the
+ * first of it. Not what reaching the end loads, which is already there. */
+function Releases({ r, i }: { r: ArtistData['releases'][number]; i: number }) {
+  const t = useTheme();
+  // How many there were when More releases was pressed.
+  const [asked, setAsked] = useState<number | null>(null);
+  const reveal = asked != null && r.load !== 'loading' && r.cards.length > asked ? asked : null;
+  const more = () => {
+    setAsked(r.cards.length);
+    act({ type: 'ArtistReleases', shelf: i });
+  };
+  return (
+    <View>
+      <CardsShelf title={r.title} cards={r.cards} onEnd={r.load === 'ready' ? () => act({ type: 'ArtistReleases', shelf: i }) : undefined} reveal={reveal} />
+      <View style={{ marginTop: 8, flexDirection: 'row' }}>
+        {r.load === 'ready' ? <Pill label={tr('nav-more-releases')} onPress={more} /> : null}
+        {r.load === 'loading' ? <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{tr('ui-loading')}</Text> : null}
+        {r.load === 'failed' ? <Pill label={tr('ui-try-again')} onPress={() => act({ type: 'ArtistReleases', shelf: i })} /> : null}
+      </View>
     </View>
   );
 }
@@ -171,14 +204,7 @@ export function Artist({ id }: { id: string }) {
         more={topPlaylist ? { label: tr('nav-show-all'), onPress: () => act({ type: 'Open', target: { Playlist: topPlaylist } }) } : undefined}
       />
       {a.releases.map((r, i) => (
-        <View key={`${r.title}-${i}`}>
-          <CardsShelf title={r.title} cards={r.cards} onEnd={r.load === 'ready' ? () => act({ type: 'ArtistReleases', shelf: i }) : undefined} />
-          <View style={{ marginTop: 8, flexDirection: 'row' }}>
-            {r.load === 'ready' ? <Pill label={tr('nav-more-releases')} onPress={() => act({ type: 'ArtistReleases', shelf: i })} /> : null}
-            {r.load === 'loading' ? <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{tr('ui-loading')}</Text> : null}
-            {r.load === 'failed' ? <Pill label={tr('ui-try-again')} onPress={() => act({ type: 'ArtistReleases', shelf: i })} /> : null}
-          </View>
-        </View>
+        <Releases key={`${r.title}-${i}`} r={r} i={i} />
       ))}
       <CardsShelf title={tr('nav-videos')} cards={a.videos} />
       {a.library.length ? (
@@ -194,7 +220,7 @@ export function Artist({ id }: { id: string }) {
       ) : null}
       <CardsShelf title={tr('nav-featured-on')} cards={a.playlists} />
       <CardsShelf title={tr('nav-similar-artists')} cards={a.similar} />
-      {a.description ? <About text={a.description} /> : null}
+      {a.description || a.credit?.length ? <About text={a.description} credit={a.credit} /> : null}
     </PageScroll>
   );
 }
