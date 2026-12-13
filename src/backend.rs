@@ -688,7 +688,8 @@ pub enum Resp {
     LikedMany { video_ids: Vec<String>, failed: Vec<String>, like: bool, others: Vec<String> },
     /// A subscribe or unsubscribe went through (`ok`), or didn't.
     Subscribed { channel_id: String, on: bool, ok: bool },
-    PlaylistCreated { id: String, songs: usize },
+    /// A playlist was made: its id and name, and how many songs it started with.
+    PlaylistCreated { id: String, title: String, songs: usize },
     PlaylistChanged { id: String, change: PlaylistChange },
     /// Songs (`video_ids`) weren't taken out of this playlist, though they've left it here
     /// already.
@@ -2175,7 +2176,7 @@ impl Backend {
                         many => ytm::create_playlist_with(api, &title, many).await?,
                     };
                     note_new_playlist(&self.new_playlists, &id);
-                    Resp::PlaylistCreated { id, songs: video_ids.len() }
+                    Resp::PlaylistCreated { id, title, songs: video_ids.len() }
                 }
                 Req::EditPlaylist { id, title, description, privacy, cover } => {
                     ytm::edit_playlist(api, &id, &title, &description, privacy.as_deref()).await?;
@@ -4035,30 +4036,6 @@ fn saved_playlist_visible(card: &Card) -> bool {
     card.target != Target::Playlist("SE".into()) || card.subtitle.split(|c: char| !c.is_ascii_digit()).any(|w| w.parse::<u64>().is_ok_and(|n| n > 0))
 }
 
-pub fn compact(n: u64) -> String {
-    if n < 1_000 {
-        return n.to_string();
-    }
-    let units = [(1e3, "K"), (1e6, "M"), (1e9, "B")];
-    // The unit the number rounds into: 999,950 is "1M", not "1000K".
-    let mut at = match n {
-        1_000..1_000_000 => 0,
-        1_000_000..1_000_000_000 => 1,
-        _ => 2,
-    };
-    let rounded = |at: usize| {
-        let v = n as f64 / units[at].0;
-        // "6M", not "6.0M"; three significant figures and up need no decimal.
-        if v >= 99.95 { format!("{v:.0}") } else { format!("{v:.1}") }
-    };
-    let mut s = rounded(at);
-    if at + 1 < units.len() && s.parse::<f64>().is_ok_and(|v| v >= 1000.0) {
-        at += 1;
-        s = rounded(at);
-    }
-    format!("{}{}", s.strip_suffix(".0").unwrap_or(&s), units[at].1)
-}
-
 /// The picture of artist `id` among artists found by `name`: the one with that id, or else
 /// one with that very name (a channel's songs can name an id search doesn't list).
 fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Badge> {
@@ -4600,27 +4577,6 @@ mod resolve_tests {
         let (file, size) = stream::probe_feed(&http, &feed.url, webmusic::UA).await.unwrap();
         println!("  -> {file}: {size} bytes");
         assert!(size > 0);
-    }
-}
-
-#[cfg(test)]
-mod compact_tests {
-    use super::compact;
-
-    #[test]
-    fn counts_round_into_the_next_unit() {
-        assert_eq!(compact(999), "999");
-        assert_eq!(compact(1_000), "1K");
-        assert_eq!(compact(1_260), "1.3K");
-        assert_eq!(compact(99_960), "100K");
-        assert_eq!(compact(123_456), "123K");
-        assert_eq!(compact(999_499), "999K");
-        assert_eq!(compact(999_500), "1M");
-        assert_eq!(compact(999_950), "1M");
-        assert_eq!(compact(6_000_000), "6M");
-        assert_eq!(compact(999_960_000), "1B");
-        assert_eq!(compact(3_600_000_000), "3.6B");
-        assert_eq!(compact(1_234_000_000_000), "1234B");
     }
 }
 

@@ -1199,8 +1199,15 @@ fn playlist_continuation(v: &Value) -> Option<ListPage> {
     Some((tracks, ids, token.or_else(|| continuation(shelf))))
 }
 
+/// A row YouTube Music shows greyed out and won't play: a video that was hidden, made
+/// private or deleted, or one this account or country can't have.
+fn greyed_out(row: &Value) -> bool {
+    row["musicItemRendererDisplayPolicy"].as_str() == Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT")
+}
+
 /// Song rows, each one's playlist entry id (`setVideoId`, what removing it takes), and the
-/// token for the next page when the list continues.
+/// token for the next page when the list continues. Rows that can't be played are left
+/// out, as YouTube hides them: queued, each one failed and was skipped (#713).
 fn list_page(items: &[Value]) -> (Vec<Track>, Vec<Option<String>>, Option<String>) {
     let (tracks, ids) = items
         .iter()
@@ -1209,6 +1216,9 @@ fn list_page(items: &[Value]) -> (Vec<Track>, Vec<Option<String>>, Option<String
             if r.is_null() {
                 // A podcast show's page lists its episodes this way.
                 return Some((episode(&i["musicMultiRowListItemRenderer"])?, None));
+            }
+            if greyed_out(r) {
+                return None;
             }
             Some((list_item(r)?, r["playlistItemData"]["playlistSetVideoId"].as_str().map(str::to_owned)))
         })
@@ -1301,7 +1311,8 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         }
         let title = text(&header["title"]).unwrap_or_default();
         // Release cards list the year, singles their kind before it ("Single • 2026", in
-        // the language asked for); spell out the kind and artist like elsewhere.
+        // the language asked for); spell out the kind for albums too. Not the artist: the
+        // page is theirs, and the name would push the year off the card.
         let cards = two_rows(arr(&carousel["contents"]));
         let single = title.starts_with("Single");
         let mut releases = Vec::new();
@@ -1348,7 +1359,7 @@ fn artist_release_source(header: &Value, single: bool) -> Option<ArtistReleaseSo
 pub fn artist_release_card(mut card: Card, artist: &Link, single: bool) -> Card {
     let fallback = if single { "Single" } else { "Album" };
     let (kind, rest) = card.subtitle.split_once(" • ").unwrap_or((fallback, &card.subtitle));
-    card.subtitle = [kind, artist.name.as_str(), rest].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
+    card.subtitle = [kind, rest].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
     if card.links.is_empty() {
         card.links = vec![artist.clone()];
     }
@@ -3994,6 +4005,27 @@ mod tests {
     }
 
     #[test]
+    fn a_playlists_greyed_out_rows_are_left_out() {
+        let col = |runs: Value| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+        let row = |id: &str, title: &str, greyed: bool| {
+            let mut r = json!({
+                "flexColumns": [col(json!([{"text": title}])), col(json!([{"text": "Someone"}]))],
+                "playlistItemData": {"videoId": id, "playlistSetVideoId": format!("set-{id}")},
+            });
+            if greyed {
+                r["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+            }
+            json!({"musicResponsiveListItemRenderer": r})
+        };
+        // A hidden video still has its id, so it used to be listed and queued.
+        let items = [row("aaaaaaaaaaa", "Plays", false), row("bbbbbbbbbbb", "Hidden", true), row("ccccccccccc", "Plays too", false)];
+        let (tracks, set_ids, _) = list_page(&items);
+        assert_eq!(tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Plays", "Plays too"]);
+        // Each song left keeps its own entry id.
+        assert_eq!(set_ids, [Some("set-aaaaaaaaaaa".to_owned()), Some("set-ccccccccccc".to_owned())]);
+    }
+
+    #[test]
     fn library_songs_list_the_songs_saved_there() {
         // Shaped like a signed-in FEmusic_liked_videos answer (November 2026): a "Shuffle
         // all" row before the songs, and the next page's token on the shelf.
@@ -4892,6 +4924,19 @@ mod tests {
         ]);
         artist["header"] = json!({"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Artist"}]}}});
         parse_artist(&artist, "UCartist").unwrap()
+    }
+
+    #[test]
+    fn artist_release_cards_show_the_kind_and_year_without_the_artist() {
+        let me = Link { name: "Dream Theater".into(), id: Some("UCartist".into()) };
+        let card = |subtitle: &str, single| {
+            let card = Card { title: "Release".into(), subtitle: subtitle.into(), thumbs: vec![], target: Target::Album("MPREbALBUM".into()), round: false, links: vec![], album: None };
+            artist_release_card(card, &me, single)
+        };
+        assert_eq!(card("2019", false).subtitle, "Album • 2019");
+        assert_eq!(card("Single • 2026", true).subtitle, "Single • 2026");
+        assert_eq!(card("EP • 2021", true).subtitle, "EP • 2021");
+        assert_eq!(card("2019", false).links, vec![me.clone()]);
     }
 
     #[test]
