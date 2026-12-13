@@ -23,6 +23,7 @@ use crate::player::{CROSSFADE_MAX, Effect, Player, Repeat, Settings, Sleep};
 use crate::player::queue::QueueList;
 
 mod lyrics;
+mod media_cover;
 mod videos;
 pub(crate) use videos::{ambient_light, animated_covers, fill as video_fill, quality as video_quality};
 
@@ -246,7 +247,7 @@ impl Play {
             player: Mutex::new(player),
             jam: Mutex::new(Session::named(crate::settings::get("jam_name").unwrap_or_default())),
             // MediaSession's controllers count the position on while playing, as Windows does.
-            media: Mutex::new(MediaSide { sync: MediaSync::new(), told: None }),
+            media: Mutex::new(MediaSide { sync: MediaSync::new(), told: None, backend: backend.clone(), cover: Default::default() }),
             backend,
             audio,
             file,
@@ -1232,6 +1233,9 @@ struct MediaSide {
     sync: MediaSync,
     /// The queue, Shuffle, Repeat and loading as last told.
     told: Option<u64>,
+    backend: Backend,
+    /// The song's cover, once it's a file of ours (`media_cover`).
+    cover: media_cover::Ready,
 }
 
 impl MediaSide {
@@ -1240,13 +1244,27 @@ impl MediaSide {
     fn follow(&mut self, p: &Player, audio: &AudioHandle, effects: &[Effect]) -> Option<MediaState> {
         let now = Instant::now();
         let mut changed = false;
+        // ui::responses::pump: the cover, now a file the system can read offline.
+        let cover = self.cover.lock().unwrap().take();
+        if let Some((id, file)) = cover
+            && p.current().is_some_and(|t| t.id == id)
+            && self.sync.set_cover(&file)
+        {
+            changed = true;
+        }
         for e in effects {
             match e {
-                // ui::playback::show_in_media: the song playing, with the listed track's art.
+                // ui::playback::show_in_media: the song playing, with the listed track's
+                // art: its file once there is one, the URL until then.
                 Effect::ShowInMedia(shown) => {
                     let Some(listed) = p.current() else { continue };
-                    let art = crate::backend::art_url(listed);
-                    self.sync.set_track(Shown::new(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref(), shown.duration));
+                    let url = crate::backend::art_url(listed);
+                    let kept = media_cover::kept(&listed.id);
+                    let art = kept.as_deref().or(url.as_deref());
+                    self.sync.set_track(Shown::new(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art, shown.duration));
+                    if kept.is_none() {
+                        media_cover::fetch(&self.backend, self.cover.clone(), listed.id.clone(), url);
+                    }
                     changed = true;
                 }
                 Effect::MediaStart(from) => {

@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 const DIRS: &[&str] = &[
     // Covers and thumbnails, kept so the next launch shows them at once.
     "thumbs",
+    // The phone's media controls' covers, kept as files so they show offline.
+    "media-covers",
     // Romanized and translated lyrics.
     "translations",
     // Lyrics fetched for songs, kept so a replay or restart doesn't ask again.
