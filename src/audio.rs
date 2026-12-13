@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::mixer::{Mixer, MixerSource};
-use rodio::{DeviceSinkBuilder, MixerDeviceSink, Player};
+use rodio::Player;
+#[cfg(not(target_os = "android"))]
+use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
 use crate::destination::{self, Destination, Kind};
 use crate::stream::{self, Shared};
@@ -23,6 +25,10 @@ pub mod reverb;
 pub mod spectrum;
 pub mod stereo;
 pub mod tempo;
+// The phone's sound card: see `Output::open_card`.
+#[cfg(target_os = "android")]
+#[path = "../mobile/rust/src/android/audio_track.rs"]
+mod track;
 
 pub enum AudioCmd {
     /// A decoder is ready for playback generation `generation`; stale generations are dropped.
@@ -1117,7 +1123,7 @@ struct Output {
     mixer: Mixer,
     /// Our mixer's output while no device has it; the device's `Bridge` holds it.
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
-    sink: Option<MixerDeviceSink>,
+    sink: Option<Card>,
     /// The network speakers playing, in place of `sink`.
     remote: Option<destination::Stream>,
     /// The network speakers being connected to (`Destination::key`): a sound card playing
@@ -1144,6 +1150,13 @@ struct Output {
     lost: Arc<AtomicBool>,
     checked: Instant,
 }
+
+/// The sound card playing: cpal's stream on it, or on the phone an AudioTrack (see
+/// `Output::open_card`).
+#[cfg(not(target_os = "android"))]
+type Card = MixerDeviceSink;
+#[cfg(target_os = "android")]
+type Card = track::Track;
 
 /// How many channels to open an output device with, given what it defaults to: stereo at
 /// most, since the system mixer spreads that across a surround device's speakers.
@@ -1344,6 +1357,13 @@ impl Output {
         self.device = None;
         status.remote_gone();
         let report = self.reporter(tx);
+        self.open_card(report, status)
+    }
+
+    /// Plays through the sound card picked, or the default one: our mixer, through a
+    /// `Bridge`, goes into cpal's stream on it.
+    #[cfg(not(target_os = "android"))]
+    fn open_card(&mut self, report: impl Fn() + Clone + Send + 'static, status: &AudioStatus) -> bool {
         let Some(device) = target(card(&self.destination)) else {
             return false;
         };
@@ -1403,6 +1423,36 @@ impl Output {
         let config = sink.config();
         log::info!("audio: output device {:?} at {} Hz, {} channels, {}", id, rate, config.channel_count(), config.sample_format());
         self.sink = Some(sink);
+        self.device = id;
+        true
+    }
+
+    /// The phone's: our mixer, through a `Bridge`, written to an AudioTrack on the output
+    /// other apps' music and videos play through. cpal's stream had one of its own, and the
+    /// song stalled for a moment whenever another app's stream started or stopped beside it
+    /// (YouTube's, each time the phone turns): see `track`. Headphones unplugged pause in
+    /// the app (`ACTION_AUDIO_BECOMING_NOISY`), not here.
+    #[cfg(target_os = "android")]
+    fn open_card(&mut self, report: impl Fn() + Clone + Send + 'static, status: &AudioStatus) -> bool {
+        // The phone's own output, as cpal names it, for `default_changed` to find unchanged.
+        let id = target(card(&self.destination)).and_then(|d| device_id(&d));
+        let Some(source) = self.take_source() else { return false };
+        let channels = rodio::Source::channels(&source).get();
+        let rate = rodio::Source::sample_rate(&source).get();
+        // A failed track drops the bridge, which gives the mixer back.
+        let bridge = Bridge::new(source, self.slot.clone(), status, channels >= 2);
+        let track = match track::Track::open(bridge, channels, rate, report) {
+            Ok(t) => t,
+            Err(e) => {
+                log::warn!("audio: couldn't open the output: {e}");
+                return false;
+            }
+        };
+        // The position counts samples handed to the track: they're heard this much later
+        // (measured again as it plays, in the loop).
+        status.latency_ms.store(track.latency_ms() + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
+        status.cast_clock.store(false, Ordering::Relaxed);
+        self.sink = Some(track);
         self.device = id;
         true
     }
@@ -2544,6 +2594,11 @@ fn run(
             && (!output.is_open() || output.default_changed())
         {
             output.open(tx.clone(), &status);
+        }
+        // The phone's track measures how long what it's given takes to be heard.
+        #[cfg(target_os = "android")]
+        if let Some(track) = &output.sink {
+            status.latency_ms.store(track.latency_ms() + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
         }
         // A speaker that held a pause gone (let go after a while, or another device picked):
         // what it held is lost, so playing again goes back to what it last played.
