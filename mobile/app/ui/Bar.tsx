@@ -1,13 +1,15 @@
 // The player bar on a phone (§1.4.7), laid out as YouTube Music's mini player: above the
 // tabs, 68 points tall, the song's cover, title and byline, then where it plays and
 // play/pause. Now playing slides up behind it as the bar fades away: the transport is Now
-// playing's own there. Swiping it sideways is next and previous.
+// playing's own there. Swiping it sideways is next and previous; a long press anywhere
+// but its buttons is the desktop's right click there, the song's menu.
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, PixelRatio, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, PixelRatio, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { go, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
 import { colorOf, css, useTheme, withAlpha, type Theme } from '../theme';
 import { Cover } from './Cover';
 import { M, MIcon } from './icon';
+import { openMenu } from './Menu';
 import { openPlayOn } from './PlayOn';
 import { tap, type Swipe } from './swipe';
 
@@ -58,6 +60,8 @@ export function Bar({ swipe }: { swipe: Swipe }) {
   const open = frame.npOpen;
   const toggle = () => player({ type: 'Toggle' });
   const openNp = () => shell({ type: 'OpenNowPlaying', open: true });
+  // Now playing's own menu: the song heard, the sleep timer and the rest.
+  const menu = (e: GestureResponderEvent) => track && openMenu({ track: state?.playingAs ?? track, player: true }, e.nativeEvent.pageX, e.nativeEvent.pageY);
   const cast = useRef<ComponentRef<typeof View>>(null);
 
   if (!track) return null;
@@ -67,14 +71,14 @@ export function Bar({ swipe }: { swipe: Swipe }) {
   return (
     <View style={{ height: BAR_H, backgroundColor: barFill(t) }} {...swipe.handlers}>
       {/* A tap on the bar's empty space opens Now playing. */}
-      <Pressable style={{ position: 'absolute', inset: 0 }} {...tap(openNp)} accessibilityLabel={tr('ui-open-now-playing')} />
+      <Pressable style={{ position: 'absolute', inset: 0 }} {...tap(openNp)} onLongPress={menu} accessibilityLabel={tr('ui-open-now-playing')} />
 
       <View pointerEvents={open ? 'none' : 'box-none'} style={{ position: 'absolute', inset: 0, flexDirection: 'row', alignItems: 'center', paddingLeft: 16 }}>
-        <Pressable {...tap(openNp)}>
+        <Pressable {...tap(openNp)} onLongPress={menu}>
           <Cover thumbs={track.thumbs} side={48} radius={thumbRadius} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 16, marginRight: 8 }} pointerEvents="box-none">
-          <Text numberOfLines={1} onPress={openNp} style={[t.font(chrome.bar_title_weight ?? 'regular', 14), { color: t.color.text }]}>
+          <Text numberOfLines={1} onPress={openNp} onLongPress={menu} style={[t.font(chrome.bar_title_weight ?? 'regular', 14), { color: t.color.text }]}>
             {track.title}
           </Text>
           <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim, opacity: chrome.bar_byline_alpha ?? 1 }]}>

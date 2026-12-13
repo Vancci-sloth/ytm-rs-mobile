@@ -12,6 +12,7 @@ import { ColorSwatch } from '../ui/colorPick';
 import { useTheme } from '../theme';
 import { SpotifyBadge } from '../ui/SpotifyBadge';
 import { Pill } from '../ui/controls';
+import { CookieSheet } from '../ui/CookieSheet';
 import { I, Icon, M, MIcon, glyphOf } from '../ui/icon';
 import { Dropdown, EqBands, SourceRow, StepSlider, Toggle, type Opened } from '../ui/settingControls';
 import { openPlayOn } from '../ui/PlayOn';
@@ -129,6 +130,14 @@ function Control({ row, hold, opened }: { row: Row; hold(held: boolean): void; o
       return <ActivityIndicator color={t.color.text} />;
     case 'playOn':
       return <PlayOnButton label={c.label} name={row.title} />;
+    case 'cookies':
+      // Its pill opens the sheet to paste them in; what's pasted is this row's value.
+      return (
+        <>
+          <Pill label={c.label} disabled={!row.enabled} onPress={() => opened?.[1](true)} />
+          <CookieSheet spec={c} open={!!opened?.[0]} onClose={() => opened?.[1](false)} onSubmit={set} />
+        </>
+      );
     default:
       return null;
   }
@@ -139,7 +148,7 @@ function Control({ row, hold, opened }: { row: Row; hold(held: boolean): void; o
 function Line({ row, hold }: { row: Row; hold(held: boolean): void }) {
   const opened = useState(false);
   const c = row.control;
-  const press = c.kind === 'toggle' ? () => setSetting(row.key, !c.on) : c.kind === 'choice' ? () => opened[1](true) : null;
+  const press = c.kind === 'toggle' ? () => setSetting(row.key, !c.on) : c.kind === 'choice' || c.kind === 'cookies' ? () => opened[1](true) : null;
   return (
     <SettingRow title={row.title} desc={row.desc} enabled={row.enabled} lead={row.badge === 'spotify' ? <SpotifyBadge size={44} /> : null} onPress={press}>
       <Control row={row} hold={hold} opened={opened} />

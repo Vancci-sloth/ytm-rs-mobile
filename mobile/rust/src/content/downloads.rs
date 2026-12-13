@@ -362,11 +362,38 @@ impl Content {
             self.download_all_kept(id);
         } else {
             self.forget_offline_playlist(id);
+            self.relist_kept();
             if was {
                 self.toast(crate::tr!("status-not-kept-downloaded"));
             }
         }
         self.changed();
+    }
+
+    /// Tell the downloads which playlists are kept downloaded and, once every one is loaded
+    /// whole with no edit of it still on its way, the songs each lists: those downloaded
+    /// for them alone go once none lists them (with Settings › Downloads › Delete songs
+    /// that leave kept playlists on; see `downloads::relist`). One left out holds them all
+    /// back, as a song may have moved to it (the desktop's `relist_kept`).
+    pub(crate) fn relist_kept(&self) {
+        let liked = self.dl.liked.then(|| LIKED_MUSIC.to_owned());
+        let kept: Vec<String> = self.dl.kept.iter().chain(&self.dl.asking).cloned().chain(liked).collect();
+        let edits = &self.lists.edits;
+        let settled = |id: &String| {
+            let o = self.lists.get(id).filter(|o| o.complete && !self.lists.receiving(id) && !edits.pending(id))?;
+            (id != LIKED_MUSIC || !edits.likes_pending()).then(|| (id.clone(), o.c.tracks.iter().map(|t| t.id.clone()).collect()))
+        };
+        // A removal that can still be undone isn't one yet.
+        let lists: Option<Vec<(String, Vec<String>)>> = if self.undo.is_none() && crate::downloads::cleanup() { kept.iter().map(settled).collect() } else { None };
+        self.backend.request(Req::KeptListed { kept, lists: lists.unwrap_or_default() });
+    }
+
+    /// Songs deleted as no playlist kept downloaded lists them any more (`Resp::KeptDeleted`).
+    pub(super) fn on_kept_deleted(&mut self, ids: &[String]) {
+        self.toast(crate::tr!("status-kept-cleaned-up", count = ids.len()));
+        if let Some(list) = &mut self.dl.list {
+            list.retain(|t| !ids.contains(&t.id));
+        }
     }
 
     fn kept_now(&mut self, id: &str) {
@@ -403,6 +430,7 @@ impl Content {
                 if self.keeps_downloaded(id) {
                     self.remember_offline_playlist(id);
                 }
+                self.relist_kept();
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),
@@ -536,6 +564,16 @@ impl Content {
         }
     }
 
+    /// The song list Library › Downloads shows, for a tap on the song playing (`page_queue_list`):
+    /// a kept playlist, or all the downloads.
+    pub(super) fn downloads_list(&self) -> crate::player::queue::QueueList {
+        use crate::player::queue::QueueList;
+        match self.dl.open.as_deref() {
+            Some(id) if id != ALL_DOWNLOADS => QueueList::Offline(id.to_owned()),
+            _ => QueueList::Downloads,
+        }
+    }
+
     fn open_kept(&self) -> Option<&Playlist> {
         let scope = self.backend.playlist_cache_scope()?;
         self.dl.snapshots.for_scope(&scope)?.get(self.dl.open.as_ref()?)
@@ -569,6 +607,7 @@ impl Content {
         match checked.queue {
             Some((queue, start)) => {
                 play.set_source(None);
+                play.set_list(Some(self.downloads_list()));
                 play.with(|p| p.play_offline_list(queue, start));
             }
             None => self.toast(crate::tr!("nav-offline-track-missing")),
@@ -619,6 +658,13 @@ impl Content {
                 let hide = play.hide_explicit();
                 let tracks: Vec<Track> = p.tracks.iter().filter(|t| !(hide && t.explicit)).cloned().collect();
                 let picked = v.get("index").and_then(Value::as_u64).map(|i| i as usize);
+                // The song playing, tapped in the list the queue plays from: it pauses or
+                // goes on (`offline_playlists::draw`).
+                let current = play.with(|p| p.current_id().filter(|_| p.resume_at.is_none()).map(str::to_owned));
+                if picked.and_then(|i| tracks.get(i)).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && !self.tap_replays(play) {
+                    play.with(|p| p.toggle());
+                    return Ok(true);
+                }
                 let (generation, allow_song, clean) = play.with(|p| (p.generation, p.allows_song_versions(), p.settings.hide_explicit));
                 let ready = self.backend.check_offline_playlist(tracks, picked, allow_song, clean);
                 self.dl.play_pending = Some(PendingPlay { generation, allow_song, clean, ready });

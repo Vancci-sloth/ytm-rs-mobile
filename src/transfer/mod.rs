@@ -8,6 +8,7 @@
 
 pub mod spotify;
 pub mod sync;
+pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

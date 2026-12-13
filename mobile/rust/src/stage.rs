@@ -67,6 +67,44 @@ impl Kind {
 /// The surfaces showing the video: the last to go stops its decoding.
 static VIDEO_SURFACES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Now playing's surfaces on screen (its background, and what's over a theme's cover):
+/// the visualizer's bands are worked out only while one is (`Play::sync_spectrum`).
+static NP_SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Now playing is on screen, the app in front.
+pub(crate) fn np_shown() -> bool {
+    NP_SHOWN.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// A Now playing surface came on screen, or left it.
+fn np_shown_by(on: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if on {
+        NP_SHOWN.fetch_add(1, SeqCst);
+    } else {
+        let _ = NP_SHOWN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+    }
+}
+
+/// Now playing's lyrics on screen: the playing song's are asked for at once while they
+/// are (`Play::ask_lyrics`), and otherwise once it's played a moment.
+static LYRICS_SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Now playing's lyrics are on screen, the app in front.
+pub(crate) fn lyrics_shown() -> bool {
+    LYRICS_SHOWN.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// A lyrics surface came on screen, or left it.
+fn lyrics_shown_by(on: bool) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if on {
+        LYRICS_SHOWN.fetch_add(1, SeqCst);
+    } else {
+        let _ = LYRICS_SHOWN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+    }
+}
+
 /// What the app asks of a surface, as it changes.
 #[derive(Clone, Copy, PartialEq)]
 struct Wanted {
@@ -98,6 +136,10 @@ type Shared = Arc<(Mutex<Asked>, Condvar)>;
 struct Stage {
     shared: Shared,
     thread: Option<JoinHandle<()>>,
+    /// One of Now playing's (`NP_SHOWN`).
+    np: bool,
+    /// Now playing's lyrics (`LYRICS_SHOWN`).
+    lyrics: bool,
 }
 
 /// While nothing moves, how often it looks whether what it shows changed.
@@ -132,8 +174,19 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNI
             log::error!("stage {kind:?}: {e:#}");
         }
     });
+    let np = matches!(kind, Kind::NowPlaying | Kind::NpOver);
     match thread {
-        Ok(t) => Box::into_raw(Box::new(Stage { shared, thread: Some(t) })) as jlong,
+        Ok(t) => {
+            // On screen as it comes (`wanted.shown`).
+            if np {
+                np_shown_by(true);
+            }
+            let lyrics = kind == Kind::Lyrics;
+            if lyrics {
+                lyrics_shown_by(true);
+            }
+            Box::into_raw(Box::new(Stage { shared, thread: Some(t), np, lyrics })) as jlong
+        }
         Err(e) => {
             log::error!("stage: {e}");
             0
@@ -156,7 +209,23 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetLight(_env: 
 /// The surface shows, or is hidden (and isn't drawn).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetShown(_env: JNIEnv, _class: JClass, handle: jlong, shown: jboolean) {
-    with(handle, |a| a.wanted.shown = shown != 0);
+    if handle == 0 {
+        return;
+    }
+    // SAFETY: a handle from `stageAttach` not yet detached.
+    let np = unsafe { &*(handle as *const Stage) }.np;
+    // SAFETY: as above.
+    let lyrics = unsafe { &*(handle as *const Stage) }.lyrics;
+    let shown = shown != 0;
+    with(handle, |a| {
+        if np && a.wanted.shown != shown {
+            np_shown_by(shown);
+        }
+        if lyrics && a.wanted.shown != shown {
+            lyrics_shown_by(shown);
+        }
+        a.wanted.shown = shown;
+    });
 }
 
 /// A finger on the surface, at `x`, `y` pixels: `action` 0 down, 1 moved, 2 up, 3 the
@@ -210,7 +279,15 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageDetach(_env: JN
     let mut stage = unsafe { Box::from_raw(handle as *mut Stage) };
     {
         let (m, cv) = &*stage.shared;
-        m.lock().unwrap().wanted.alive = false;
+        let mut a = m.lock().unwrap();
+        if stage.np && a.wanted.shown {
+            np_shown_by(false);
+        }
+        if stage.lyrics && a.wanted.shown {
+            lyrics_shown_by(false);
+        }
+        a.wanted.alive = false;
+        drop(a);
         cv.notify_all();
     }
     if let Some(t) = stage.thread.take() {
@@ -433,7 +510,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             art: state.revision,
             playing: state.playing,
             look: crate::look::revision(),
-            lyrics: sung.as_ref().map_or(0, |s| s.revision * 2 + s.lyrics.is_some() as u64),
+            lyrics: sung.as_ref().map_or(0, crate::play::Sung::drawn),
             picture: picture.as_ref().map_or(0, |(n, _)| *n),
             live: live.flatten(),
             glow: glow.is_some(),
@@ -645,17 +722,23 @@ fn video_full(ui: &egui::Ui, tex: &egui::TextureHandle, screen: Rect, fill: Opti
 }
 
 /// The line being sung over the bottom of the video, in a small pill (`video_line_pill`;
-/// a phone's surfaces can't frost what's under them).
+/// a phone's surfaces can't frost what's under them). With Romanization on, a line that
+/// has one shows it in its place, as the desktop's mini player does (a blank one keeps
+/// the line).
 fn video_line_pill(ui: &egui::Ui, play: &crate::play::Play, sung: &crate::play::Sung, picture: Rect) {
     use crate::theme;
-    let Some((id, set)) = sung.lyrics.as_deref() else { return };
-    let Some(lyrics) = play.lyric_prefs(|p| p.choose(id, set)).and_then(|p| set.get(p)) else { return };
+    let Some((id, lyrics)) = play.lyric_prefs(|p| sung.chosen(p)) else { return };
     // As the lyrics panel has it: what's audible, on the listener's timing.
     let (heard, ..) = play.heard();
-    let offset = play.lyric_prefs(|p| p.offset(id, lyrics.provider, lyrics.sync == Sync::Word));
+    let (offset, target) = play.lyric_prefs(|p| (p.offset(id, lyrics.provider, lyrics.sync == Sync::Word), p.target.clone()));
     let t = ((heard - offset) * 1000.0) as i32;
-    let Some(line) = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.start + l.dur) else { return };
-    let g = ui.painter().layout(line.text.clone(), theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
+    let Some((i, line)) = lyrics.lines.iter().enumerate().find(|(_, l)| !l.instrumental && l.start <= t && t < l.start + l.dur) else { return };
+    let (roman, _) = lyric_prefs::decorations(show_roman(), false, &target, sung.extras.as_deref(), id, lyrics);
+    let text = match roman.get(i) {
+        Some(Some(karaoke::Roman::Timed(_, r) | karaoke::Roman::Text(r))) if !r.trim().is_empty() => r.to_string(),
+        _ => line.text.clone(),
+    };
+    let g = ui.painter().layout(text, theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
     let r = Rect::from_center_size(egui::pos2(picture.center().x, picture.bottom() - 34.0), g.size() + egui::vec2(24.0, 12.0));
     ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
     ui.painter().galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
@@ -750,7 +833,7 @@ fn lyrics(ui: &mut egui::Ui, play: &crate::play::Play, lv: &mut LyricView, sung:
     // What the listener's settings make of them, read once.
     let (style, chosen, target, own, lyric_look) = play.lyric_prefs(|p| {
         let own = karaoke::Own { scale: p.text_scale, weight: p.weight, deco_scale: p.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
-        (p.style(look), p.choose(id, set), p.target.clone(), own, p.look.clone())
+        (p.style(look), sung.shown(p), p.target.clone(), own, p.look.clone())
     });
     let hide_break_only = style.hide_instrumental_only;
     let Some(lyrics) = chosen.and_then(|p| set.get(p)).filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental)) else {

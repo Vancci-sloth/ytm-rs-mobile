@@ -8,7 +8,7 @@ import YtmCore from '../modules/ytm-core';
 import { useTheme } from '../theme';
 import { Pill } from '../ui/controls';
 import { I, Icon } from '../ui/icon';
-import { Toggle } from '../ui/settingControls';
+import { Dropdown, Toggle } from '../ui/settingControls';
 import { GUTTER } from '../ui/Shelf';
 import { Divider, SettingRow, SettingsSection } from './Settings';
 
@@ -115,6 +115,20 @@ function Lobby({ jam }: { jam: Room }) {
 }
 
 /** In a jam (`room`): its code to share, what guests may do, leaving, and who's in it. */
+/** Host: how many songs each guest may have waiting (`guest_waiting_row`): 5, 10, 20 or
+ * no limit, a choice of radios. A guest over it is told so (`jam-queue-limit`). */
+function GuestWaiting({ songs }: { songs: number | null }) {
+  const opened = useState(false);
+  const options = [5, 10, 20].map((n) => ({ value: String(n), label: String(n) })).concat([{ value: 'unlimited', label: tr('jam-guest-waiting-unlimited') }]);
+  const value = songs == null ? 'unlimited' : String(songs);
+  const label = options.find((o) => o.value === value)?.label ?? value;
+  return (
+    <SettingRow title={tr('jam-guest-waiting')} desc={tr('jam-guest-waiting-desc')} onPress={() => opened[1](true)}>
+      <Dropdown value={value} label={label} options={options} width={150} name={tr('jam-guest-waiting')} opened={opened} onPick={(v) => player({ type: 'JamGuestWaiting', songs: v === 'unlimited' ? null : Number(v) })} />
+    </SettingRow>
+  );
+}
+
 function InRoom({ jam }: { jam: Room }) {
   const t = useTheme();
   const code = jam.code ?? '';
@@ -148,6 +162,12 @@ function InRoom({ jam }: { jam: Room }) {
               <Toggle on={jam.queue} label={tr('jam-allow-add')} onChange={(on) => player({ type: 'JamControl', queue: on })} />
             </SettingRow>
             <Divider />
+            {jam.queue ? (
+              <>
+                <GuestWaiting songs={jam.guestWaiting} />
+                <Divider />
+              </>
+            ) : null}
             <SettingRow title={tr('jam-allow-control')} desc={tr('jam-allow-control-desc')}>
               <Toggle on={jam.control} label={tr('jam-allow-control')} onChange={(on) => player({ type: 'JamControl', control: on })} />
             </SettingRow>

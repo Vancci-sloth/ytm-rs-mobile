@@ -29,6 +29,7 @@ status-liking = Liking tracks: { $count }…
 status-downloading = Downloading “{ $title }”
 status-downloaded = Downloaded “{ $title }”
 status-playlist-exported = Exported “{ $title }”
+status-exporting-playlist = Exporting “{ $title }”…
 status-export-repeated-page = YouTube Music sent the same page of this playlist twice, so it wasn't exported. Try again later.
 status-deleted = Deleted “{ $title }”
 status-playlist-loading = This playlist is still loading. Try again in a moment.

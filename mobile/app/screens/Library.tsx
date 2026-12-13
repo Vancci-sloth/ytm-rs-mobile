@@ -33,7 +33,17 @@ const TABS: [LibTab, string][] = [
 ];
 
 /** The account's cards (Playlists, Albums, Artists, Podcasts), in the order sorted. */
-type CardsData = { cards: CardData[]; sort: ListData['sort']; newPlaylist: boolean; downloads?: AutoPlaylist | null };
+type CardsData = {
+  cards: CardData[];
+  sort: ListData['sort'];
+  newPlaylist: boolean;
+  downloads?: AutoPlaylist | null;
+  /** Albums, Artists or Podcasts with nothing in them (and not for failing to load). */
+  empty?: boolean;
+  /** Playlists hidden from here (the desktop hides them from its sidebar): how many, and
+   * their cards, to show again from their menus. */
+  hidden?: { label: string; cards: CardData[] } | null;
+};
 
 /** The Downloads playlist open, from Library › Playlists: Back comes back here. */
 function openDownloads() {
@@ -185,6 +195,30 @@ function Rows({ cards, lead }: { cards: CardData[]; lead?: ReactNode }) {
   );
 }
 
+/** The playlists hidden from Library › Playlists, at its end: a dim line that opens them,
+ * as rows or a grid like the rest, each with Show in Library in its menu. */
+function Hidden({ hidden, grid }: { hidden: NonNullable<CardsData['hidden']>; grid: boolean }) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ marginTop: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={hidden.label}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={({ pressed }) => ({ height: 48, flexDirection: 'row', alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
+      >
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim, flex: 1 }]}>
+          {hidden.label}
+        </Text>
+        <MIcon glyph={open ? M.UP : M.DOWN} size={24} color={t.color.textDim} />
+      </Pressable>
+      {open ? grid ? <Grid cards={hidden.cards} /> : <Rows cards={hidden.cards} /> : null}
+    </View>
+  );
+}
+
 /** The library's cards as rows, or as a grid: kept while the app runs. */
 let asGrid = false;
 
@@ -330,6 +364,8 @@ export function Library({ tab }: { tab: LibTab }) {
           ) : (
             <Rows cards={cards.cards} lead={cards.downloads ? <DownloadsRow auto={cards.downloads} /> : undefined} />
           )}
+          {cards.hidden ? <Hidden hidden={cards.hidden} grid={grid} /> : null}
+          {cards.empty ? <Note text={tr('nav-empty')} top={20} /> : null}
           {/* Room for the New button over the last row. */}
           {cards.newPlaylist ? <View style={{ height: 56 }} /> : null}
         </>

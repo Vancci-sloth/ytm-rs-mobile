@@ -208,7 +208,17 @@ mobile/
     `src/transfer`), from Connections › Import: picking or pasting what to copy, the
     Spotify account, the new playlist or Liked, the running page with its steps, stats
     and tabs, Check tracks with its candidates and a pick made from Search, the done
-    and failed pages, and a card above the player while it runs elsewhere. With it
+    and failed pages, and a card above the player while it runs elsewhere. Several
+    library playlists ticked go one after another, each done page kept (the batch and
+    what the pages say are `src/transfer/view.rs`, shared with the desktop). Keep in sync
+    under the destination makes synced playlists: their rows on the transfer page with
+    what each needs and its menu, a tag on the playlist's own page, the card above the
+    player when one needs you, and how often they're checked in Connections › Import.
+    The core checks only while it runs, the app in front or playing: Android stops it
+    otherwise, and the next start checks what's due. Signing in with cookies (YouTube
+    Music's Cookie header in Settings › Account, Spotify's sp_dc in the transfer and
+    Import) is a sheet to paste them in, copied on a computer: a phone's browser has no
+    developer tools, so there's no Open in browser. With it
     came a playlist's own Delete, with its confirm and Undo; its Edit and Collaborate
     came with 8. Downloads (`mobile/rust/src/content/downloads.rs` over the desktop's
     `src/downloads.rs`), saved to the phone's Music/ytm-rs (the app's own folder before
@@ -245,7 +255,8 @@ mobile/
     Listen together (`mobile/app/screens/Jam.tsx` over the room in
     `src/player/jam.rs`, kept beside the player in `mobile/rust/src/play.rs`): its page
     with the name others see, Start and joining with a code; in a room its code and link
-    to copy, the host's switches for what guests may do, Leave or End, and who's in it.
+    to copy, the host's switches for what guests may do (and how many songs each may
+    have waiting), Leave or End, and who's in it.
     A guest's taps that would change the room's playback go to the host, as the
     desktop's do; the host's queue says who added each song, with As added, By listener
     and Shuffle once above it. Its invites open the app into the room (6).
@@ -256,6 +267,31 @@ mobile/
     a phone listens through its microphone (AAudio, through cpal), asked for first: the
     song plays near it. Our own song pauses meanwhile and what it found plays instead, as
     on the desktop. It listens while the app is in front)*
+
+11. **Upstream 0.4.2 and after** — what upstream added to the desktop since the fork,
+    on the phone too. *(done, December 2026: Settings › Playback's Crossfade style and
+    Shuffle unplayed album songs, General › Sharing's youtube.com links, Downloads' delete
+    of songs that leave kept playlists, and Advanced's settings file, saved and opened
+    through Android's own dialogs (`saveTextDocument` in the module; the file's format is
+    `src/settings_file.rs`, shared). A playlist's Export to CSV or JSON. Home's Listen
+    again in two rows with History and its pins, a shelf hidden from its ⋮ and shown again
+    from General › Hidden on Home; Search's spelling line and Show all; an artist's
+    monthly listeners, More releases scrolled into view and Wikipedia's credit line; an
+    album's cover preview and artists linked from the songs' credits; Library's empty
+    notes. A playlist left halfway offers Resume; Library › Playlists hides a playlist
+    (the desktop's sidebar); Add to playlist applies on Done; Up next selects songs; a
+    tapped playing song in another list restarts there. Lyrics: search by hand, import an
+    LRC or TXT, back to automatic, the lyrics menu's sources, translation, romanization
+    and timing, and the lyrics' own font; lyrics are asked for as `src/ui/lyrics_ask.rs` decides.
+    A-B repeat from a long press on the seek line (`src/player/ab_loop.rs`, shared), the
+    song's menu from a long press on the player bar, and Now playing's ⋮ with the sleep
+    timer, Speed and effects and video quality. Songs that need signing in play through
+    the TV player natively (`webmusic::tv_audio_stream`), since a phone can't run yt-dlp;
+    the Backup stream, which is yt-dlp's, isn't offered. Not on the phone, as nothing
+    there is like them: the window, the mini player pill, shortcuts, MPRIS, Discord,
+    Stream Deck, the command palette, the volume wheel, the turn-off switch for the
+    media controls (the session keeps playback alive in the background), and the
+    updater)*
 
 ## Building
 

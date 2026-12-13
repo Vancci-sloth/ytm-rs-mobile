@@ -47,6 +47,7 @@ transfer-sp-dc-desc = Pega la cookie sp_dc de open.spotify.com desde tu navegado
 transfer-paste-sp-dc = Pegar la cookie sp_dc
 transfer-sp-dc-instructions = Abre open.spotify.com en tu navegador y abre las herramientas de desarrollo (F12, o ⌥⌘I en un Mac). En Aplicación (Almacenamiento en Firefox) › Cookies, copia el valor de sp_dc.
 transfer-sp-dc-hint = Valor de la cookie sp_dc
+transfer-sp-dc-instructions-android = En un ordenador, abre open.spotify.com en tu navegador y abre las herramientas de desarrollo (F12, o ⌥⌘I en un Mac). En Aplicación (Almacenamiento en Firefox) › Cookies, copia el valor de sp_dc, envíalo a este teléfono y pégalo aquí.
 transfer-dest-liked = Añadir a tus canciones favoritas
 transfer-dest-liked-desc = Marca cada canción con «Me gusta» en YouTube Music en el orden de Spotify. Conserva los «Me gusta» que ya tenías.
 transfer-dest-new = Crear una lista
@@ -218,6 +219,7 @@ sync-notice = { $count ->
 }
 sync-auto = Comprobar las listas sincronizadas
 sync-auto-desc = Busca canciones nuevas en Spotify mientras la app está abierta.
+sync-auto-desc-android = Busca canciones nuevas en Spotify mientras la app está abierta o sonando. Si está cerrada, lo comprueba la próxima vez que la abras.
 sync-auto-off = Desactivado
 sync-auto-start = Al abrir la app
 sync-auto-hours = Cada 6 horas

@@ -1,18 +1,22 @@
-// The Spotify transfer (`ui::transfer`), as a narrow window lays it out: pick what to copy,
-// the transfer running with its song list, the review of doubtful songs one at a time,
-// then what was done. What each shows is the core's (mobile/rust/src/transfer_view.rs).
+// The Spotify transfer (`ui::transfer`), as a narrow window lays it out: the playlists kept
+// in sync, then pick what to copy (one or several), the transfer running with its song
+// list, the review of doubtful songs one at a time, then what was done. What each shows is
+// the core's (mobile/rust/src/transfer_view.rs).
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { tr, transferAct, useTransfer, type Thumb } from '../core';
+import { tr, transferAct, useTransfer, type MenuItem, type Thumb } from '../core';
 import { colorOf, css, onFill, useTheme, withAlpha } from '../theme';
+import { CookieSheet, type CookieSpec } from '../ui/CookieSheet';
 import { Cover } from '../ui/Cover';
-import { Chip, Pill } from '../ui/controls';
+import { Chip, IconButton, Pill } from '../ui/controls';
 import { I, Icon } from '../ui/icon';
+import { openItems } from '../ui/Menu';
 import { Shape } from '../ui/Rating';
+import { Toggle } from '../ui/settingControls';
 import { SpotifyBadge } from '../ui/SpotifyBadge';
 import { useTopTitle } from '../ui/TopBar';
 import { PageScroll } from './common';
-import { SettingRow } from './Settings';
+import { Divider, SettingRow } from './Settings';
 
 /** Liked Songs' square. */
 const LIKED = 'rgb(80,56,200)';
@@ -84,6 +88,16 @@ function Radio({ on }: { on: boolean }) {
   return (
     <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? t.color.accent : t.glass(0.35), alignItems: 'center', justifyContent: 'center' }}>
       {on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: t.color.accent }} /> : null}
+    </View>
+  );
+}
+
+/** One of several to pick: a square, filled and ticked when picked (`checkbox`). */
+function Check({ on }: { on: boolean }) {
+  const t = useTheme();
+  return (
+    <View style={{ width: 20, height: 20, borderRadius: 5, borderWidth: 2, borderColor: on ? t.color.accent : t.glass(0.35), backgroundColor: on ? t.color.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+      {on ? <Icon glyph={I.CHECK} size={13} color={css(onFill(colorOf(t.color.accent)))} /> : null}
     </View>
   );
 }
@@ -201,10 +215,17 @@ export function Transfer() {
 
 type Entry = { key: string; name: string; meta: string; thumbs: Thumb[]; liked: boolean; selected: boolean };
 
-function SourceRow({ e }: { e: Entry }) {
+/** A playlist to copy: the library's are ticked, one or several (`multiple`); the pasted
+ * link's is the one choice in their place. */
+function SourceRow({ e, multiple }: { e: Entry; multiple?: boolean }) {
   const t = useTheme();
   return (
-    <Pressable onPress={() => transferAct({ type: 'Pick', key: e.key })} accessibilityRole="radio" accessibilityState={{ selected: e.selected }} accessibilityLabel={e.name}>
+    <Pressable
+      onPress={() => transferAct(multiple ? { type: 'Pick', key: e.key } : { type: 'PickLink' })}
+      accessibilityRole={multiple ? 'checkbox' : 'radio'}
+      accessibilityState={multiple ? { checked: e.selected } : { selected: e.selected }}
+      accessibilityLabel={e.name}
+    >
       {({ pressed }) => (
         <View
           style={{
@@ -229,24 +250,84 @@ function SourceRow({ e }: { e: Entry }) {
               {e.meta}
             </Text>
           </View>
-          <Radio on={e.selected} />
+          {multiple ? <Check on={e.selected} /> : <Radio on={e.selected} />}
         </View>
       )}
     </Pressable>
   );
 }
 
-type AccountRow = { title: string; desc: string; pill: { label: string; primary: boolean; act: string } | null; busy: string | null };
+type AccountRow = {
+  title: string;
+  desc: string;
+  pill: { label: string; primary: boolean; act: string } | null;
+  busy: string | null;
+  /** Signed out: signing in with the sp_dc cookie instead, pasted in a sheet. */
+  cookies: (CookieSpec & { desc: string; label: string }) | null;
+};
 
 function Account({ row }: { row: AccountRow }) {
   const t = useTheme();
+  const [pasting, setPasting] = useState(false);
   return (
     <>
       <SettingRow title={row.title} desc={row.desc}>
         {row.pill ? <Pill label={row.pill.label} primary={row.pill.primary} onPress={() => transferAct({ type: 'Account', act: row.pill!.act })} /> : <ActivityIndicator color={t.color.text} />}
       </SettingRow>
       {row.busy ? <Dim text={row.busy} /> : null}
+      {row.cookies ? (
+        <>
+          <Divider />
+          <SettingRow title={row.cookies.title} desc={row.cookies.desc} onPress={() => setPasting(true)}>
+            <Pill label={row.cookies.label} onPress={() => setPasting(true)} />
+          </SettingRow>
+          <CookieSheet spec={row.cookies} open={pasting} onClose={() => setPasting(false)} onSubmit={(text) => transferAct({ type: 'Cookie', text })} />
+        </>
+      ) : null}
     </>
+  );
+}
+
+// ------------------------------------------------------------- synced playlists
+
+type SyncedRow = {
+  key: string;
+  name: string;
+  thumbs: Thumb[];
+  liked: boolean;
+  status: string;
+  tone: 'plain' | 'needsYou' | 'wrong';
+  busy: boolean;
+  need: { label: string; primary: boolean; act: object } | null;
+  menu: MenuItem[];
+};
+
+/** A playlist kept in sync (`synced`): its cover, name and how it stands (in the accent
+ * when it needs you), the one thing it needs done under that, and its menu at the end. */
+function SyncedLine({ r, more }: { r: SyncedRow; more: string }) {
+  const t = useTheme();
+  const tone = r.tone === 'needsYou' ? t.color.accent : r.tone === 'wrong' ? t.color.text : t.color.textDim;
+  return (
+    <View style={{ paddingVertical: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {r.liked ? <LikedCover side={44} heart={20} radius={t.corner(8)} /> : <Cover thumbs={r.thumbs} side={44} radius={t.corner(8)} />}
+        <View style={{ flex: 1, marginLeft: 14, marginRight: 4 }}>
+          <Text numberOfLines={1} style={[t.font('semibold', 15), { color: t.color.text }]}>
+            {r.name}
+          </Text>
+          <Text numberOfLines={2} style={[t.font(r.tone === 'plain' ? 'regular' : 'semibold', 13), { color: tone, marginTop: 2 }]}>
+            {r.status}
+          </Text>
+        </View>
+        {r.busy ? <ActivityIndicator color={t.color.textDim} size="small" style={{ marginRight: 4 }} /> : null}
+        <IconButton glyph={I.ELLIPSIS_VERTICAL} size={20} label={more} onPress={(e) => openItems(r.menu, e.nativeEvent.pageX, e.nativeEvent.pageY, { title: r.name, sub: r.status }, transferAct)} />
+      </View>
+      {r.need ? (
+        <View style={{ flexDirection: 'row', marginLeft: 58, marginTop: 8 }}>
+          <Pill label={r.need.label} primary={r.need.primary} onPress={() => transferAct(r.need!.act)} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -283,13 +364,26 @@ function Setup({ v }: { v: any }) {
               <View style={{ height: gap }} />
             </>
           ) : null}
+          {v.synced ? (
+            <>
+              <Card>
+                <Caps text={v.synced.heading} />
+                {v.synced.rows.map((r: SyncedRow) => (
+                  <SyncedLine key={r.key} r={r} more={v.synced.more} />
+                ))}
+              </Card>
+              <View style={{ height: gap }} />
+            </>
+          ) : null}
           <Card>
             <Caps text={v.what.heading} />
             {v.what.state === 'list' ? (
-              // Five rows show at a time; the rest scroll, so a big library doesn't stretch the page.
-              <ScrollView nestedScrollEnabled style={{ maxHeight: 68 * 5 - 4 }}>
+              // Five rows show at a time; the rest scroll, so a big library doesn't stretch
+              // the page. While they scroll, rows stop short of the scroll bar, so it doesn't
+              // lie over their ticks.
+              <ScrollView nestedScrollEnabled style={{ maxHeight: 68 * 5 - 4 }} contentContainerStyle={{ paddingRight: v.what.entries.length > 5 ? 8 : 0 }}>
                 {v.what.entries.map((e: Entry) => (
-                  <SourceRow key={e.key} e={e} />
+                  <SourceRow key={e.key} e={e} multiple />
                 ))}
               </ScrollView>
             ) : v.what.state === 'loading' ? (
@@ -314,6 +408,7 @@ function Setup({ v }: { v: any }) {
           <View style={{ height: gap }} />
           <Card>
             <Caps text={v.dest.heading} />
+            {v.dest.batch ? <Dim text={v.dest.batch} /> : null}
             {v.dest.options.map((o: { toLiked: boolean; title: string; desc: string; on: boolean }) => (
               <Pressable key={String(o.toLiked)} onPress={() => transferAct({ type: 'ToLiked', on: o.toLiked })} accessibilityRole="radio" accessibilityState={{ selected: o.on }} accessibilityLabel={o.title}>
                 {({ pressed }) => (
@@ -338,6 +433,12 @@ function Setup({ v }: { v: any }) {
                 <Dim text={v.dest.name.note} />
               </>
             ) : null}
+            {/* Keep what's made in sync with Spotify afterwards (`keep_synced_row`). */}
+            <View style={{ height: 12 }} />
+            <Divider />
+            <SettingRow title={v.dest.keep.title} desc={v.dest.keep.desc} onPress={() => transferAct({ type: 'KeepSynced', on: !v.dest.keep.on })}>
+              <Toggle on={v.dest.keep.on} label={v.dest.keep.title} onChange={(on) => transferAct({ type: 'KeepSynced', on })} />
+            </SettingRow>
           </Card>
           <View style={{ height: gap }} />
           <BigButton label={v.start.label} enabled={v.start.ready} onPress={() => transferAct({ type: 'Start' })} />
@@ -428,6 +529,11 @@ function Running({ v }: { v: any }) {
         )}
         <Pill label={v.cancel} onPress={() => transferAct({ type: 'Cancel' })} />
       </View>
+      {v.pending ? (
+        <View style={{ marginTop: 12 }}>
+          <Dim text={v.pending} />
+        </View>
+      ) : null}
       <View style={{ height: 16 }} />
       <Card pad={16}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 6 }}>
@@ -575,8 +681,54 @@ function Review({ v }: { v: any }) {
 
 // ---------------------------------------------------------------------- 4. done
 
+type DoneLink = { label: string; r: number; part: number };
+type MissedRow = { r: number; k: number; name: string; artist: string; thumbs: Thumb[]; why: string };
+
+/** A result's Open buttons: its playlist (each part of it), or Liked Music. */
+function Links({ links }: { links: DoneLink[] }) {
+  return (
+    <>
+      {links.map((l) => (
+        <Pill key={l.part} label={l.label} glyph={I.PLAY} primary onPress={() => transferAct({ type: 'Open', r: l.r, part: l.part })} />
+      ))}
+    </>
+  );
+}
+
+/** A result's songs not added (`done_missed`), with Copy list and a Search for each. */
+function Missed({ heading, rows, copy, search }: { heading: string; rows: MissedRow[]; copy: string; search: string }) {
+  const t = useTheme();
+  if (!rows.length) return null;
+  return (
+    <View style={{ marginTop: 20, backgroundColor: t.glassPanel(0.04), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 16, paddingVertical: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+        <Text style={[t.font('bold', 11.5), { color: t.color.textFaint, flex: 1 }]}>{heading}</Text>
+        <Pill label={copy} onPress={() => transferAct({ type: 'CopyList', r: rows[0].r })} />
+      </View>
+      {rows.map((m) => (
+        <View key={m.k} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+          <Cover thumbs={m.thumbs} side={36} radius={t.corner(4)} />
+          <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
+            <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: t.color.text }]}>
+              {m.name}
+            </Text>
+            <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
+              {m.artist}
+            </Text>
+            <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
+              {m.why}
+            </Text>
+          </View>
+          <Pill label={search} glyph={I.SEARCH} onPress={() => transferAct({ type: 'SearchMissed', r: m.r, k: m.k })} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function Done({ v }: { v: any }) {
   const t = useTheme();
+  if (v.batch) return <BatchDone v={v} />;
   return (
     <PageScroll>
       <View style={{ height: 16 }} />
@@ -586,36 +738,38 @@ function Done({ v }: { v: any }) {
       <Title text={v.title} size={32} />
       <Text style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 2 }]}>{v.line}</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
-        <Pill label={v.open} glyph={I.PLAY} primary onPress={() => transferAct({ type: 'Open' })} />
+        <Links links={v.links} />
         <Pill label={v.another} onPress={() => transferAct({ type: 'Another' })} />
       </View>
       <View style={{ height: 6 }} />
       <Stats stats={v.stats} />
-      {v.missed.length ? (
-        <View style={{ marginTop: 20, backgroundColor: t.glassPanel(0.04), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 16, paddingVertical: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-            <Text style={[t.font('bold', 11.5), { color: t.color.textFaint, flex: 1 }]}>{v.missedHeading}</Text>
-            <Pill label={v.copy} onPress={() => transferAct({ type: 'CopyList' })} />
+      <Missed heading={v.missedHeading} rows={v.missed} copy={v.copy} search={v.search} />
+    </PageScroll>
+  );
+}
+
+/** Several done one after another (`done_batch`): each one's name, what matched, its Open
+ * buttons and the songs it left out. */
+function BatchDone({ v }: { v: any }) {
+  const t = useTheme();
+  return (
+    <PageScroll>
+      <View style={{ height: 8 }} />
+      <Title text={v.title} />
+      <View style={{ flexDirection: 'row', marginTop: 12 }}>
+        <Pill label={v.another} onPress={() => transferAct({ type: 'Another' })} />
+      </View>
+      {v.results.map((r: { name: string; counts: string; links: DoneLink[]; missedHeading: string; missed: MissedRow[] }, i: number) => (
+        <View key={i} style={{ marginTop: 22 }}>
+          <Text style={[t.font('bold', 20), { color: t.color.text }]}>{r.name}</Text>
+          <View style={{ height: 2 }} />
+          <Dim text={r.counts} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+            <Links links={r.links} />
           </View>
-          {v.missed.map((m: { i: number; name: string; artist: string; thumbs: Thumb[]; why: string }) => (
-            <View key={m.i} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
-              <Cover thumbs={m.thumbs} side={36} radius={t.corner(4)} />
-              <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
-                <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: t.color.text }]}>
-                  {m.name}
-                </Text>
-                <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
-                  {m.artist}
-                </Text>
-                <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
-                  {m.why}
-                </Text>
-              </View>
-              <Pill label={v.search} glyph={I.SEARCH} onPress={() => transferAct({ type: 'SearchMissed', i: m.i })} />
-            </View>
-          ))}
+          <Missed heading={r.missedHeading} rows={r.missed} copy={v.copy} search={v.search} />
         </View>
-      ) : null}
+      ))}
     </PageScroll>
   );
 }

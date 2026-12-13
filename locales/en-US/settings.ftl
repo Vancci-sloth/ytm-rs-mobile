@@ -52,6 +52,8 @@ settings-paste-cookies = Paste cookies
 settings-open-in-browser = Open in browser
 settings-cookie-instructions = Sign in at youtube.com or music.youtube.com in a private browser window and open the developer tools (F12, or ⌥⌘I on a Mac). Under Network, reload the page, click any request and copy its Cookie header. Then close the private window without signing out, so the browser stops using that sign-in.
 settings-cookie-hint = Cookie header (SAPISID=…; SID=…)
+# The phone's browsers have no developer tools: the header is copied on a computer.
+settings-cookie-instructions-android = On a computer, sign in at youtube.com or music.youtube.com in a private browser window and open the developer tools (F12, or ⌥⌘I on a Mac). Under Network, reload the page, click any request and copy its Cookie header. Send it to this phone and paste it here, then close the private window without signing out.
 settings-sign-in = Sign in
 settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
@@ -482,6 +484,7 @@ settings-disable-rtss = Disable RTSS overlay
 settings-disable-rtss-desc = Ask RivaTuner Statistics Server not to show its FPS and hardware overlay over this window.
 settings-settings-file = Settings file
 settings-settings-file-desc = Save your preferences to a file, or bring them in from one, e.g. on another computer. Your sign-in and account aren't in it, nor this computer's window, audio device and download folder. Importing restarts the app.
+settings-settings-file-desc-android = Save your preferences to a file, or bring them in from one, e.g. on another phone or the desktop app. Your sign-in and account aren't in it. Importing restarts the app.
 settings-export-settings = Export…
 settings-import-settings = Import…
 settings-export-settings-title = Export settings

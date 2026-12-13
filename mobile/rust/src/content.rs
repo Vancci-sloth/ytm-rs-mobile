@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::api::{Event, emit};
-use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, PlaylistChange, Req, Resp, SearchResults, SearchSection, UnlikeVersions, compact};
+use crate::backend::{ArtistPage, ArtistReleaseLoad, Backend, Collection, Explore, Library, PlaylistChange, Req, Resp, SearchResults, SearchSection, UnlikeVersions};
 use crate::find::{ListFind, Sort, sort_options};
 use crate::jam::Cmd;
 use crate::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, Start, Taken, Unliked};
@@ -26,7 +26,10 @@ use crate::ytm::{HomePage, MoodPage, Scope};
 
 mod downloads;
 mod edit;
+mod export;
 mod link;
+pub(crate) mod player_menu;
+mod playlists;
 mod queue;
 mod related;
 mod select;
@@ -113,37 +116,16 @@ enum Undo {
     Queue(crate::player::queue::Saved),
 }
 
-/// Which playlists the Add to playlist dialog ticks (`dialogs::Ticks`): the ones the songs
-/// were added to here, and for one song, the ones YouTube Music says have it.
-struct Ticks {
-    on: HashSet<String>,
-    known: Membership,
-}
+/// Which playlists the Add to playlist dialog ticks, and what its Done sent: the desktop's
+/// (`lists::Ticks`), so ticks stay local until Done, as there.
+use crate::lists::{Membership, Tick, Ticks};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Membership {
-    /// YouTube Music is being asked which playlists have the song.
-    Asking,
-    /// `on` is every playlist that has the song: an untick takes it out.
-    Known,
-    /// `on` is only the ones ticked here, which stay ticked.
-    AddOnly,
-}
-
-impl Ticks {
-    fn put_back(&mut self, id: &str) {
-        if self.known == Membership::Known {
-            self.on.insert(id.to_owned());
-        }
-    }
-
-    fn tick(&self, id: &str) -> &'static str {
-        match (self.on.contains(id), self.known) {
-            (true, Membership::Known) => "on",
-            (true, _) => "stays",
-            (false, Membership::Asking) => "unknown",
-            (false, _) => "off",
-        }
+/// A playlist row's box, for the app.
+fn tick_name(tick: Tick) -> &'static str {
+    match tick {
+        Tick::On => "on",
+        Tick::Off => "off",
+        Tick::Unknown => "unknown",
     }
 }
 
@@ -211,6 +193,8 @@ pub(crate) struct Content {
     /// Playlists kept at the top of Library › Playlists and Add to playlist, last pinned
     /// first (the desktop's `pinned`, kept in pinned.json).
     pinned: Vec<String>,
+    /// Add to playlist's Done and the playlists made here (`playlists.rs`).
+    mine: playlists::State,
     /// Upload music's batches so far, and how many are still going up (`uploads.rs`).
     upload_batch: u64,
     uploads_waiting: usize,
@@ -344,7 +328,7 @@ fn toast(text: impl Into<String>) {
 fn row(t: &Track) -> Value {
     let mut v = serde_json::to_value(t).unwrap_or(Value::Null);
     if let (Some(n), Some(o)) = (t.plays, v.as_object_mut()) {
-        o.insert("playsText".into(), json!(crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&compact(n)))));
+        o.insert("playsText".into(), json!(crate::tr!("status-plays", count = n, shown = crate::i18n::count(n))));
     }
     // Downloaded: the row's mark (`widgets::download_mark`).
     if crate::downloads::is_listed(t)
@@ -383,14 +367,10 @@ fn sort_of(key: &str) -> Sort {
     }
 }
 
-/// The share link for `target` (`actions::share_url`).
+/// The share link for `target`: on youtube.com with Settings › General › Sharing's
+/// switch on (`link::share_url`).
 fn share_url(target: &Target) -> String {
-    match target {
-        Target::Song(t) => format!("https://music.youtube.com/watch?v={}", t.id),
-        Target::Playlist(id) => format!("https://music.youtube.com/playlist?list={}", crate::ytm::list_id(id)),
-        Target::Album(id) => format!("https://music.youtube.com/browse/{id}"),
-        Target::Artist(id) => format!("https://music.youtube.com/channel/{id}"),
-    }
+    crate::link::share_url(target, crate::settings::youtube_links())
 }
 
 /// `tracks` are `c`'s songs, all of them in its order, and each row of it has its id.
@@ -417,6 +397,36 @@ pub(crate) fn lyric_menu(play: &Play, line: usize) -> Value {
 
 fn divider() -> Value {
     json!({ "divider": true })
+}
+
+/// Pin to Listen again, or Unpin from it (`card_menu_contents`, `song_actions`).
+fn speed_dial_item(target: &Value, pinned: bool) -> Value {
+    let (glyph, label) = if pinned { ("PIN_OFF", crate::tr!("widget-unpin-speed-dial")) } else { ("PIN", crate::tr!("widget-pin-speed-dial")) };
+    item(Some(glyph), label, json!({ "type": "SpeedDial", "target": target, "pin": !pinned }))
+}
+
+/// Where the Home sections hidden from their ⋮ menu are kept, under the desktop's key.
+const HIDDEN_HOME: &str = "hidden_home_sections";
+
+/// The Home sections hidden from their ⋮ menu, by their title as YouTube Music sends it
+/// (`App::hidden_home`); Settings › General › Hidden on Home shows them again.
+pub(crate) fn hidden_home() -> Vec<String> {
+    crate::settings::get(HIDDEN_HOME).and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+/// Keep `titles` as the hidden sections; Home reads again.
+pub(crate) fn set_hidden_home(titles: &[String]) {
+    crate::settings::put(HIDDEN_HOME, serde_json::to_string(titles).unwrap_or_default());
+    changed();
+}
+
+/// A description and Wikipedia's credit under it (`widgets::split_credit`): the text above
+/// the credit, and the credit's pieces, each `{text, url}` (a link when it has an address).
+fn description_json(d: Option<&str>) -> (Option<&str>, Value) {
+    let Some(d) = d.map(str::trim).filter(|d| !d.is_empty()) else { return (None, Value::Array(Vec::new())) };
+    let (body, credit) = crate::model::split_credit(d);
+    let credit = credit.iter().filter(|(words, _)| !words.is_empty()).map(|(words, url)| json!({ "text": words, "url": url })).collect();
+    (Some(body).filter(|b| !b.is_empty()), Value::Array(credit))
 }
 
 impl Content {
@@ -451,6 +461,7 @@ impl Content {
             suggest: suggest::State::default(),
             link: link::State::default(),
             pinned,
+            mine: playlists::State::default(),
             upload_batch: 0,
             uploads_waiting: 0,
             logged_in,
@@ -519,6 +530,11 @@ impl Content {
 
     /// Tell the app its page may have changed.
     fn changed(&mut self) {
+        // Done added to playlists that had some of the songs: their questions, one by one,
+        // once nothing else is open (`App::draw_dialog`).
+        if self.dialog.is_none() {
+            self.dialog = self.mine.done_adds.next_question();
+        }
         changed();
     }
 
@@ -611,18 +627,7 @@ impl Content {
     /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and out
     /// of YouTube Music's once the Undo is gone (`collections::untick`).
     fn untick(&mut self, id: String, track: &Track) {
-        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
-        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
-            Some(c) => {
-                let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
-                let taken = crate::lists::taken(c, &rows);
-                c.remove_rows(&rows);
-                taken
-            }
-            None => Vec::new(),
-        };
-        let taken = if taken.is_empty() { vec![Taken::song(track.clone())] } else { taken };
-        self.lists.edits.remove(&id, &items(&taken));
+        let taken = self.take_track_from_playlist(&id, track);
         self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id, rows: taken });
     }
 
@@ -664,16 +669,19 @@ impl Content {
 
     /// With `Duplicates::Ask`, YouTube Music adds none if it has some already, and the
     /// listener is asked (`collections::add_to_playlist`, issue #339).
-    fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: crate::ytm::Duplicates) {
+    /// `done`: Add to playlist's Done sent it, which told of it already.
+    fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: crate::ytm::Duplicates, done: bool) {
         self.lists.added(&playlist_id, tracks);
         // Kept downloaded: they're downloaded at once, as liked songs are.
         self.added_to_kept(&playlist_id, tracks);
-        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done: false });
+        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
     }
 
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of it
-    /// here again, and the listener chooses (`collections::already_in_playlist`).
-    fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>) {
+    /// here again, and the listener chooses (`collections::already_in_playlist`). `from_done`:
+    /// Add to playlist's Done sent it, maybe with adds to other playlists, whose questions
+    /// come one by one.
+    fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
         self.lists.add_failed(&playlist_id, &video_ids);
         // Which ones: one song is that song; of more, the ones a playlist kept whole here
@@ -695,6 +703,8 @@ impl Content {
         // being the question; for one, it's ticked, and that says it's there.
         match &self.dialog {
             None => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            // Done's question waits for the dialog open to close (`changed`).
+            _ if from_done => self.mine.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
             Some(Dialog::PickPlaylist { tracks: picked, .. })
                 if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
             {
@@ -777,7 +787,7 @@ impl Content {
                     .playlists_to_add_to(query)
                     .into_iter()
                     .filter_map(|c| match &c.target {
-                        Target::Playlist(id) => Some(json!({ "id": id, "title": c.title, "sub": c.subtitle, "thumbs": c.thumbs, "tick": ticks.tick(id) })),
+                        Target::Playlist(id) => Some(json!({ "id": id, "title": c.title, "sub": c.subtitle, "thumbs": c.thumbs, "tick": tick_name(ticks.tick(id)) })),
                         _ => None,
                     })
                     .collect();
@@ -814,7 +824,11 @@ impl Content {
             Undo::Queue(_) => return None,
             Undo::Unlike { send, .. } => *send,
             Undo::Removal { id, rows } => Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id },
-            Undo::Delete { id, .. } => Req::DeletePlaylist(id),
+            Undo::Delete { id, .. } => {
+                // Deleted for good: one made here isn't kept listed.
+                self.mine.made.retain(|(c, _)| !matches!(&c.target, Target::Playlist(p) if *p == id));
+                Req::DeletePlaylist(id)
+            }
         })
     }
 
@@ -995,8 +1009,10 @@ impl Content {
         self.link_reset();
         self.liked.clear();
         self.toast_after_unlike = None;
-        // A question about adding to the last account's playlist goes with it.
+        // A question about adding to the last account's playlist goes with it, and so do
+        // the picks Done sent (`dialogs::forget_account`).
         self.dialog = None;
+        self.mine = playlists::State::default();
         self.subscribing = None;
         self.subscribed.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
@@ -1051,6 +1067,8 @@ impl Content {
         }
         // A playlist waiting to be deleted is left out, though the load still lists it
         // (`deleting_soon`).
+        // One made here that it doesn't list yet stays in (`collections::keep_made`).
+        crate::lists::keep_made(&mut l.playlists, &mut self.mine.made);
         if let Some(Undo::Delete { id, .. }) = &self.undo {
             l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if p == id));
         }
@@ -1093,6 +1111,8 @@ impl Content {
         if !matches!(self.page, Page::Search(_)) {
             crate::transfer_view::left_search();
         }
+        // A page still looked up from a link isn't the newest place to go any more.
+        self.link_page_left();
         let req = match &self.page.clone() {
             Page::Home if !self.home_loading => {
                 self.home_loading = true;
@@ -1238,16 +1258,15 @@ impl Content {
         START.get_or_init(Instant::now).elapsed().as_secs_f64()
     }
 
-    /// The ratings the app shows (`ratings::row`, `player_button`): of the songs in `rows`,
-    /// now on show, and of the song heard, with Settings › Song ratings' switches. Liked
-    /// songs are known to be liked; an unlike waiting on its Undo shows as none.
     /// What's heard, as the player bar's heart likes it: a song version standing in for
     /// the music video. `{track, liked, disliked}`, none before a song.
     fn heard(&self, play: &Play) -> Option<Value> {
         use crate::ytm::SongRating;
         let pending = self.pending_unlikes();
         let heard = play.with(|p| p.playing_as().or_else(|| p.current()).cloned())?;
-        let liked = play.with(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id)));
+        // Its own rating once read, over Liked Music, which may not have loaded yet or
+        // lists another version of it (`heard_liked`, #933).
+        let liked = play.with(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.song_ratings.is_liked(&t.id, &self.liked)));
         let disliked = self.song_ratings.get(&heard.id) == Some(SongRating::Dislike);
         Some(json!({ "track": heard, "liked": liked && !pending.contains(&heard.id), "disliked": disliked }))
     }
@@ -1257,6 +1276,9 @@ impl Content {
         json!({ "signedIn": self.logged_in, "heard": self.heard(play) })
     }
 
+    /// The ratings the app shows (`ratings::row`, `player_button`): of the songs in `rows`,
+    /// now on show, and of the song heard, with Settings › Song ratings' switches. Liked
+    /// songs are known to be liked; an unlike waiting on its Undo shows as none.
     pub(crate) fn ratings_view(&mut self, rows: Vec<String>, play: &Play) -> Value {
         use crate::ytm::SongRating;
         self.rows_shown = rows;
@@ -1267,7 +1289,7 @@ impl Content {
             _ => "none",
         };
         let pending = self.pending_unlikes().to_vec();
-        let rating = |id: &str| if pending.iter().any(|p| p == id) { Some(SongRating::Indifferent) } else { self.song_ratings.get(id).or(self.liked.contains(id).then_some(SongRating::Like)) };
+        let rating = |id: &str| if pending.iter().any(|p| p == id) { Some(SongRating::Indifferent) } else { self.song_ratings.shown(id, &self.liked).or(self.liked.contains(id).then_some(SongRating::Like)) };
         let rows: serde_json::Map<String, Value> = self.rows_shown.iter().map(|id| (id.clone(), json!(name(rating(id))))).collect();
         let heard = self.heard(play);
         json!({
@@ -1291,26 +1313,34 @@ impl Content {
         }
         self.ratings_wake = None;
         let enabled = self.logged_in && (crate::settings::flag("ratings_list_icons", true) || crate::settings::flag("ratings_dim_disliked", true));
-        let player = self.logged_in && crate::settings::flag("ratings_player_button", true);
-        let (playing, generation) = play.with(|p| (p.playing_id().filter(|id| player && !id.is_empty()).map(str::to_owned), p.generation));
+        let button = crate::settings::flag("ratings_player_button", true);
+        // The song playing and, while another stands in for it, the one listed: their hearts
+        // are read when Liked Music can't tell them, as after resuming before it loads (#933).
+        let logged_in = self.logged_in;
+        let (playing, listed, generation) = play.with(|p| {
+            let playing = p.playing_id().filter(|id| logged_in && !id.is_empty()).map(str::to_owned);
+            let listed = p.current_id().filter(|id| logged_in && !id.is_empty() && Some(*id) != playing.as_deref()).map(str::to_owned);
+            (playing, listed, p.generation)
+        });
         let changed = playing.as_ref().map(|id| (id.as_str(), generation)) != self.song_ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
         if changed {
-            self.song_ratings.playing = playing.map(|id| (id, generation));
-            if let Some((id, _)) = &self.song_ratings.playing
-                && !matches!(self.song_ratings.entries.get(id), Some(crate::song_ratings::Entry::Confirmed(_)))
-            {
-                self.song_ratings.entries.remove(id);
+            self.song_ratings.playing = playing.clone().map(|id| (id, generation));
+            for id in [&playing, &listed].into_iter().flatten() {
+                if !matches!(self.song_ratings.entries.get(id), Some(crate::song_ratings::Entry::Confirmed(_))) {
+                    self.song_ratings.entries.remove(id);
+                }
             }
         }
         let mut wanted = Vec::new();
-        if let Some((id, _)) = &self.song_ratings.playing {
-            wanted.push(id.clone());
-        }
+        let liked_whole = self.lists.get(LIKED_MUSIC).is_some_and(|o| o.complete);
+        let playing = self.song_ratings.playing.as_ref().map(|(id, _)| id.as_str());
+        let always = crate::song_ratings::player_reads(&mut wanted, playing, listed.as_deref(), button, &self.liked, liked_whole);
         if enabled {
             wanted.extend(self.rows_shown.iter().cloned());
         }
-        let first_playing = self.song_ratings.playing.is_some();
-        let fetch: Vec<String> = wanted.iter().enumerate().filter(|(i, id)| (*i == 0 && first_playing) || !self.liked.contains(*id)).map(|(_, id)| id.clone()).collect();
+        // A liked song can't also be disliked: its rating is known without asking, which
+        // spares a request for every row of Liked Music.
+        let fetch: Vec<String> = wanted.iter().enumerate().filter(|(i, id)| *i < always || !self.liked.contains(*id)).map(|(_, id)| id.clone()).collect();
         let now = self.clock();
         if let Some(after) = self.song_ratings.sync(&self.backend, now, &fetch) {
             self.ratings_wake = Some(Instant::now() + Duration::from_secs_f64(after.max(0.0)));
@@ -1563,6 +1593,12 @@ impl Content {
                 return;
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, play),
+            // A music video an unlike of both versions left as it was: as it was read.
+            Resp::RatingRead { video_id, rating } => {
+                self.song_ratings.read_back(&video_id, rating);
+                emit(Event::Player { json: json!({ "type": "Ratings" }).to_string() });
+                return;
+            }
             Resp::SongRating { video_id, round, rating } => {
                 self.song_ratings.finish(video_id, round, rating, self.clock());
                 // Only the ratings changed, and a page's rows ask for hundreds: the app reads
@@ -1643,6 +1679,8 @@ impl Content {
                         });
                     }
                 } else {
+                    // Read again: what it shows may have been the dislike asked for.
+                    self.song_ratings.invalidate(&video_id);
                     self.lists.edits.confirm_likes(&[], id);
                     self.request_liked(true);
                     self.toast(crate::tr!("status-dislike-failed"));
@@ -1660,6 +1698,8 @@ impl Content {
                         self.request_liked(true);
                     }
                 } else {
+                    // Read again: what it shows may have been the change asked for.
+                    self.song_ratings.invalidate(&video_id);
                     if !was_disliked {
                         self.lists.edits.confirm_likes(&[], std::slice::from_ref(&video_id));
                         self.request_liked(true);
@@ -1698,29 +1738,40 @@ impl Content {
                 });
             }
             Resp::PlaylistsWith { video_id, ids } => {
+                // As edited here lately, which YouTube Music's answer may be from before
+                // (`lists::correct_playlists_with`); one coming out on its Undo is out.
+                let ids = ids.map(|mut ids| {
+                    self.lists.correct_playlists_with(&video_id, &mut ids);
+                    ids.retain(|id| !self.removal_pending(id, &video_id));
+                    ids
+                });
                 if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
                     && matches!(&tracks[..], [t] if t.id == video_id)
-                    && ticks.known == Membership::Asking
                 {
-                    match ids {
-                        Some(ids) => {
-                            ticks.on.extend(ids);
-                            ticks.known = Membership::Known;
-                        }
-                        None => ticks.known = Membership::AddOnly,
-                    }
+                    ticks.answered(ids);
                 }
             }
-            Resp::AddedToPlaylist { id, video_ids, error: None, .. } => {
+            Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                self.playlist_changed(id, PlaylistChange::Added);
+                if done && self.mine.done_adds.answered(&id, &video_ids) {
+                    // Done's toast told of it already: what `playlist_changed` does but that.
+                    self.backend.request(Req::Library);
+                    if self.lists.known(&id) {
+                        self.load_list(&id, false, true);
+                    }
+                } else {
+                    self.playlist_changed(id, PlaylistChange::Added);
+                }
             }
-            Resp::AddedToPlaylist { id, video_ids, error: Some(e), .. } => {
+            Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                if done {
+                    self.mine.done_adds.answered(&id, &video_ids);
+                }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))
                 {
-                    ticks.on.remove(&id);
+                    ticks.take_out(&id);
                 }
                 // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
@@ -1729,9 +1780,13 @@ impl Content {
                 }
                 self.on_error(e, None, false);
             }
-            // YouTube Music added none, as it has them: out here again. One song is ticked
-            // in the dialog, and that says it's there; several can't be picked on a phone yet.
-            Resp::AlreadyInPlaylist { id, tracks, .. } => self.already_in_playlist(id, tracks),
+            // YouTube Music added none, as it has them: out here again, and the listener
+            // chooses; Done's adds ask one after another.
+            Resp::AlreadyInPlaylist { id, tracks, done } => {
+                let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                let from_done = done && self.mine.done_adds.answered(&id, &video_ids);
+                self.already_in_playlist(id, tracks, from_done);
+            }
             Resp::RemoveFailed { id, video_ids, error } => {
                 // Its songs are still there: they come back with a reload, and the song's
                 // tick in the Add to playlist dialog with them.
@@ -1752,7 +1807,10 @@ impl Content {
                 }
                 self.toast(error);
             }
-            Resp::PlaylistCreated { id, songs } => {
+            Resp::PlaylistCreated { id, title, songs } => {
+                // In Library and Add to playlist at once: the library asked for below can
+                // come back without it.
+                self.playlist_made(&id, title);
                 self.backend.request(Req::Library);
                 self.toast(match songs {
                     0 => crate::tr!("status-playlist-created").to_owned(),
@@ -1773,11 +1831,11 @@ impl Content {
                 }
             }
             Resp::UploadDeleted(t) => {
-                self.uploads = Some(t);
+                self.set_uploads(t);
                 self.toast(crate::tr!("status-upload-deleted"));
             }
             Resp::Uploads(t) => {
-                self.uploads = Some(t);
+                self.set_uploads(t);
                 if self.page == Page::Library(LibTab::Uploads) {
                     self.loading = false;
                 }
@@ -1787,6 +1845,7 @@ impl Content {
                 self.on_downloaded(&title);
             }
             Resp::Deleted { id, title, path } => self.on_deleted(&id, &title, path.is_some()),
+            Resp::KeptDeleted(ids) => self.on_kept_deleted(&ids),
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, count, kept } => self.confirm_download(target, title, tracks, count, kept),
@@ -1813,6 +1872,14 @@ impl Content {
                 self.online_wait = wait;
             }
             Resp::Reachable(_) => {}
+            Resp::SpeedDialChanged { pinned } => {
+                self.toast(if pinned { crate::tr!("status-speed-dial-pinned") } else { crate::tr!("status-speed-dial-unpinned") });
+                // The shelf is YouTube Music's to fill: asked for again, so a pinned item shows
+                // where it now belongs, and one unpinned that isn't played anymore goes.
+                if self.page == Page::Home && !self.home_mood {
+                    self.request_home(None);
+                }
+            }
             other => {
                 *r = Some(other);
                 return;
@@ -2071,7 +2138,14 @@ impl Content {
         if self.edit_act(str_of(&v, "type")?, &v, &mut out)? {
             return Ok(out);
         }
+        if self.export_act(str_of(&v, "type")?, &v)? {
+            return Ok(out);
+        }
         if self.select_act(str_of(&v, "type")?, &v, play, &mut out)? {
+            return Ok(out);
+        }
+        if self.queue_pick_act(str_of(&v, "type")?, &v, play)? || self.playlists_act(str_of(&v, "type")?, &v, play)? {
+            self.changed();
             return Ok(out);
         }
         if play.jam_guest()
@@ -2099,17 +2173,21 @@ impl Content {
                 let tracks: Vec<Track> = of(&v, "tracks")?;
                 let i = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let current = play.with(|p| p.current_id().map(str::to_owned));
-                if tracks.get(i).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && play.with(|p| p.resume_at.is_none()) {
+                // Unless it's tapped in another list than the queue's: then it plays again
+                // from there, and the queue is that list (`actions::click_replays`).
+                if tracks.get(i).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && play.with(|p| p.resume_at.is_none()) && !self.tap_replays(play) {
                     play.with(|p| p.toggle());
                 } else if tracks.get(i).is_some_and(|t| !hidden(t)) {
                     let source = self.page_source();
                     if kind == "PlayFound" {
                         play.set_source(source);
+                        play.set_list(self.page_queue_list());
                         play.with(|p| p.play_list(tracks, i));
                     } else {
                         let fill = self.page_fill(&tracks);
                         let entries = self.listed(source.as_ref(), tracks);
                         play.set_source(source);
+                        play.set_list(self.page_queue_list());
                         play.with(|p| p.play_list_filling(entries, i, fill));
                     }
                 }
@@ -2121,6 +2199,7 @@ impl Content {
                     let fill = self.page_fill(&tracks);
                     let entries = self.listed(source.as_ref(), tracks);
                     play.set_source(source);
+                    play.set_list(self.page_queue_list());
                     play.with(|p| p.play_shuffled(entries, fill));
                 }
             }
@@ -2248,6 +2327,8 @@ impl Content {
                     }
                 }
             }
+            // Now playing's ⋮: Search lyrics… or Reset to automatic lyrics (`play::lyrics`).
+            "Lyrics" => play.lyrics_act(v.get("cmd").unwrap_or(&Value::Null))?,
             // A lyric line's menu (`karaoke::copy_menu`).
             kind @ ("CopyLyricLine" | "CopyLyrics") => {
                 let line = (kind == "CopyLyricLine").then(|| v.get("line").and_then(Value::as_u64).unwrap_or(0) as usize);
@@ -2281,34 +2362,14 @@ impl Content {
                     }
                     _ => Membership::AddOnly,
                 };
-                self.dialog = Some(Dialog::PickPlaylist { tracks, ticks: Ticks { on: HashSet::new(), known } });
+                self.dialog = Some(Dialog::PickPlaylist { tracks, ticks: Ticks::new(known) });
             }
-            // A playlist's row in Add to playlist: ticked, the songs go in; unticked (where
-            // it says which have the song), it comes out.
+            // A playlist's row in Add to playlist: ticked or unticked here, and Done applies
+            // what changed (`PickPlaylistDone`); closed otherwise, nothing does.
             "PickPlaylist" => {
-                let id = str_of(&v, "id")?.to_owned();
-                let Some(Dialog::PickPlaylist { tracks, ticks }) = &self.dialog else { return Ok(out) };
-                let tracks = tracks.clone();
-                match ticks.tick(&id) {
-                    "off" | "unknown" => {
-                        // Ticked again while its untick can be undone: that's the Undo.
-                        let pending = tracks.len() == 1 && matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if *p == id && rows.iter().any(|r| r.track.id == tracks[0].id));
-                        if pending {
-                            self.undo(play);
-                        } else {
-                            self.add_to_playlist(id.clone(), &tracks, crate::ytm::Duplicates::Ask);
-                        }
-                        if let Some(Dialog::PickPlaylist { ticks, .. }) = &mut self.dialog {
-                            ticks.on.insert(id);
-                        }
-                    }
-                    "on" => {
-                        if let Some(Dialog::PickPlaylist { ticks, .. }) = &mut self.dialog {
-                            ticks.on.remove(&id);
-                        }
-                        self.untick(id, &tracks[0]);
-                    }
-                    _ => {}
+                let id = str_of(&v, "id")?;
+                if let Some(Dialog::PickPlaylist { ticks, .. }) = &mut self.dialog {
+                    ticks.toggle(id);
                 }
             }
             "NewPlaylist" => {
@@ -2367,7 +2428,7 @@ impl Content {
             "AddDuplicates" => {
                 if let Some(Dialog::ConfirmAddDuplicates { playlist_id, tracks, .. }) = self.dialog.take() {
                     let how = if v.get("add").and_then(Value::as_bool).unwrap_or(false) { crate::ytm::Duplicates::Add } else { crate::ytm::Duplicates::Skip };
-                    self.add_to_playlist(playlist_id, &tracks, how);
+                    self.add_to_playlist(playlist_id, &tracks, how, false);
                 }
             }
             "DeleteUpload" => {
@@ -2564,6 +2625,11 @@ impl Content {
                 let section = match v.get("section").and_then(Value::as_str) {
                     Some("Songs") => Some(SearchSection::Songs),
                     Some("Videos") => Some(SearchSection::Videos),
+                    // Every artist, album or playlist found, where the shelf shows the few
+                    // YouTube Music's own answer ranked.
+                    Some("Artists") => Some(SearchSection::Artists),
+                    Some("Albums") => Some(SearchSection::Albums),
+                    Some("Playlists") => Some(SearchSection::Playlists),
                     _ => None,
                 };
                 self.search_all = match (&self.page, section) {
@@ -2613,6 +2679,23 @@ impl Content {
                     self.backend.request(Req::ArtistReleases { id: a.id.clone(), asked: a.asked, shelf: i, source });
                 }
             }
+            // A Home section's ⋮ › Hide this section (`shelf_header_menu`).
+            "HideHomeSection" => {
+                let title = str_of(&v, "title")?.to_owned();
+                let mut hidden = hidden_home();
+                if !hidden.contains(&title) {
+                    hidden.push(title);
+                    set_hidden_home(&hidden);
+                }
+            }
+            // Pin to Listen again, or unpin, by the toggle its card carried (`Action::SpeedDial`).
+            "SpeedDial" => {
+                let target: Target = of(&v, "target")?;
+                let pin = v.get("pin").and_then(Value::as_bool).unwrap_or(true);
+                self.backend.request(Req::SpeedDial { target, pin });
+            }
+            // An album row's artist credited without a profile: looked up from its song.
+            "SongArtist" => self.open_song_artist(str_of(&v, "video")?, str_of(&v, "name")?),
             "Refresh" => self.refresh(),
             "Find" => {
                 let page = self.page.clone();
@@ -2650,6 +2733,11 @@ impl Content {
         }
         if let Some(saved) = crate::ytm::in_library(&t.id) {
             items.push(item(Some("LIBRARY"), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, json!({ "type": "SaveToLibrary", "target": target, "save": !saved })));
+        }
+        // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: it
+        // follows the song wherever it's listed, as Save to library does.
+        if let Some(pinned) = crate::ytm::speed_dial_song(&t.id) {
+            items.push(speed_dial_item(&target, pinned));
         }
         items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
         items.extend(self.download_items(t));
@@ -2716,6 +2804,11 @@ impl Content {
             let pinned = self.pinned.contains(id);
             let (glyph, label) = if pinned { ("PIN_OFF", crate::tr!("widget-unpin-playlist")) } else { ("PIN", crate::tr!("widget-pin-playlist")) };
             items.push(item(Some(glyph), label, json!({ "type": "Pin", "id": id, "on": !pinned })));
+            // The phone's sidebar is Library › Playlists: hidden from it, or shown there again.
+            items.extend(self.hide_item(id));
+        } else if let Some(pinned) = crate::ytm::speed_dial(&card.target) {
+            // Only an item whose Listen again card, signed in, carried the pin toggle.
+            items.push(speed_dial_item(&target, pinned));
         }
         items.push(divider());
         items.push(item(None, crate::tr!("ui-copy-link"), json!({ "type": "Share", "target": target })));
@@ -2809,8 +2902,16 @@ impl Content {
                         let order = self.find.cards(page, &list);
                         let order = if *tab == LibTab::Playlists { crate::lists::pinned_first(&self.pinned, &list, order) } else { order };
                         let (sort, label, options) = self.sort_of(page, false);
+                        // A part that didn't load is empty only for now, so it gets no message.
+                        let failed = match tab {
+                            LibTab::Albums => l.albums_failed,
+                            LibTab::Artists => l.artists_failed,
+                            _ => false,
+                        };
                         json!({
                             "cards": order.iter().map(|&i| &list[i]).collect::<Vec<_>>(),
+                            // Albums, Artists and Podcasts say "Nothing here yet" when empty.
+                            "empty": *tab != LibTab::Playlists && list.is_empty() && !failed,
                             "newPlaylist": *tab == LibTab::Playlists,
                             "downloads": downloads,
                             "sort": json!({
@@ -2830,6 +2931,7 @@ impl Content {
         if let Some(o) = body.as_object_mut() {
             o.insert("select".into(), self.select_view(page));
         }
+        self.playlists_view(page, &mut body, play);
         json!({ "state": state, "data": body, "revision": REVISION.load(Ordering::Relaxed) })
     }
 
@@ -2855,8 +2957,20 @@ impl Content {
     /// still grow. `home`: the titles are Home's own.
     fn shelves(&self, shelves: &[Shelf], picks: Option<usize>, home: bool, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Vec<Value> {
         let mut out = Vec::new();
+        // Home's sections hidden from their ⋮ menu stay out (`pages::home`).
+        let hidden = if home { hidden_home() } else { Vec::new() };
         for (i, s) in shelves.iter().enumerate() {
+            if hidden.contains(&s.title) {
+                continue;
+            }
             let title = if home { shelf_title(&s.title) } else { browse_label(&s.title) };
+            // A Home section's ⋮: Hide this section (`widgets::shelf_header_menu`).
+            let menu = home.then(|| {
+                json!({
+                    "label": crate::tr!("home-section-options", title = title),
+                    "items": [item(Some("X"), crate::tr!("home-hide-section"), json!({ "type": "HideHomeSection", "title": s.title }))],
+                })
+            });
             match &s.kind {
                 ShelfKind::Cards(list) => {
                     let list = cards(list);
@@ -2876,7 +2990,15 @@ impl Content {
                             .collect(),
                         _ => Default::default(),
                     };
-                    out.push(json!({ "key": format!("{i}-{}", s.title), "title": title, "strapline": strap, "strapThumb": thumb, "cards": list, "look": s.look, "more": s.more, "songs": songs }));
+                    // Home's Speed dial (Listen again): its cards two to a column where they
+                    // come as a carousel, and History at its heading (`speed_dial_shelf`).
+                    let dial = home && s.speed_dial;
+                    out.push(json!({
+                        "key": format!("{i}-{}", s.title), "title": title, "strapline": strap, "strapThumb": thumb, "cards": list, "look": s.look, "more": s.more, "songs": songs,
+                        "speedDial": dial,
+                        "history": dial.then(|| crate::tr!("nav-history")),
+                        "menu": menu,
+                    }));
                 }
                 ShelfKind::Songs { tracks, rows: n } => {
                     out.push(json!({
@@ -2887,6 +3009,7 @@ impl Content {
                         "rows": n,
                         "morePicks": picks == Some(i),
                         "more": s.more,
+                        "menu": menu,
                     }));
                 }
             }
@@ -2970,6 +3093,14 @@ impl Content {
                     }
                     if by_album_artists(t) {
                         o.insert("albumArtists".into(), json!(true));
+                    } else if c.is_album {
+                        // Its artists credited without a profile are looked up from the song
+                        // (the music video it stood for, if it was swapped): each by its place
+                        // among the artists, unless another of them has its name.
+                        let lookup: Vec<usize> = (0..t.artists.len()).filter(|&a| t.artists[a].id.is_none() && !t.artists[a].name.trim().is_empty() && !crate::model::has_namesake(&t.artists, a)).collect();
+                        if !lookup.is_empty() {
+                            o.insert("credit".into(), json!({ "video": c.artist_credit_video(i, &t.id), "at": lookup }));
+                        }
                     }
                 }
                 v
@@ -2979,6 +3110,7 @@ impl Content {
         let download = self.download_pill(id, &target, &c.title, &c.tracks, o.complete);
         let keep = self.keep_item(id, c.is_album);
         let own = self.logged_in && !c.is_album && !matches!(id, "LM" | "SE") && c.owned;
+        let (description, credit) = description_json(c.description.as_deref());
         json!({
             "id": c.id,
             "isAlbum": c.is_album,
@@ -2987,6 +3119,8 @@ impl Content {
             "keep": keep,
             // Your own playlist: it can be deleted (mixes and others' playlists can't).
             "own": own,
+            // More › Export: a playlist's songs as a file, not an album's or a show's (`pages.rs`).
+            "export": !c.is_album && !c.is_show(),
             // Its rows can be dragged into another order: not while found in or sorted.
             "movable": own && !self.find.searching(page) && !self.find.reordered(page),
             "kind": kind.to_uppercase(),
@@ -2994,7 +3128,9 @@ impl Content {
             "byline": c.byline(),
             "artists": c.artists,
             "stats": stats,
-            "description": c.description.as_deref().filter(|d| !d.trim().is_empty()),
+            // Wikipedia's credit is a line of its own under it, with its links.
+            "description": description,
+            "credit": credit,
             "thumbs": c.thumbs,
             "mix": c.mix,
             "tracks": tracks,
@@ -3013,6 +3149,8 @@ impl Content {
                 "label": sort_label,
                 "options": options.iter().map(|(s, name)| json!({ "key": sort_key(*s), "label": name, "on": *s == sort })).collect::<Vec<_>>(),
             }),
+            // Kept in sync with a Spotify playlist: said by its title, with its sync menu.
+            "synced": crate::transfer_view::synced_tag(id, c.owned && !c.is_album, &self.backend),
         })
     }
 }
@@ -3097,10 +3235,19 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
         SearchSection::Playlists => "Playlists",
     };
     if let Some(sec) = all {
+        // Every artist, album or playlist found, in a grid (`search_all_cards`).
+        let found = match sec {
+            SearchSection::Artists => Some((crate::tr!("nav-artists"), &s.all_artists)),
+            SearchSection::Albums => Some((crate::tr!("nav-albums"), &s.all_albums)),
+            SearchSection::Playlists => Some((crate::tr!("nav-playlists"), &s.all_playlists)),
+            SearchSection::Songs | SearchSection::Videos => None,
+        };
+        if let Some((title, found)) = found {
+            return json!({ "all": section(sec), "title": title, "cards": cards(found) });
+        }
         let (list, more, loading) = match sec {
             SearchSection::Songs => (&tracks, s.tracks_more.is_some(), s.tracks_more_loading),
             SearchSection::Videos => (&videos, s.videos_more.is_some(), s.videos_more_loading),
-            // Show all here is only for songs and videos.
             SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => (&tracks, false, false),
         };
         return json!({
@@ -3112,9 +3259,14 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
         });
     }
     let empty = tracks.is_empty() && videos.is_empty() && s.albums.is_empty() && s.artists.is_empty() && s.playlists.is_empty() && s.community.is_empty() && s.podcasts.is_empty() && s.episodes.is_empty() && s.tracks_more.is_none() && (hide_videos || s.videos_more.is_none());
-    // The top result: YouTube Music's own when it answered with one; else the first artist
-    // when the query is their name, else the first song.
-    let top = match s.top.clone().or_else(|| s.artists.first().filter(|a| a.title.to_lowercase() == s.query.trim().to_lowercase()).cloned()) {
+    // The top result: YouTube Music's own when it answered with one, unless it's a song or
+    // video that's hidden here; else (your library, your uploads) the first artist when the
+    // query is their name, else the first song.
+    let own_top = s.top.as_ref().filter(|c| match &c.target {
+        Target::Song(t) => shows(t) && !(hide_videos && t.video),
+        _ => true,
+    });
+    let top = match own_top.cloned().or_else(|| s.artists.first().filter(|a| a.title.to_lowercase() == s.query.trim().to_lowercase()).cloned()) {
         Some(a) => Some(a),
         None => tracks.first().map(|t| Card {
             title: t.title.clone(),
@@ -3134,11 +3286,22 @@ fn search_view(s: &SearchResults, all: Option<SearchSection>, shows: &dyn Fn(&Tr
             Scope::Uploads => crate::tr!("nav-no-upload-results"),
         },
         "top": top,
+        // The spelling YouTube Music's answer went by, as it says so: "Did you mean" searches
+        // for what it offers when tapped.
+        "spelling": match &s.spelling {
+            Some(crate::ytm::Spelling::ShowingFor(words)) => json!({ "text": crate::tr!("nav-showing-results-for", query = words.as_str()), "query": null }),
+            Some(crate::ytm::Spelling::DidYouMean(words)) => json!({ "text": crate::tr!("nav-did-you-mean", query = words.as_str()), "query": words }),
+            None => Value::Null,
+        },
         "songs": rows(tracks.iter().take(4).copied()),
         "allSongs": rows(tracks.iter().copied()),
         "songsShowAll": tracks.len() <= 4 && s.tracks_more.is_some(),
         "artists": cards(&s.artists),
         "albums": cards(&s.albums),
+        // The shelves YouTube Music's own answer ranked open every one found from Show all.
+        "artistsAll": !s.artists.is_empty() && !s.all_artists.is_empty(),
+        "albumsAll": !s.albums.is_empty() && !s.all_albums.is_empty(),
+        "playlistsAll": !s.playlists.is_empty() && !s.all_playlists.is_empty(),
         "videos": rows(videos.iter().take(10).copied()),
         "videosShowAll": !hide_videos && (videos.len() > 10 || s.videos_more.is_some()),
         "moreSongs": rows(tracks.iter().skip(4).copied()),
@@ -3165,11 +3328,17 @@ fn artist_view(a: &ArtistPage, subscribing: bool, shows: &dyn Fn(&Track) -> bool
     let library = cards(&a.library);
     let library_songs: Vec<&Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t) } else { None }).collect();
     let banner = a.banner.iter().max_by_key(|t| t.width);
+    let subscribers = a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s)));
+    // Its subscribers and monthly audience, as the language shortens them: "7,2 M de
+    // suscriptores • 68,5 M de oyentes mensuales" (`pages::artist`).
+    let numbers: Vec<String> = [subscribers.clone(), a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m)))].into_iter().flatten().collect();
+    let (description, credit) = description_json(a.description.as_deref());
     json!({
         "id": a.id,
         "name": a.name,
         "banner": banner,
-        "subscribers": a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s)))),
+        "subscribers": subscribers,
+        "numbers": (!numbers.is_empty()).then(|| numbers.join(" • ")),
         "subscribed": a.subscribed,
         "subscribing": subscribing,
         "channel": a.channel_id,
@@ -3194,7 +3363,9 @@ fn artist_view(a: &ArtistPage, subscribing: bool, shows: &dyn Fn(&Track) -> bool
         "librarySongs": rows(library_songs.iter().copied()),
         "playlists": cards(&a.playlists),
         "similar": cards(&a.similar),
-        "description": a.description.as_deref().map(str::trim).filter(|d| !d.is_empty()),
+        // Wikipedia's credit is a line of its own under it, with its links.
+        "description": description,
+        "credit": credit,
     })
 }
 

@@ -47,6 +47,8 @@ transfer-sp-dc-desc = Paste the sp_dc cookie from open.spotify.com in your brows
 transfer-paste-sp-dc = Paste sp_dc cookie
 transfer-sp-dc-instructions = Open open.spotify.com in your browser and open the developer tools (F12, or ⌥⌘I on a Mac). Under Application (Storage in Firefox) › Cookies, copy the sp_dc value.
 transfer-sp-dc-hint = sp_dc cookie value
+# The phone's browsers have no developer tools: the cookie is copied on a computer.
+transfer-sp-dc-instructions-android = On a computer, open open.spotify.com in your browser and open the developer tools (F12, or ⌥⌘I on a Mac). Under Application (Storage in Firefox) › Cookies, copy the sp_dc value, send it to this phone and paste it here.
 transfer-dest-liked = Add to your Liked Music
 transfer-dest-liked-desc = Likes each song on YouTube Music, in Spotify's order. Songs you already like stay as they are.
 transfer-dest-new = Make a new playlist
@@ -220,6 +222,8 @@ sync-notice = { $count ->
 }
 sync-auto = Check synced playlists
 sync-auto-desc = Looks for new songs on Spotify while the app is open.
+# Android stops an app it isn't showing or playing from: checks wait for the next time it is.
+sync-auto-desc-android = Looks for new songs on Spotify while the app is open or playing. Closed, it checks the next time you open it.
 sync-auto-off = Off
 sync-auto-start = When the app starts
 sync-auto-hours = Every 6 hours

@@ -275,17 +275,10 @@ impl App {
                 self.seek_to(Duration::from_secs_f32(secs.max(0.0)));
                 self.lyric_view.resume();
             }
-            Action::LoopStart(_) | Action::LoopEnd(_) | Action::LoopClear => {
-                match a {
-                    Action::LoopStart(secs) => self.loop_start_at(secs),
-                    Action::LoopEnd(secs) => self.loop_end_at(secs),
-                    _ => self.ab_loop = None,
-                }
-                // A next song staged to follow on doesn't while it loops, and one held off
-                // near the end is due once it doesn't: staged again (or not) from here.
-                self.clear_staged();
-                self.audio.send(crate::audio::AudioCmd::ClearNext);
-            }
+            // A-B repeat: the player's, which stages the next song again for it.
+            Action::LoopStart(secs) => self.with_player(|p| p.loop_start_at(secs)),
+            Action::LoopEnd(secs) => self.with_player(|p| p.loop_end_at(secs)),
+            Action::LoopClear => self.with_player(crate::player::Player::loop_clear),
             Action::Like(t, false) => self.request_unlike(Unlike::Track(t)),
             Action::Like(t, true) => {
                 if !self.logged_in {
@@ -337,7 +330,7 @@ impl App {
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
             Action::Share(target) => {
-                self.share_pending = Some(share_url(&target, self.youtube_links));
+                self.share_pending = Some(crate::link::share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));
             }
             Action::Pin(id, on) => {
@@ -577,7 +570,7 @@ impl App {
     }
 
     fn open_link(&mut self, link: Link, queue: bool) {
-        let Some(link) = ask_song_artist(self.link_pending.as_ref(), link, &mut self.link_asks) else { return };
+        let Some(link) = crate::link::ask_song_artist(self.link_pending.as_ref(), link, &mut self.link_asks) else { return };
         let known = self.link_preview.take().filter(|(l, _)| *l == link).and_then(|(_, song)| song.ok());
         if crate::link::parse(&self.search_text).is_some() {
             self.reset_search();
@@ -906,24 +899,6 @@ pub(super) fn shareable(target: &Target) -> bool {
     !matches!(target, Target::Album(id) | Target::Artist(id) if crate::ytm::uploaded(id))
 }
 
-fn share_url(target: &Target, plain: bool) -> String {
-    let host = if plain { "www.youtube.com" } else { "music.youtube.com" };
-    match target {
-        Target::Song(t) => format!("https://{host}/watch?v={}", t.id),
-        Target::Playlist(id) => format!("https://{host}/playlist?list={}", crate::ytm::list_id(id)),
-        Target::Album(id) => {
-            // An album's own page only exists on YouTube Music, but its playlist is the same
-            // on youtube.com: a plain link uses it when a card or page has named it.
-            let list = if plain { crate::ytm::album_playlist_id(id) } else { None };
-            match list {
-                Some(list) => format!("https://www.youtube.com/playlist?list={list}"),
-                None => format!("https://music.youtube.com/browse/{id}"),
-            }
-        }
-        Target::Artist(id) => format!("https://{host}/channel/{id}"),
-    }
-}
-
 /// Subscribing and unsubscribing from artist pages: one at a time, and what each settled,
 /// so an artist page asked for before a change can't undo it.
 #[derive(Default)]
@@ -1023,79 +998,9 @@ mod subscription_tests {
     }
 }
 
-/// `link`, a click on an unlinked artist credit numbered as a new ask: an answer to an
-/// earlier click on it (before going elsewhere and back) then isn't this one's. `None`:
-/// that credit is being looked up already. Other links as they are.
-fn ask_song_artist(pending: Option<&Link>, link: Link, asks: &mut u64) -> Option<Link> {
-    let Link::SongArtist { video_id, name, .. } = link else { return Some(link) };
-    if let Some(Link::SongArtist { video_id: v, name: n, .. }) = pending
-        && (v, n) == (&video_id, &name)
-    {
-        return None;
-    }
-    *asks += 1;
-    Some(Link::SongArtist { video_id, name, ask: *asks })
-}
-
-#[cfg(test)]
-mod song_artist_ask_tests {
-    use super::*;
-
-    /// Gone elsewhere and back, a second click on the same credit isn't answered by the
-    /// first one's lookup; a click while it's looked up asks nothing more.
-    #[test]
-    fn an_earlier_clicks_answer_is_not_taken_for_a_later_ones() {
-        let credit = || Link::SongArtist { video_id: "v".into(), name: "21 Savage".into(), ask: 0 };
-        let mut asks = 0;
-        let first = ask_song_artist(None, credit(), &mut asks).unwrap();
-        let mut pending = Some(first.clone());
-        assert!(ask_song_artist(pending.as_ref(), credit(), &mut asks).is_none(), "the same click again waits for its answer");
-        // Another page: the lookup is no longer wanted (`App::go`).
-        pending.take_if(|l| matches!(l, Link::SongArtist { .. }));
-        let second = ask_song_artist(pending.as_ref(), credit(), &mut asks).unwrap();
-        pending = Some(second.clone());
-        // The first lookup's answer arrives: not the one waited for (`Resp::Link`).
-        assert!(pending.take_if(|l| *l == first).is_none());
-        assert_eq!(pending.take_if(|l| *l == second), Some(second));
-        let other = Link::Song { id: "x".into(), list: None, start: None };
-        assert_eq!(ask_song_artist(None, other.clone(), &mut asks), Some(other));
-    }
-}
-
 #[cfg(test)]
 mod share_tests {
     use super::*;
-
-    #[test]
-    fn shares_youtube_music_urls() {
-        let song = Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
-        assert_eq!(share_url(&Target::Song(song), false), "https://music.youtube.com/watch?v=abc123");
-        assert_eq!(share_url(&Target::Playlist("PL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
-        // A podcast show is shared as its playlist.
-        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
-        assert_eq!(share_url(&Target::Album("MPRE123".into()), false), "https://music.youtube.com/browse/MPRE123");
-        assert_eq!(share_url(&Target::Artist("UC123".into()), false), "https://music.youtube.com/channel/UC123");
-    }
-
-    #[test]
-    fn shares_plain_youtube_urls() {
-        let song = Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
-        assert_eq!(share_url(&Target::Song(song), true), "https://www.youtube.com/watch?v=abc123");
-        assert_eq!(share_url(&Target::Playlist("PL123".into()), true), "https://www.youtube.com/playlist?list=PL123");
-        // A podcast show is shared as its playlist.
-        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), true), "https://www.youtube.com/playlist?list=PL123");
-        assert_eq!(share_url(&Target::Artist("UC123".into()), true), "https://www.youtube.com/channel/UC123");
-        // An album whose playlist no card or page has named stays on YouTube Music.
-        assert_eq!(share_url(&Target::Album("MPREbNOTCACHED".into()), true), "https://music.youtube.com/browse/MPREbNOTCACHED");
-    }
-
-    #[test]
-    fn plain_album_links_use_the_albums_youtube_playlist() {
-        crate::ytm::remember_album_playlist("MPREbPLAINTEST", "OLAK5uy_test");
-        assert_eq!(share_url(&Target::Album("MPREbPLAINTEST".into()), true), "https://www.youtube.com/playlist?list=OLAK5uy_test");
-        // With the setting off, the album keeps its own YouTube Music page.
-        assert_eq!(share_url(&Target::Album("MPREbPLAINTEST".into()), false), "https://music.youtube.com/browse/MPREbPLAINTEST");
-    }
 
     #[test]
     fn uploaded_albums_and_artists_have_no_link_to_share() {

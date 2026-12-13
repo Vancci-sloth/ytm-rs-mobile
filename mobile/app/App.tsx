@@ -14,6 +14,7 @@ import { Backdrop, PageGlow } from './ui/Backdrop';
 import { Bar, BAR_H } from './ui/Bar';
 import { AccountLayer } from './ui/Account';
 import { DialogLayer } from './ui/Dialogs';
+import { LyricsLayer } from './ui/Lyrics';
 import { MenuLayer } from './ui/Menu';
 import { ChoiceLayer } from './ui/Sheet';
 import { NowPlaying, TABS_H } from './ui/NowPlaying';
@@ -148,6 +149,8 @@ function Frame() {
       <ChoiceLayer />
       {/* Add to playlist, New playlist: over the page and the bar. */}
       <DialogLayer />
+      {/* Now playing's lyrics options, and Search lyrics over the screen. */}
+      <LyricsLayer />
       {/* The music video in full screen or in picture in picture, over everything. */}
       <VideoFullLayer />
       {/* A song's or card's menu, over the page and the bar. */}

@@ -364,16 +364,21 @@ impl Play {
             // The stream's own length: the song row's can be another cut's.
             let Some(duration) = self.audio.status.duration().map(|d| d.as_secs_f64()) else { return };
             let pos = self.audio.status.position().as_secs_f64();
-            let Some(seg) = segs.iter().find(|s| s.fits(duration) && pos >= s.start && pos < s.end - 0.3).copied() else { return };
+            // Not one an A-B loop starts in: picked to be heard, and skipped it'd only go back there.
+            let stretch = p.ab_stretch();
+            let from = stretch.map(|(start, _)| start);
+            let Some(seg) = segs.iter().find(|s| s.fits(duration) && !from.is_some_and(|a| a >= s.start && a < s.end) && pos >= s.start && pos < s.end - 0.3).copied() else { return };
             v.skipped_at = now;
-            (seg, duration)
+            (seg, duration, stretch, pos)
         };
-        let (seg, duration) = seg;
+        let (seg, duration, stretch, pos) = seg;
         log::info!("sponsorblock: skipping {:.1}–{:.1} s", seg.start, seg.end);
-        if seg.end >= duration - 1.0 {
-            self.with(|p| if p.repeats_one() { p.play_current() } else { p.next() });
-        } else {
-            self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end)));
+        match stretch {
+            // With A-B repeat, a skip to its end or past goes back to its start, as reaching
+            // the end would; any other stays in the song, which doesn't finish while it loops.
+            Some((start, end)) if pos >= end || seg.end >= end => self.with(|p| p.loop_back(start)),
+            None if seg.end >= duration - 1.0 => self.with(|p| if p.repeats_one() { p.play_current() } else { p.next() }),
+            _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
         }
     }
 }

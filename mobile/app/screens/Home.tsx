@@ -6,9 +6,9 @@ import { act, go, tr, useContent, type Card, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { Chip } from '../ui/controls';
-import { DialShelf, PanelsShelf, WideShelf } from '../ui/HomeShelves';
+import { DialShelf, PanelsShelf, TwoRowShelf, WideShelf } from '../ui/HomeShelves';
 import { M, MIcon } from '../ui/icon';
-import { CardsShelf, ShelfHeader, SongGrid, useCardWidth, useRoom, type HeadingEnd } from '../ui/Shelf';
+import { CardsShelf, ShelfHeader, SongGrid, useCardWidth, useRoom, type HeadingEnd, type ShelfMenu } from '../ui/Shelf';
 import { SongRow } from '../ui/SongRow';
 import { useTopTitle } from '../ui/TopBar';
 import { Skeleton } from '../ui/skeleton';
@@ -31,6 +31,11 @@ type ShelfData = {
   tracks?: Track[];
   rows?: number;
   morePicks?: boolean;
+  /** Home's Speed dial (Listen again): History on its heading (`history`, its label). */
+  speedDial?: boolean;
+  history?: string | null;
+  /** A Home section's ⋮ (Hide this section). */
+  menu?: ShelfMenu | null;
 };
 
 /** The arrow at a heading's end, to the page YouTube Music's opens. */
@@ -55,13 +60,22 @@ function playAllOf(s: ShelfData): HeadingEnd | undefined {
 const ShelfView = memo(function ShelfView({ s }: { s: ShelfData }) {
   if (!s.cards) {
     return (
-      <SongGrid title={s.title} strapline={s.strapline} tracks={s.tracks ?? NONE} rows={s.rows ?? 4} onEnd={s.morePicks ? () => act({ type: 'MorePicks' }) : undefined} more={pageOf(s.more)} />
+      <SongGrid
+        title={s.title}
+        strapline={s.strapline}
+        tracks={s.tracks ?? NONE}
+        rows={s.rows ?? 4}
+        onEnd={s.morePicks ? () => act({ type: 'MorePicks' }) : undefined}
+        more={pageOf(s.more)}
+        menu={s.menu}
+      />
     );
   }
-  if (s.look === 'Dial') return <DialShelf title={s.title} cards={s.cards} />;
-  if (s.look === 'Panels') return <PanelsShelf title={s.title} cards={s.cards} songs={s.songs ?? NO_SONGS} more={pageOf(s.more)} />;
-  if (s.look === 'Wide') return <WideShelf title={s.title} cards={s.cards} more={pageOf(s.more)} />;
-  return <CardsShelf title={s.title} strapline={s.strapline} strapThumb={s.strapThumb} cards={s.cards} action={playAllOf(s)} more={pageOf(s.more)} />;
+  if (s.look === 'Dial') return <DialShelf title={s.title} cards={s.cards} history={s.history} menu={s.menu} />;
+  if (s.speedDial) return <TwoRowShelf title={s.title} cards={s.cards} history={s.history} menu={s.menu} />;
+  if (s.look === 'Panels') return <PanelsShelf title={s.title} cards={s.cards} songs={s.songs ?? NO_SONGS} more={pageOf(s.more)} menu={s.menu} />;
+  if (s.look === 'Wide') return <WideShelf title={s.title} cards={s.cards} more={pageOf(s.more)} menu={s.menu} />;
+  return <CardsShelf title={s.title} strapline={s.strapline} strapThumb={s.strapThumb} cards={s.cards} action={playAllOf(s)} more={pageOf(s.more)} menu={s.menu} />;
 });
 const NONE: Track[] = [];
 const NO_SONGS: Record<string, Track[]> = {};

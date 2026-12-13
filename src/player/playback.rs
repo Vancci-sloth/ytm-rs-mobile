@@ -446,9 +446,10 @@ impl Player {
         .ok()
     }
 
-    /// What the audio engine says, for the play it's about. `looping`: the start of the
-    /// A-B loop of the song playing, if it has one.
-    pub fn on_audio(&mut self, ev: AudioEvent, looping: Option<f64>) {
+    /// What the audio engine says, for the play it's about.
+    pub fn on_audio(&mut self, ev: AudioEvent) {
+        // Where the A-B loop of the song playing starts, for a song ending inside it.
+        let looping = self.ab_stretch().map(|(start, _)| start);
         match ev {
             // Heard: Shuffle's "only tracks not yet played" counts it (see `Queue::confirm_playback`).
             AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
@@ -461,7 +462,7 @@ impl Player {
             // fading out) inside its loop goes back to the loop's start.
             AudioEvent::Finished { generation } if generation == self.generation && looping.is_some() => {
                 if let Some(start) = looping {
-                    self.effects.push(Effect::LoopedBack);
+                    self.loop_sought = Some(std::time::Instant::now());
                     self.play_current_at(Duration::from_secs_f64(start), false);
                 }
             }
@@ -543,7 +544,8 @@ impl Player {
     }
 
     fn offer_backup_stream(&mut self, at: Duration) -> bool {
-        if self.settings.backup_stream || self.backup_prompt == BackupPrompt::Dismissed || self.jam.guest() || self.current().is_none() {
+        // The backup stream is yt-dlp's, which a phone can't run: nothing to offer there.
+        if cfg!(ytm_mobile) || self.settings.backup_stream || self.backup_prompt == BackupPrompt::Dismissed || self.jam.guest() || self.current().is_none() {
             return false;
         }
         self.backup_prompt = BackupPrompt::Open;

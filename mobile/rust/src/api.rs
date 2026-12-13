@@ -187,9 +187,12 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
                         Err(_) => break,
                     },
                     recv(wake_rx) -> _ => {}
-                    default(crate::play::TICK) => {}
+                    // A tick, or sooner for an A-B loop's end (`Play::wait`).
+                    default(core.play.wait()) => {}
                 }
                 core.play.tick();
+                // Playback speed holds at normal while in a Listen together room.
+                crate::settings::tick(&core.play, &core.audio);
                 // Recognize song's answer opens the search for it.
                 if let Some(crate::recognizing::Go(q)) = core.recognizing.tick(&core.play, &core.audio).filter(|g| !g.0.is_empty()) {
                     let _ = navigate(core, |s| {
@@ -199,7 +202,7 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
                     emit(Event::Player { json: serde_json::json!({ "type": "Frame" }).to_string() });
                 }
                 let on_transfer = *core.shell.lock().unwrap().page() == crate::nav::Page::Transfer;
-                let transfer_done = crate::transfer_view::poll(on_transfer);
+                let transfer_done = crate::transfer_view::poll(on_transfer, &core.backend);
                 {
                     let mut content = core.content.lock().unwrap();
                     if transfer_done {
@@ -640,6 +643,22 @@ pub fn comments_act(json: String) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Now playing's lyrics options and Search lyrics, as JSON (`play::lyrics`'s
+/// `lyrics_view`). Read again on the player's `{"type": "Lyrics"}`.
+#[uniffi::export]
+pub fn lyrics_view() -> Result<String, CoreError> {
+    Ok(core()?.play.lyrics_view().to_string())
+}
+
+/// Something tapped or typed on the lyrics options or Search lyrics, as JSON
+/// (`{"type": "Source", "key": …}`…; see `play::lyrics`'s `lyrics_act`).
+#[uniffi::export]
+pub fn lyrics_act(json: String) -> Result<(), CoreError> {
+    let v: serde_json::Value = serde_json::from_str(&json).map_err(anyhow::Error::from)?;
+    core()?.play.lyrics_act(&v)?;
+    Ok(())
+}
+
 /// The Spotify transfer's page, as JSON (`transfer_view::view`). Read again on
 /// `Event::Content`.
 #[uniffi::export]
@@ -677,7 +696,7 @@ pub fn transfer_act(json: String) -> Result<String, CoreError> {
 /// (`transfer_view::card`), or null. Read again on `Event::Content`.
 #[uniffi::export]
 pub fn transfer_card() -> String {
-    crate::transfer_view::card().to_string()
+    core().map_or_else(|_| "null".to_owned(), |core| crate::transfer_view::card(&core.backend).to_string())
 }
 
 /// While a transfer's match is chosen on the search page: the banner over it, as JSON
@@ -704,12 +723,21 @@ pub fn transfer_use_pick(track: String) -> Result<(), CoreError> {
 
 /// A song's or a card's menu, as JSON `[{glyph, label, act} | {divider: true}]`: from
 /// `{"track": …, "album": …}` or `{"card": …}`. Each row's `act` goes to `content_act`.
+/// `{"player": true}` is Now playing's menu and `{"player": "loop", "secs": …}` its seek
+/// line's: some of their rows' acts are player commands (`{"type": "Player", "cmd": …}`),
+/// open more rows (`"Items"`) or Speed and effects (`"Tempo"`).
 #[uniffi::export]
 pub fn menu(json: String) -> Result<String, CoreError> {
     let core = core()?;
     let v: serde_json::Value = serde_json::from_str(&json).map_err(anyhow::Error::from)?;
     let content = core.content.lock().unwrap();
-    let items = if let Some(card) = v.get("card") {
+    let mut items = if let Some(of) = v.get("player") {
+        // Now playing's menu, or its seek line's (`content::player_menu`).
+        match of.as_str() {
+            Some("loop") => crate::content::player_menu::loop_menu(&core.play, v.get("secs").and_then(|s| s.as_f64()).unwrap_or(0.0)),
+            _ => content.player_menu(&core.play),
+        }
+    } else if let Some(card) = v.get("card") {
         let card: crate::model::Card = serde_json::from_value(card.clone()).map_err(anyhow::Error::from)?;
         content.card_menu(&card)
     } else {
@@ -720,6 +748,14 @@ pub fn menu(json: String) -> Result<String, CoreError> {
         let remove = content.remove_act(row, entry, &core.play);
         content.song_menu(&t, v.get("album").and_then(|a| a.as_str()), queued, remove)
     };
+    // Now playing's ⋮ on a song (`{"lyrics": true}`) adds Search lyrics… and Reset to
+    // automatic lyrics (`play::lyrics`).
+    if v.get("lyrics").and_then(|l| l.as_bool()) == Some(true)
+        && let Some(rows) = items.as_array_mut()
+        && !rows.is_empty()
+    {
+        rows.extend(core.play.lyric_menu_rows());
+    }
     Ok(items.to_string())
 }
 

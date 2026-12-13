@@ -29,6 +29,7 @@ status-liking = Guardando «Me gusta»: { $count }…
 status-downloading = Descargando «{ $title }»
 status-downloaded = «{ $title }» descargado
 status-playlist-exported = Se exportó «{ $title }»
+status-exporting-playlist = Exportando «{ $title }»…
 status-export-repeated-page = YouTube Music envió dos veces la misma página de esta lista, así que no se exportó. Inténtalo de nuevo más tarde.
 status-deleted = «{ $title }» eliminado
 status-playlist-loading = Esta lista se está cargando. Vuelve a intentarlo en un momento.

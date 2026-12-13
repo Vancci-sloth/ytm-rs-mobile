@@ -1,7 +1,6 @@
 //! The Spotify transfer: its page (pick, running, review, done), the Settings section
 //! that opens it, and the sidebar card that follows it while you browse.
 
-use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -9,11 +8,12 @@ use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use super::pages::{filter_show, page_title, setting_row, settings_card, settings_section as section};
 use super::widgets::{self, icon_at, named, paint_cover, pill, text_at};
 use super::{Action, App, LibTab, Page};
-use crate::model::{Target, Thumb, Track as YtTrack};
+use crate::model::{Target, Track as YtTrack};
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track};
-use crate::transfer::sync::{Auto, Problem, Row};
-use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, Transfer, is_likes};
+use crate::transfer::sync::{Auto, Row};
+use crate::transfer::view::{self, Batch, Completed, LinkAct, MenuItem, NotAdded, Tone, fmt_n, fmt_secs, numbered, progress_of, spotify_thumbs, toggle_source};
+use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Transfer, is_likes};
 
 /// Spotify's green, for its badge.
 const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
@@ -23,9 +23,8 @@ const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
 pub struct Setup {
     /// Library entries in the order they were selected.
     picked: Vec<Source>,
-    pending: VecDeque<(Source, Dest)>,
-    batch_epoch: u64,
-    completed: Vec<CompletedTransfer>,
+    /// Several of them transferred one after another, and what each one done left.
+    batch: Batch,
     link: String,
     /// Playlist name; follows the picked source until edited.
     name: String,
@@ -75,10 +74,6 @@ enum Tab {
     Matched,
     Look,
     Missing,
-}
-
-fn spotify_thumbs(art: &Option<String>) -> Vec<Thumb> {
-    art.iter().map(|u| Thumb { url: u.clone(), width: 64, height: 64 }).collect()
 }
 
 /// The Spotify logo: a green rounded square with its three arcs.
@@ -150,34 +145,6 @@ fn breadcrumb(app: &mut App, ui: &mut Ui) {
         app.settings_tab = super::pages::SettingsTab::Connections;
         app.settings_page = true;
         app.actions.push(Action::Go(Page::Settings));
-    }
-}
-
-fn fmt_n(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn numbered(label: &str, count: usize) -> String {
-    crate::tr!("transfer-numbered-label", label = label, count = fmt_n(count))
-}
-
-fn progress_of(count: usize, state: &str) -> String {
-    crate::tr!("transfer-progress-of", count = fmt_n(count), state = state)
-}
-
-fn fmt_secs(s: u64) -> String {
-    match s {
-        0..60 => crate::tr!("transfer-seconds", count = s),
-        _ if s.is_multiple_of(60) || s >= 600 => crate::tr!("transfer-minutes", count = (s + 30) / 60),
-        _ => crate::tr!("transfer-minutes-seconds", minutes = s / 60, seconds = s % 60),
     }
 }
 
@@ -443,12 +410,11 @@ fn setup(app: &mut App, ui: &mut Ui) {
         start = true;
     }
     if start && batch {
-        app.xfer.completed.clear();
-        app.xfer.pending = selected.into_iter().map(batch_transfer).collect();
-        app.xfer.batch_epoch = app.backend.api().epoch();
-        start_next(app);
+        if let Some((source, dest)) = app.xfer.batch.start(selected, app.backend.api().epoch()) {
+            start_transfer(app, source, dest);
+        }
     } else if start && let Some(c) = chosen {
-        app.xfer.completed.clear();
+        app.xfer.batch.completed.clear();
         // (YTM_TRANSFER_START=liked tests Liked Music with any playlist.)
         let liked = app.xfer.to_liked && (likes_like(c) || super::dev_var("YTM_TRANSFER_START") == Some("liked"));
         let dest = if liked { Dest::Liked } else { Dest::Playlist(app.xfer.name.trim().to_owned()) };
@@ -475,19 +441,6 @@ fn keep_synced_row(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// How long ago a check was, in words.
-fn checked_ago(at: Option<u64>) -> String {
-    let Some(at) = at else { return crate::tr!("sync-never-checked").to_owned() };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let mins = now.saturating_sub(at) / 60;
-    match mins {
-        0..=1 => crate::tr!("sync-checked-now").to_owned(),
-        2..=59 => crate::tr!("sync-checked-minutes", count = mins),
-        60..=1439 => crate::tr!("sync-checked-hours", count = mins / 60),
-        _ => crate::tr!("sync-checked-days", count = mins / 1440),
-    }
-}
-
 /// The playlists kept in sync with Spotify: how each stands, and what can be done with it.
 fn synced(app: &mut App, ui: &mut Ui) {
     let xfer = app.transfer.clone();
@@ -504,8 +457,6 @@ fn synced(app: &mut App, ui: &mut Ui) {
         for link in &links {
             let own = Transfer::own(link, &api);
             let busy = checking.as_deref() == Some(link.key.as_str());
-            let to_review = link.to_review;
-            let gone = matches!(link.problem, Some(Problem::Unreadable | Problem::PlaylistGone));
             let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
             if row.hovered() {
                 ui.painter().rect_filled(rect.expand2(vec2(6.0, 0.0)), theme::corner(12.0), theme::glass(0.035));
@@ -523,21 +474,8 @@ fn synced(app: &mut App, ui: &mut Ui) {
             let more = widgets::more_button(ui, more_rect, row.id.with("more"), crate::tr!("ui-options"));
             let mut act = None;
             widgets::menu_popup(&more).show(|ui| act = link_menu(ui, link, own, false));
-            let need = if busy {
-                None
-            } else if !own {
-                Some((crate::tr!("sync-use-sign-in"), LinkAct::Adopt, false))
-            } else if gone {
-                Some((crate::tr!("sync-stop"), LinkAct::Stop, false))
-            } else if link.problem == Some(Problem::SpotifySignIn) {
-                Some((crate::tr!("transfer-sign-in-spotify"), LinkAct::SignIn, true))
-            } else if to_review > 0 {
-                Some((crate::tr!("sync-review"), LinkAct::Review, true))
-            } else {
-                None
-            };
             let mut right = more_rect.left() - 8.0;
-            if let Some((label, what, primary)) = need {
+            if let Some((label, what, primary)) = view::need(link, own, busy) {
                 let w = widgets::pill_width(ui, label, None);
                 let at = Rect::from_min_size(pos2(right - w, rect.center().y - 17.0), vec2(w, 34.0));
                 right = at.left() - 10.0;
@@ -555,36 +493,18 @@ fn synced(app: &mut App, ui: &mut Ui) {
             let x = img.right() + 14.0;
             let tw = right - x;
             text_at(ui, pos2(x, rect.center().y - 19.0), &link.name, theme::semibold(15.0), theme::text(), tw);
-            let (status, color) = if busy {
-                (crate::tr!("sync-checking").to_owned(), theme::text_dim())
-            } else if !own {
-                (crate::tr!("sync-other-sign-in").to_owned(), WARN)
-            } else if let Some(p) = link.problem {
-                match p {
-                    Problem::SpotifySignIn => (crate::tr!("sync-paused-sign-in").to_owned(), WARN),
-                    Problem::Unreadable => (crate::tr!("sync-unreadable").to_owned(), theme::RED),
-                    Problem::PlaylistGone => (crate::tr!("sync-playlist-gone").to_owned(), theme::RED),
-                }
-            } else if let Some(e) = &link.error {
-                (e.clone(), theme::RED)
-            } else if to_review > 0 {
-                (crate::tr!("sync-to-review", count = to_review), WARN)
-            } else {
-                let state = match (link.last_added, link.last_removed) {
-                    (0, 0) => crate::tr!("sync-up-to-date").to_owned(),
-                    (added, 0) => crate::tr!("sync-added", count = added),
-                    (0, removed) => crate::tr!("sync-removed", count = removed),
-                    (added, removed) => format!("{} · {}", crate::tr!("sync-added", count = added), crate::tr!("sync-removed", count = removed)),
-                };
-                (format!("{state} · {} · {}", checked_ago(link.last_checked), numbered(crate::tr!("nav-songs"), link.songs)), theme::text_dim())
+            let (status, tone) = view::status(link, own, busy);
+            let color = match tone {
+                Tone::Plain => theme::text_dim(),
+                Tone::NeedsYou => WARN,
+                Tone::Wrong => theme::RED,
             };
             text_at(ui, pos2(x, rect.center().y + 2.0), &status, theme::regular(13.0), color, tw);
 
             match act {
                 Some(LinkAct::Check) => xfer.check_link(&app.backend, &link.key),
                 Some(LinkAct::Review) => {
-                    app.xfer.completed.clear();
-                    app.xfer.pending.clear();
+                    app.xfer.batch.reset();
                     xfer.review_link(&app.backend, &link.key);
                     reset_run(app);
                 }
@@ -607,44 +527,29 @@ fn synced(app: &mut App, ui: &mut Ui) {
 /// "Needs you" in a synced playlist's row.
 const WARN: Color32 = Color32::from_rgb(255, 207, 92);
 
-#[derive(Clone, Copy)]
-pub(super) enum LinkAct {
-    Check,
-    Review,
-    Adopt,
-    Stop,
-    Open,
-    SignIn,
-    /// Whether songs removed on Spotify are removed here too.
-    Remove(bool),
-}
-
 /// A synced playlist's menu. `here`: on its own page, where there's nothing to open.
 fn link_menu(ui: &mut Ui, link: &Row, own: bool, here: bool) -> Option<LinkAct> {
     let mut act = None;
     widgets::menu_body(ui, 270.0);
-    if own && widgets::menu_action(ui, Some(icon::REPEAT), crate::tr!("sync-check-now")) {
-        act = Some(LinkAct::Check);
-    }
-    if here && link.to_review > 0 && widgets::menu_action(ui, Some(icon::LIST_MUSIC), &crate::tr!("sync-to-review", count = link.to_review)) {
-        act = Some(LinkAct::Review);
-    }
-    if !here && link.playlist.is_some() && link.problem != Some(Problem::PlaylistGone) && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("sync-open-playlist")) {
-        act = Some(LinkAct::Open);
-    }
-    if link.liked && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("transfer-open-liked")) {
-        act = Some(LinkAct::Open);
-    }
-    // Liked Music only ever gains songs.
-    if own && !link.liked {
-        widgets::menu_divider(ui);
-        if widgets::menu_choice(ui, crate::tr!("sync-remove"), link.remove) {
-            act = Some(LinkAct::Remove(!link.remove));
+    for item in view::menu(link, own, here) {
+        match item {
+            MenuItem::Act(what, label) => {
+                let glyph = match what {
+                    LinkAct::Check => icon::REPEAT,
+                    LinkAct::Stop => icon::X,
+                    _ => icon::LIST_MUSIC,
+                };
+                if widgets::menu_action(ui, Some(glyph), &label) {
+                    act = Some(what);
+                }
+            }
+            MenuItem::Choice(what, label, on) => {
+                if widgets::menu_choice(ui, &label, on) {
+                    act = Some(what);
+                }
+            }
+            MenuItem::Divider => widgets::menu_divider(ui),
         }
-    }
-    widgets::menu_divider(ui);
-    if widgets::menu_action(ui, Some(icon::X), crate::tr!("sync-stop")) {
-        act = Some(LinkAct::Stop);
     }
     act
 }
@@ -672,23 +577,6 @@ pub(super) fn synced_tag(xfer: &std::sync::Arc<Transfer>, backend: &crate::backe
     }
 }
 
-fn toggle_source(selection: &mut Vec<Source>, source: &Source) {
-    if let Some(index) = selection.iter().position(|entry| entry == source) {
-        selection.remove(index);
-    } else {
-        selection.push(source.clone());
-    }
-}
-
-fn batch_transfer(entry: &Entry) -> (Source, Dest) {
-    let dest = if entry.source == Source::Liked {
-        Dest::Liked
-    } else {
-        Dest::Playlist(crate::tr!("transfer-from-spotify", name = entry.name.as_str()))
-    };
-    (entry.source.clone(), dest)
-}
-
 fn start_transfer(app: &mut App, source: Source, dest: Dest) {
     app.transfer.start(&app.backend, source, dest, false, app.xfer.keep_synced);
     reset_run(app);
@@ -702,12 +590,6 @@ fn reset_run(app: &mut App) {
     app.xfer.scrolled_to = None;
     app.xfer.show_matched = false;
     app.xfer.seen = None;
-}
-
-fn start_next(app: &mut App) {
-    if let Some((source, dest)) = app.xfer.pending.pop_front() {
-        start_transfer(app, source, dest);
-    }
 }
 
 /// Liked Songs, or a playlist called that: offered as Liked Music.
@@ -823,7 +705,7 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
         }
     }
     if sign_out {
-        app.xfer.pending.clear();
+        app.xfer.batch.clear();
         xfer.set_cookie(None, &app.backend);
         app.xfer.picked.clear();
         // "Change" signs straight in again.
@@ -944,8 +826,8 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
         });
     });
     ui.add_space(16.0);
-    if !app.xfer.pending.is_empty() {
-        dim(ui, &crate::tr!("transfer-batch-pending", count = app.xfer.pending.len()));
+    if app.xfer.batch.waiting() > 0 {
+        dim(ui, &crate::tr!("transfer-batch-pending", count = app.xfer.batch.waiting()));
         ui.add_space(8.0);
     }
 
@@ -1112,7 +994,7 @@ fn apply_controls(app: &mut App, pause: bool, cancel: bool, paused: bool) {
         app.transfer.set_paused(!paused);
     }
     if cancel {
-        app.xfer.pending.clear();
+        app.xfer.batch.clear();
         app.transfer.cancel();
         app.toast(crate::tr!("transfer-cancelled"));
     }
@@ -1577,7 +1459,7 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     if let Some(a) = &t.album {
         meta = format!("{meta} • {}", a.name);
     } else if let Some(p) = t.plays {
-        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::backend::compact(p)));
+        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::i18n::count(p)));
     }
     text_at(ui, pos2(x, rect.top() + 28.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
     if play.clicked() {
@@ -1589,63 +1471,9 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
 
 // ---------------------------------------------------------------------- 4. done
 
-/// Keep the completion details before the queue replaces the active job.
-struct CompletedTransfer {
-    name: String,
-    dest: Dest,
-    summary: Summary,
-    cover: Vec<Thumb>,
-    matched: usize,
-    missed: Vec<(Track, NotAdded)>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum NotAdded {
-    Missing,
-    Skipped,
-}
-
-impl NotAdded {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Missing => crate::tr!("transfer-not-on-youtube"),
-            Self::Skipped => crate::tr!("transfer-skipped-review"),
-        }
-    }
-}
-
-impl CompletedTransfer {
-    fn from_job(job: &Job) -> Option<Self> {
-        Some(Self::new(&job.name, &job.dest, job.summary.as_ref()?, &job.tracks, &job.results))
-    }
-
-    fn new(name: &str, dest: &Dest, summary: &Summary, tracks: &[Track], results: &[Search]) -> Self {
-        Self {
-            name: name.to_owned(),
-            dest: dest.clone(),
-            summary: summary.clone(),
-            cover: results.iter().find_map(|r| r.track().map(|t| t.thumbs.clone())).unwrap_or_default(),
-            matched: results.iter().filter(|r| r.track().is_some()).count(),
-            missed: tracks
-                .iter()
-                .zip(results)
-                .filter_map(|(track, result)| match result {
-                    Search::Missing => Some((track.clone(), NotAdded::Missing)),
-                    Search::Skipped => Some((track.clone(), NotAdded::Skipped)),
-                    _ => None,
-                })
-                .collect(),
-        }
-    }
-
-    fn missing(&self) -> usize {
-        self.missed.iter().filter(|(_, reason)| *reason == NotAdded::Missing).count()
-    }
-}
-
 fn done(app: &mut App, ui: &mut Ui) {
     let accent = app.accent_color();
-    if app.xfer.completed.is_empty() {
+    if app.xfer.batch.completed.is_empty() {
         return;
     }
     ui.add_space(6.0);
@@ -1653,12 +1481,12 @@ fn done(app: &mut App, ui: &mut Ui) {
     ui.add_space(16.0);
     let mut actions = Vec::new();
     let (mut copy, mut search) = (None, None);
-    let another = if let [result] = app.xfer.completed.as_slice() {
+    let another = if let [result] = app.xfer.batch.completed.as_slice() {
         let another = done_header(ui, result, accent, &mut actions);
         done_missed(ui, &result.missed, &mut copy, &mut search);
         another
     } else {
-        done_batch(ui, &app.xfer.completed, &mut actions, &mut copy, &mut search)
+        done_batch(ui, &app.xfer.batch.completed, &mut actions, &mut copy, &mut search)
     };
     app.actions.extend(actions);
     if let Some(text) = copy {
@@ -1671,14 +1499,14 @@ fn done(app: &mut App, ui: &mut Ui) {
     }
     if another {
         app.transfer.dismiss();
-        app.xfer.completed.clear();
+        app.xfer.batch.reset();
         app.xfer.picked.clear();
         app.xfer.link.clear();
         app.xfer.name_for = None;
     }
 }
 
-fn done_batch(ui: &mut Ui, results: &[CompletedTransfer], actions: &mut Vec<Action>, copy: &mut Option<String>, search: &mut Option<String>) -> bool {
+fn done_batch(ui: &mut Ui, results: &[Completed], actions: &mut Vec<Action>, copy: &mut Option<String>, search: &mut Option<String>) -> bool {
     page_title(ui, crate::tr!("transfer-batch-complete"));
     ui.add_space(12.0);
     let another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
@@ -1705,20 +1533,14 @@ fn done_batch(ui: &mut Ui, results: &[CompletedTransfer], actions: &mut Vec<Acti
     another
 }
 
-fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions: &mut Vec<Action>) -> bool {
+fn done_header(ui: &mut Ui, result: &Completed, accent: Color32, actions: &mut Vec<Action>) -> bool {
     let mut another = false;
     let sum = &result.summary;
     let title = match &result.dest {
         Dest::Liked => crate::tr!("nav-liked-songs"),
         Dest::Playlist(title) => title,
     };
-    let secs = sum.elapsed.as_secs();
-    let time = crate::tr!("transfer-finished-time", time = fmt_secs(secs));
-    let line = match &result.dest {
-        Dest::Liked if sum.already > 0 => format!("{} · {} · {time}", numbered(crate::tr!("transfer-liked"), sum.added), numbered(crate::tr!("transfer-already-liked"), sum.already)),
-        Dest::Liked => format!("{} · {time}", numbered(crate::tr!("transfer-liked"), sum.added)),
-        Dest::Playlist(_) => format!("{} · {} · {time}", numbered(crate::tr!("transfer-private-playlists"), sum.playlists.len()), numbered(crate::tr!("nav-songs"), sum.added)),
-    };
+    let line = result.line();
     ui.horizontal(|ui| {
         let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
         if result.dest == Dest::Liked {
@@ -1762,22 +1584,13 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
     another
 }
 
-fn done_links(ui: &mut Ui, result: &CompletedTransfer, actions: &mut Vec<Action>) {
-    if result.dest == Dest::Liked {
-        if pill(ui, crate::tr!("transfer-open-liked"), Some(icon::PLAY), true).clicked() {
-            actions.push(Action::Go(Page::Library(LibTab::Songs)));
-        }
-    } else {
-        let playlists = &result.summary.playlists;
-        for (index, id) in playlists.iter().enumerate() {
-            let label = if playlists.len() > 1 {
-                crate::tr!("transfer-open-playlist-part", part = index + 1)
-            } else {
-                crate::tr!("transfer-open-playlist").to_owned()
-            };
-            if pill(ui, &label, Some(icon::PLAY), true).clicked() {
-                actions.push(Action::Open(Target::Playlist(id.clone())));
-            }
+fn done_links(ui: &mut Ui, result: &Completed, actions: &mut Vec<Action>) {
+    for (label, playlist) in result.links() {
+        if pill(ui, &label, Some(icon::PLAY), true).clicked() {
+            actions.push(match playlist {
+                Some(id) => Action::Open(Target::Playlist(id)),
+                None => Action::Go(Page::Library(LibTab::Songs)),
+            });
         }
     }
 }
@@ -1790,7 +1603,7 @@ fn done_missed(ui: &mut Ui, missed: &[(Track, NotAdded)], copy: &mut Option<Stri
                 ui.label(RichText::new(numbered(crate::tr!("transfer-not-added"), missed.len()).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
-                        *copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));
+                        *copy = Some(view::missed_list(missed));
                     }
                 });
             });
@@ -1838,8 +1651,7 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
         xfer.start(&app.backend, r.source, r.dest, true, false);
         app.xfer.seen = None;
     } else if close {
-        app.xfer.pending.clear();
-        app.xfer.completed.clear();
+        app.xfer.batch.reset();
         xfer.dismiss();
     }
 }
@@ -2006,7 +1818,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
         match guard.as_ref() {
             Some(j) => {
                 let completed = if j.phase == Phase::Done && app.xfer.seen != Some(Phase::Done) {
-                    CompletedTransfer::from_job(j)
+                    Completed::from_job(j)
                 } else {
                     None
                 };
@@ -2025,7 +1837,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     if let Some(result) = completed {
-        app.xfer.completed.push(result);
+        app.xfer.batch.completed.push(result);
     }
     app.xfer.done_at = (phase == Some(Phase::Done)).then_some(now);
     if phase != Some(Phase::Review) {
@@ -2045,15 +1857,15 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
         Some(Phase::Failed(_)) if !on_page => app.toast(crate::tr!("transfer-failed-notice")),
         _ => {}
     }
-    if phase == Some(Phase::Done) && !app.xfer.pending.is_empty() {
-        if app.logged_in && app.backend.api().epoch() == app.xfer.batch_epoch {
-            if on_page {
-                app.toast(crate::tr!("transfer-complete-notice", name = name.as_str()));
-            }
-            start_next(app);
-            return;
+    if phase == Some(Phase::Done)
+        && app.xfer.batch.waiting() > 0
+        && let Some((source, dest)) = app.xfer.batch.next(app.logged_in, app.backend.api().epoch())
+    {
+        if on_page {
+            app.toast(crate::tr!("transfer-complete-notice", name = name.as_str()));
         }
-        app.xfer.pending.clear();
+        start_transfer(app, source, dest);
+        return;
     }
     app.xfer.seen = phase;
 }
@@ -2061,6 +1873,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transfer::Summary;
 
     #[test]
     fn batch_done_shows_the_previous_playlists_missing_songs() {
@@ -2070,9 +1883,9 @@ mod tests {
         ];
         let found = Search::Found(YtTrack::default());
         let summary = Summary { added: 1, duplicates: 0, already: 0, playlists: vec!["first-id".into()], elapsed: std::time::Duration::ZERO };
-        let first = CompletedTransfer::new("First playlist", &Dest::Playlist("First destination".into()), &summary, &tracks, &[found.clone(), Search::Missing]);
+        let first = Completed::new("First playlist", &Dest::Playlist("First destination".into()), &summary, &tracks, &[found.clone(), Search::Missing]);
         tracks[1].name = "Song skipped in the last playlist".into();
-        let last = CompletedTransfer::new(
+        let last = Completed::new(
             "Last playlist",
             &Dest::Playlist("Last destination".into()),
             &Summary { playlists: vec!["last-id".into(), "last-part-two".into()], ..summary },
@@ -2111,33 +1924,5 @@ mod tests {
             let label = numbered(label, count);
             assert!(labels.contains(&label.as_str()), "missing {label:?} in {labels:?}");
         }
-    }
-
-    #[test]
-    fn selecting_again_removes_a_playlist_without_reordering_the_rest() {
-        let first = Source::Playlist("first".into());
-        let second = Source::Playlist("second".into());
-        let mut selection = Vec::new();
-        toggle_source(&mut selection, &second);
-        toggle_source(&mut selection, &first);
-        toggle_source(&mut selection, &Source::Liked);
-        toggle_source(&mut selection, &first);
-        toggle_source(&mut selection, &first);
-        assert_eq!(selection, vec![second, Source::Liked, first]);
-    }
-
-    #[test]
-    fn only_spotify_liked_songs_go_to_liked_music_in_a_batch() {
-        let entry = Entry {
-            source: Source::Liked,
-            name: "Liked Songs".into(),
-            owner: String::new(),
-            count: None,
-            art: None,
-        };
-        assert_eq!(batch_transfer(&entry), (Source::Liked, Dest::Liked));
-
-        let playlist = Entry { source: Source::Playlist("playlist".into()), ..entry };
-        assert!(matches!(batch_transfer(&playlist), (Source::Playlist(_), Dest::Playlist(_))));
     }
 }

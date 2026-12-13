@@ -56,6 +56,16 @@ impl Content {
         self.sel.page.as_ref() == Some(page)
     }
 
+    /// A new Uploads list. Picks are row numbers, so they go when the rows change
+    /// (`App::set_uploads`).
+    pub(super) fn set_uploads(&mut self, t: Vec<Track>) {
+        let ids = |t: &[Track]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        if self.selecting(&Page::Library(LibTab::Uploads)) && self.uploads.as_deref().map(ids) != Some(ids(&t)) {
+            self.sel = Selection::default();
+        }
+        self.uploads = Some(t);
+    }
+
     /// The list's Select, and while selecting, its picks and the bar's state; null where
     /// nothing can be picked.
     pub(super) fn select_view(&self, page: &Page) -> Value {

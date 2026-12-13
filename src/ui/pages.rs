@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort, sort_options};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track, browse_label, shelf_title};
 use crate::find::{theme_match, words_match};
 use crate::theme::{self, icon};
@@ -1364,10 +1364,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
                     ui.add_space(6.0);
                     let trimmed = d.trim();
-                    let g = widgets::galley_wrapped(ui, trimmed, theme::regular(13.5), theme::text_dim(), ui.available_width(), 2);
+                    // Without Wikipedia's credit line, which the dialog shows with its links.
+                    let (body, credit) = widgets::split_credit(trimmed);
+                    let g = widgets::galley_wrapped(ui, body, theme::regular(13.5), theme::text_dim(), ui.available_width(), 2);
                     ui.label(g.clone());
                     // The rest opens in a dialog: the header stays the same height.
-                    if widgets::is_elided(&g, trimmed) && more_link(ui, crate::tr!("player-more")) {
+                    if (widgets::is_elided(&g, body) || !credit.is_empty()) && more_link(ui, crate::tr!("player-more")) {
                         acts.push(Action::Description(c.title.clone(), trimmed.to_owned()));
                     }
                 }
@@ -1639,8 +1641,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
     let numbers: Vec<String> = [
-        a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s)))),
-        a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::decimal(&compact(m)))),
+        a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
+        a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
     ]
     .into_iter()
     .flatten()
@@ -1715,9 +1717,18 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let row_id = format!("a-releases-{id}-{i}");
         let title = if shelf.title.is_empty() { crate::tr!("nav-albums-singles") } else { &shelf.title };
         let more = matches!(shelf.load, ArtistReleaseLoad::Ready(_));
+        // The releases its button asked for come in at the shelf's far end, out of sight:
+        // it glides to the first of them. Not those its arrow asked for, which is there.
+        let asked_id = egui::Id::unique(("a-releases-asked", &row_id));
+        if !matches!(shelf.load, ArtistReleaseLoad::Loading(_))
+            && let Some(had) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(asked_id))
+            && shelf.cards.len() > had
+        {
+            widgets::shelf_reveal(ui.ctx(), &row_id, had);
+        }
         let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
-        let clicked = ui.push_id(&row_id, |ui| match shelf.load {
-            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked() || reached_end,
+        let pressed = ui.push_id(&row_id, |ui| match shelf.load {
+            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked(),
             ArtistReleaseLoad::Loading(_) => {
                 ui.label(crate::tr!("ui-loading"));
                 false
@@ -1725,7 +1736,11 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             ArtistReleaseLoad::Failed(_) => pill(ui, crate::tr!("ui-try-again"), None, false).on_hover_text(crate::tr!("nav-load-failed")).clicked(),
             ArtistReleaseLoad::Exhausted => false,
         }).inner;
-        if clicked && let Some(source) = shelf.start() {
+        let had = shelf.cards.len();
+        if (pressed || (more && reached_end)) && let Some(source) = shelf.start() {
+            if pressed {
+                ui.ctx().data_mut(|d| d.insert_temp(asked_id, had));
+            }
             app.backend.request(crate::backend::Req::ArtistReleases { id: a.id.clone(), asked: a.asked, shelf: i, source });
         }
     }
@@ -1754,21 +1769,26 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);
     if let Some(d) = a.description.as_deref().filter(|d| !d.trim().is_empty()) {
         shelf_header(ui, crate::tr!("settings-about"), None, None, None);
-        let trimmed = d.trim();
+        // Wikipedia's credit is a line of its own under the text, so cutting the text
+        // short doesn't cut its links.
+        let (trimmed, credit) = widgets::split_credit(d.trim());
         let (font, width) = (theme::regular(14.5), ui.available_width().min(820.0));
         let g = widgets::galley_wrapped(ui, trimmed, font.clone(), theme::text_dim(), width, 8);
-        if !widgets::is_elided(&g, trimmed) {
+        if trimmed.is_empty() {
+            // The credit alone.
+        } else if !widgets::is_elided(&g, trimmed) {
             ui.add(egui::Label::new(g).selectable(true));
-            return;
+        } else {
+            // It's the page's last part, so it opens where it is.
+            let open_id = egui::Id::unique(("artist-about-open", id));
+            let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+            let g = if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g };
+            ui.add(egui::Label::new(g).selectable(true));
+            if more_link(ui, if open { crate::tr!("player-less") } else { crate::tr!("player-more") }) {
+                ui.data_mut(|d| d.insert_temp(open_id, !open));
+            }
         }
-        // It's the page's last part, so it opens where it is.
-        let open_id = egui::Id::unique(("artist-about-open", id));
-        let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-        let g = if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g };
-        ui.add(egui::Label::new(g).selectable(true));
-        if more_link(ui, if open { crate::tr!("player-less") } else { crate::tr!("player-more") }) {
-            ui.data_mut(|d| d.insert_temp(open_id, !open));
-        }
+        widgets::credit_line(ui, &credit);
     }
 }
 
@@ -3819,20 +3839,23 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             setting_row(ui, tr!("settings-mini-pill-extended"), Some(tr!("settings-mini-pill-extended-desc")), |ui| {
                 toggle(ui, &mut app.mini.pill_extended, tr!("settings-mini-pill-extended"));
             });
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-cover-bg"), Some(tr!("settings-mini-cover-bg-desc")), |ui| {
-                toggle(ui, &mut app.mini.cover_bg, tr!("settings-mini-cover-bg"));
-            });
-            if app.mini.cover_bg {
+            // The cover fills the card, which only Windows has.
+            if mini::CARD {
                 divider(ui);
-                setting_row_wide(ui, tr!("settings-mini-cover-blur"), None, SLIDER_W, |ui| {
-                    step_slider(ui, &mut app.mini.cover_blur, (0.0, 10.0, 1.0), Some(0.0), |v| format!("{}", v.round() as u32), tr!("settings-mini-cover-blur"));
+                setting_row(ui, tr!("settings-mini-cover-bg"), Some(tr!("settings-mini-cover-bg-desc")), |ui| {
+                    toggle(ui, &mut app.mini.cover_bg, tr!("settings-mini-cover-bg"));
                 });
-                divider(ui);
-                setting_row_wide(ui, tr!("settings-mini-cover-opacity"), None, SLIDER_W, |ui| {
-                    // Fills from the left like a level; a double-click still goes to 100%.
-                    step_slider_home(ui, &mut app.mini.cover_opacity, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-cover-opacity"));
-                });
+                if app.mini.cover_bg {
+                    divider(ui);
+                    setting_row_wide(ui, tr!("settings-mini-cover-blur"), None, SLIDER_W, |ui| {
+                        step_slider(ui, &mut app.mini.cover_blur, (0.0, 10.0, 1.0), Some(0.0), |v| format!("{}", v.round() as u32), tr!("settings-mini-cover-blur"));
+                    });
+                    divider(ui);
+                    setting_row_wide(ui, tr!("settings-mini-cover-opacity"), None, SLIDER_W, |ui| {
+                        // Fills from the left like a level; a double-click still goes to 100%.
+                        step_slider_home(ui, &mut app.mini.cover_opacity, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-cover-opacity"));
+                    });
+                }
             }
             divider(ui);
             setting_row_wide(ui, tr!("settings-mini-pill-opacity"), Some(tr!("settings-mini-pill-opacity-desc")), SLIDER_W, |ui| {

@@ -69,7 +69,6 @@ impl App {
                 Effect::DropSeekDrag => self.seek_drag = None,
                 Effect::Seeked(at) => self.seek_wheel_seeked(at.as_secs_f32()),
                 Effect::PlayContinues { from, to } => self.scrobble.play_continues(from, to),
-                Effect::LoopedBack => self.loop_sought = Some(std::time::Instant::now()),
             }
         }
     }
@@ -342,10 +341,6 @@ impl App {
 
     pub(crate) fn set_gapless(&mut self) {
         self.with_player(Player::set_gapless);
-    }
-
-    pub(super) fn clear_staged(&mut self) {
-        self.with_player(Player::clear_staged);
     }
 
     pub(super) fn sync_staged(&mut self) {

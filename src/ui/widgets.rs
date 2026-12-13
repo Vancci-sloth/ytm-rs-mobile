@@ -229,6 +229,36 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
     (last.starts_with('…') && !orig_last.starts_with('…')) || (last.ends_with('…') && !orig_last.ends_with('…'))
 }
 
+/// A description's closing credit (Wikipedia's), taken off the text: shared with the phone.
+pub use crate::model::split_credit;
+
+/// [`split_credit`]'s pieces on a line of their own, small and dim: the ones with an
+/// address open it when clicked.
+pub fn credit_line(ui: &mut Ui, parts: &[(&str, Option<&str>)]) {
+    if parts.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        for &(words, url) in parts.iter().filter(|(w, _)| !w.is_empty()) {
+            let g = galley(ui, words, theme::regular(12.5), theme::text_dim(), f32::INFINITY);
+            let Some(url) = url else {
+                ui.label(g);
+                continue;
+            };
+            let (r, resp) = ui.allocate_exact_size(g.size(), Sense::click());
+            let resp = named(resp, words).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(url);
+            let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
+            ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color.gamma_multiply(if resp.hovered() { 1.0 } else { 0.5 })));
+            ui.painter().galley(r.min, g, color);
+            if resp.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    });
+}
+
 /// Show `text` in a hover tooltip when `g` was truncated to fit `rect`.
 /// Uses `Sense::hover()` so parent rows, cards, and buttons keep their click and hover
 /// states, and works on disabled widgets too (such as disabled settings rows).
@@ -456,13 +486,7 @@ fn credit_spans(text: &str, kept: usize, rtl_base: bool, links: &[Link]) -> Vec<
         .collect()
 }
 
-/// Whether another credit in the row has the same name as credit `i`: a name lookup
-/// for it could answer with the other one's profile.
-fn has_namesake(links: &[Link], i: usize) -> bool {
-    let key = |l: &Link| l.name.trim().to_lowercase();
-    let name = key(&links[i]);
-    links.iter().enumerate().any(|(j, l)| j != i && key(l) == name)
-}
+use crate::model::has_namesake;
 
 /// An icon laid out as text: its glyph of the icon font, in `color`.
 pub fn icon_galley(ui: &Ui, glyph: char, size: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
@@ -1954,7 +1978,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         (true, false, true) => (avail * 0.78, Some(x + avail * 0.82), None),
         _ => (avail, None, None),
     };
-    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&crate::backend::compact(n))));
+    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // On light pages the accent is deepened against the page, not the playing row's darker
     // fill: a pale one fell to 2:1 there.
     let title_col = if dimmed {
@@ -2348,6 +2372,16 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     (left, right || (more && left))
 }
 
+fn shelf_reveal_id(id: &str) -> egui::Id {
+    egui::Id::unique(("hscroll", id)).with("reveal")
+}
+
+/// Has the [`h_scroll`] of this `id` glide to its item `index` when it's next laid out:
+/// items added at its far end are out of sight until then.
+pub fn shelf_reveal(ctx: &egui::Context, id: &str, index: usize) {
+    ctx.data_mut(|d| d.insert_temp(shelf_reveal_id(id), index));
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
@@ -2380,9 +2414,17 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // page on from where it is now, not from where a flick would have stopped.
     let mut target: Option<f32> = ui.ctx().data(|d| d.get_temp(target_id));
     let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut go = None;
     if nudge != 0 {
         let t = shelf_page_target(&starts, step, target.unwrap_or(current), nudge);
         reached_end = nudge > 0 && count > visible && (t - last_start as f32 * step).abs() < 0.5;
+        go = Some(t);
+    }
+    // An item asked into view leads the shelf, or is on its last page.
+    if let Some(index) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id))) {
+        go = Some(index.min(last_start) as f32 * step);
+    }
+    if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
         ui.ctx().animate_value_with_time(anim_id, current, 0.0);
         (target, coast) = (Some(t), None);
@@ -2645,20 +2687,6 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
-    }
-}
-
-#[cfg(test)]
-mod artist_link_tests {
-    use crate::model::Link;
-
-    #[test]
-    fn an_unlinked_namesake_of_a_linked_credit_is_not_looked_up() {
-        let link = |name: &str, id: Option<&str>| Link { name: name.into(), id: id.map(Into::into) };
-        let row = [link("Nova", Some("UCnova")), link("Ash", None), link(" nova ", None)];
-        assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
-        assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
-        assert!(!super::has_namesake(&[link("Nova", None)], 0));
     }
 }
 

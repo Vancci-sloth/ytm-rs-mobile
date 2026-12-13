@@ -4,15 +4,15 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, tr, type Card as CardData, type Track } from '../core';
+import { act, go, tr, type Card as CardData, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Arrive, ArriveGroup, Later } from './arrive';
-import { playTarget, useActive } from './Card';
+import { Card, playTarget, useActive } from './Card';
 import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { M, MIcon } from './icon';
 import { openMenu } from './Menu';
-import { HScroll, ShelfHeader, useRoom } from './Shelf';
+import { HScroll, ShelfHeader, useCardWidth, useRoom, type ShelfMenu } from './Shelf';
 import { SongRow } from './SongRow';
 
 /** About how tall a shelf's heading is and the gap under a shelf (`Shelf.tsx`). */
@@ -50,9 +50,15 @@ function DialTile({ card, side }: { card: CardData; side: number }) {
   );
 }
 
+/** Speed dial's heading (`pages::speed_dial_shelf`): History at its end, where all that was
+ * played is, and the section's ⋮. */
+function DialHeader({ title, history, menu }: { title: string; history?: string | null; menu?: ShelfMenu | null }) {
+  return <ShelfHeader title={title} action={history ? { label: history, onPress: () => go({ kind: 'Library', id: 'History' }) } : undefined} menu={menu} />;
+}
+
 /** Speed dial: what the account plays most, nine squares to a page with dots under them
  * saying which page shows. A song plays, a playlist opens. */
-export function DialShelf({ title, cards }: { title: string; cards: CardData[] }) {
+export function DialShelf({ title, cards, history, menu }: { title: string; cards: CardData[]; history?: string | null; menu?: ShelfMenu | null }) {
   const t = useTheme();
   const room = useRoom();
   const [page, setPage] = useState(0);
@@ -67,7 +73,7 @@ export function DialShelf({ title, cards }: { title: string; cards: CardData[] }
     <Later height={SHELF_HEAD + height + 8 + SHELF_GAP}>
       <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} />
+          <DialHeader title={title} history={history} menu={menu} />
         </Arrive>
         <Arrive seq={1} rise={16}>
           <ScrollView
@@ -100,6 +106,43 @@ export function DialShelf({ title, cards }: { title: string; cards: CardData[] }
             </View>
           ) : null}
         </Arrive>
+      </ArriveGroup>
+    </Later>
+  );
+}
+
+/** Listen again's cards, smaller than a shelf's: three to a screen, the next one's edge
+ * showing; and the gap between them, and between the two rows. */
+const TWO_ROW_GAP = 12;
+const TWO_ROW_TEXT = 4 + 40 + 38;
+
+/** Listen again as the older Home sends it (a row of cards, `speed_dial` without the grid):
+ * two rows of smaller cards scrolling sideways together, as the desktop lays it out
+ * (`pages::two_row_shelf`), with History and the section's ⋮ on its heading. */
+export function TwoRowShelf({ title, cards, history, menu, onEnd }: { title: string; cards: CardData[]; history?: string | null; menu?: ShelfMenu | null; onEnd?(): void }) {
+  const w = Math.round(useCardWidth() * 0.75);
+  if (!cards.length) return null;
+  const columns = Math.ceil(cards.length / 2);
+  const rows = Math.min(2, cards.length);
+  return (
+    <Later height={SHELF_HEAD + rows * (w + TWO_ROW_TEXT) + (rows - 1) * TWO_ROW_GAP + SHELF_GAP}>
+      <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
+        <Arrive seq={0} rise={10}>
+          <DialHeader title={title} history={history} menu={menu} />
+        </Arrive>
+        <HScroll
+          count={columns}
+          itemW={w}
+          gap={TWO_ROW_GAP}
+          onEnd={onEnd}
+          item={(c) => (
+            <Arrive key={c} seq={1 + c} rise={16} style={{ width: w, rowGap: TWO_ROW_GAP, marginRight: c + 1 < columns ? TWO_ROW_GAP : 0 }}>
+              {cards.slice(2 * c, 2 * c + 2).map((card, r) => (
+                <Card key={r} card={card} width={w} even />
+              ))}
+            </Arrive>
+          )}
+        />
       </ArriveGroup>
     </Later>
   );
@@ -161,7 +204,7 @@ function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width:
 
 /** Playlists as panels (From your library, From the community), a panel a swipe.
  * `songs`: each playlist's first songs, by its id. */
-export function PanelsShelf({ title, cards, songs, more }: { title: string; cards: CardData[]; songs: Record<string, Track[]>; more?: { label: string; onPress(): void } }) {
+export function PanelsShelf({ title, cards, songs, more, menu }: { title: string; cards: CardData[]; songs: Record<string, Track[]>; more?: { label: string; onPress(): void }; menu?: ShelfMenu | null }) {
   const room = useRoom();
   if (!cards.length) return null;
   const w = room - 16;
@@ -169,7 +212,7 @@ export function PanelsShelf({ title, cards, songs, more }: { title: string; card
     <Later height={SHELF_HEAD + PANEL_H + SHELF_GAP}>
       <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} more={more} />
+          <ShelfHeader title={title} more={more} menu={menu} />
         </Arrive>
         <HScroll
           snap
@@ -222,7 +265,7 @@ function WideCard({ card, side }: { card: CardData; side: number }) {
 }
 
 /** Daily discover: its mix, then the songs picked for the day, a picture a swipe. */
-export function WideShelf({ title, cards, more }: { title: string; cards: CardData[]; more?: { label: string; onPress(): void } }) {
+export function WideShelf({ title, cards, more, menu }: { title: string; cards: CardData[]; more?: { label: string; onPress(): void }; menu?: ShelfMenu | null }) {
   const room = useRoom();
   if (!cards.length) return null;
   const w = room - 16;
@@ -230,7 +273,7 @@ export function WideShelf({ title, cards, more }: { title: string; cards: CardDa
     <Later height={SHELF_HEAD + w + SHELF_GAP}>
       <ArriveGroup style={{ marginBottom: SHELF_GAP }}>
         <Arrive seq={0} rise={10}>
-          <ShelfHeader title={title} more={more} />
+          <ShelfHeader title={title} more={more} menu={menu} />
         </Arrive>
         <HScroll
           snap

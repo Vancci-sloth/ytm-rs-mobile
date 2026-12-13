@@ -3,6 +3,7 @@
 // The core decides; this only keeps its last word where React can watch it.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { AppState, Dimensions, Linking, PermissionsAndroid } from 'react-native';
+import { getDocumentAsync } from 'expo-document-picker';
 import YtmCore, { type CoreEvent } from '../modules/ytm-core';
 
 export type Thumb = { url: string; width: number; height: number };
@@ -32,6 +33,9 @@ export type Track = {
   number?: number;
   /** An album's row by the album's own artists: no byline. */
   albumArtists?: boolean;
+  /** An album's row whose credit names artists with no link (`album_credit_videos`):
+   * `at` are those names' places in `artists`, a tap finds theirs from the song `video`. */
+  credit?: { video: string; at: number[] } | null;
   /** Downloaded: the row's mark (`download_mark`). */
   dl?: boolean;
 };
@@ -46,6 +50,8 @@ export type PlayerState = {
   queue: Track[];
   /** More songs are on their way to the queue's end (a radio asked for). */
   moreComing?: boolean;
+  /** Picking songs out of Up next: the rows picked, and what the bar says of them. */
+  picks?: { rows: number[]; label: string } | null;
   index: number | null;
   generation: number;
   playing: boolean;
@@ -67,6 +73,13 @@ export type PlayerState = {
   added?: (string | null)[];
   /** Listen together's room. */
   jam?: Jam;
+  /** The song version playing for a music video, or the music video for a song. */
+  playingAs?: Track | null;
+  /** The sleep timer: minutes left, at the song's end, or off. */
+  sleep?: { minutes: number } | 'songEnd' | null;
+  /** A-B repeat's stretch of the song playing, in seconds: where it starts, and where it
+   * goes back from once it has an end. */
+  abLoop?: { start: number; end: number | null } | null;
 };
 
 /** Listen together's room (mobile/rust/src/play.rs, `jam_json`): the code, who's in it,
@@ -82,6 +95,8 @@ export type Jam = {
   control: boolean;
   queue: boolean;
   order: 'added' | 'listener';
+  /** Songs each guest may have waiting (5, 10, 20), or null for no limit. */
+  guestWaiting: number | null;
   members: { name: string; host: boolean }[];
   people: string;
   name: string;
@@ -283,6 +298,7 @@ export function startCore() {
       } else if (p.type === 'ToastGone') {
         if (toasts.get()?.undo) toasts.set(null);
       }
+      else if (p.type === 'SaveText') saveText(p.save);
       else if (p.type === 'LyricMenu') lyricMenus.forEach((f) => f(p.items));
       else if (p.type === 'Recognize') recognizeCards.set(p.card);
     } else if (e.kind === 'openUrl') {
@@ -370,10 +386,10 @@ export function onLyricMenu(f: (items: MenuItem[]) => void) {
 }
 
 /** A menu row: its glyph's name, label and act; `choice` rows (a sort's) show a tick or nothing. */
-export type MenuItem = { divider: true } | { glyph: string | null; label: string; act: object; choice?: boolean; divider?: undefined };
+export type MenuItem = { divider: true } | { glyph: string | null; label: string; act: object; choice?: boolean; value?: string; divider?: undefined };
 
-/** A song's or a card's menu, as the core lists it. */
-export const menuOf = (of: MenuOf): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
+/** A song's or a card's menu, or Now playing's seek line's, as the core lists it. */
+export const menuOf = (of: MenuOf | SeekMenuOf): MenuItem[] => JSON.parse(YtmCore.menu(JSON.stringify(of)));
 /** `of`'s menu kept on show (Now playing's actions): read again as the core's content
  * changes (saved, downloaded). */
 export function useMenu(of: MenuOf, key: string): MenuItem[] {
@@ -383,8 +399,12 @@ export function useMenu(of: MenuOf, key: string): MenuItem[] {
   return useMemo(() => menuOf(of), [key, revision]);
 }
 /** Whose menu: a song's (`queued`, its place in Up next; `row`, its row on the playlist
- * page shown; `entry`, its place in the queue, played from a playlist row), or a card's. */
-export type MenuOf = { track: Track; album?: string | null; queued?: number; row?: number; entry?: number } | { card: Card };
+ * page shown; `entry`, its place in the queue, played from a playlist row; `player`, Now
+ * playing's own: the song heard, with the sleep timer and the rest; `lyrics`, adding Search
+ * lyrics…, for Now playing on a song: mobile/rust/src/play/lyrics.rs), or a card's. */
+export type MenuOf = { track: Track; album?: string | null; queued?: number; row?: number; entry?: number; player?: true; lyrics?: boolean } | { card: Card };
+/** What a long press at `secs` on Now playing's seek line can do with an A-B loop. */
+export type SeekMenuOf = { player: 'loop'; secs: number };
 
 /** Now playing's Comments panel (mobile/rust/src/comments_view.rs). */
 export type CommentRow =
@@ -516,7 +536,7 @@ export function transferAct(a: object) {
   shells.set(readShell());
 }
 /** The card that follows the transfer above the player (`transfer::sidebar_card`), or null. */
-export type TransferCard = { title: string; status: string; frac: number; review: boolean };
+export type TransferCard = { title: string; status: string; frac: number; review: boolean; /** With no transfer: a synced playlist that needs a look (`synced_card`). */ synced?: boolean };
 let cardView: { revision: number; view: TransferCard | null } | null = null;
 function readCard(): TransferCard | null {
   const revision = revisions.get();
@@ -568,6 +588,8 @@ export type SettingControl =
   | { kind: 'appicons'; tiles: { id: string; name: string; selected: boolean }[] }
   | { kind: 'busy' }
   | { kind: 'playOn'; label: string }
+  /** Sign in with cookies: a pill that opens a sheet to paste them in (ui/CookieSheet.tsx). */
+  | { kind: 'cookies'; label: string; title: string; instructions: string; hint: string; submit: string }
   | { kind: 'none' };
 export type SettingRow = { key: string; title: string; desc: string | null; enabled: boolean; control: SettingControl; badge?: 'spotify' | null };
 export type SettingSection = { title: string; heading: boolean; value: string | null; note: string | null; rows: SettingRow[]; below: string | null };
@@ -599,9 +621,31 @@ export const useSettings = (tab: string | null, query: string) => useSyncExterna
 let appIconSoon: { id: string; ids: string[] } | null = null;
 
 /** A setting changed (a row's key, its new value or a pill's act). */
+/** A file the core made (a playlist's Export, the settings file), saved where the person
+ * picks in Android's own save dialog; how it went goes back to the core as `back`, for
+ * its toast. Backed out of, nothing is said. */
+export type SaveText = { name: string; mime: string; text: string; back: object };
+export function saveText(s: SaveText) {
+  YtmCore.saveTextDocument(s.name, s.mime, s.text).then(
+    (ok) => ok && act({ ...s.back, ok: true }),
+    (e) => act({ ...s.back, ok: false, error: String(e?.message ?? e) }),
+  );
+}
+
 export function setSetting(key: string, value: unknown) {
   const out = JSON.parse(YtmCore.settingsSet(key, JSON.stringify(value)));
   if (out.copy) YtmCore.copy(out.copy);
+  if (out.saveText) saveText(out.saveText);
+  // A file to bring in (the settings file): its copy goes back as `key`'s value.
+  if (out.pickFile) {
+    const { mime, key: then } = out.pickFile as { mime: string[]; key: string };
+    getDocumentAsync({ type: mime, copyToCacheDirectory: true })
+      .then((r) => {
+        const uri = !r.canceled && r.assets?.[0]?.uri;
+        if (uri) setSetting(then, uri);
+      })
+      .catch(() => {});
+  }
   if (out.toast) toasts.set({ text: out.toast, at: Date.now() });
   if (out.restart) YtmCore.restart();
   // The launcher's icon switches once the app is in the background: Android closes the

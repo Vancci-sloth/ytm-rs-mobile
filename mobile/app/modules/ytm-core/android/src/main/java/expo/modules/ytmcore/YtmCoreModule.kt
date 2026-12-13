@@ -36,6 +36,9 @@ object CoreNative {
   external fun stageDetach(handle: Long)
 }
 
+/** `saveTextDocument`'s request to Android's save dialog (the document picker's is 4137). */
+private const val SAVE_DOCUMENT_CODE = 7311
+
 /**
  * The Rust core (mobile/rust), for JavaScript. Requests go in as JSON; everything the
  * core says comes back through the `onCoreEvent` event (see CoreHost).
@@ -44,6 +47,9 @@ class YtmCoreModule : Module() {
   /** The window whose insets are watched, and what they were last said to be. */
   private var watched: android.view.View? = null
   private var lastInsets: Map<String, Float>? = null
+
+  /** A save Android's dialog is open for (`saveTextDocument`): the text and who waits. */
+  private var pendingSave: Pair<String, expo.modules.kotlin.Promise>? = null
 
   private fun insetsOf(view: android.view.View?): Map<String, Float> {
     val insets = view?.let { androidx.core.view.ViewCompat.getRootWindowInsets(it) }
@@ -175,6 +181,14 @@ class YtmCoreModule : Module() {
 
     Function("commentsAct") { json: String ->
       uniffi.ytm_mobile.commentsAct(json)
+    }
+
+    Function("lyricsView") {
+      uniffi.ytm_mobile.lyricsView()
+    }
+
+    Function("lyricsAct") { json: String ->
+      uniffi.ytm_mobile.lyricsAct(json)
     }
 
     Function("transfer") {
@@ -348,6 +362,55 @@ class YtmCoreModule : Module() {
       val context = appContext.reactContext ?: return@Function
       val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
       clipboard.setPrimaryClip(android.content.ClipData.newPlainText("link", text))
+    }
+
+    // A file the core made (a playlist's Export, the settings file): Android's own save
+    // dialog asks where it goes, as the desktop's file picker does. True once written,
+    // false when the person backed out.
+    AsyncFunction("saveTextDocument") { name: String, mime: String, text: String, promise: expo.modules.kotlin.Promise ->
+      if (pendingSave != null) {
+        promise.reject("ERR_SAVE_IN_PROGRESS", "A save is already open", null)
+        return@AsyncFunction
+      }
+      val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+        type = mime
+        putExtra(android.content.Intent.EXTRA_TITLE, name)
+      }
+      pendingSave = text to promise
+      try {
+        appContext.throwingActivity.startActivityForResult(intent, SAVE_DOCUMENT_CODE)
+      } catch (e: Exception) {
+        pendingSave = null
+        promise.reject("ERR_SAVE", e.message ?: e.toString(), e)
+      }
+    }
+
+    OnActivityResult { _, (requestCode, resultCode, data) ->
+      if (requestCode != SAVE_DOCUMENT_CODE) return@OnActivityResult
+      val (text, promise) = pendingSave ?: return@OnActivityResult
+      pendingSave = null
+      val uri = data?.data
+      if (resultCode != android.app.Activity.RESULT_OK || uri == null) {
+        promise.resolve(false)
+        return@OnActivityResult
+      }
+      val resolver = appContext.reactContext?.contentResolver
+      if (resolver == null) {
+        promise.reject("ERR_SAVE", "No app context", null)
+        return@OnActivityResult
+      }
+      // Off the main thread: a file in the cloud can take a while to write.
+      Thread {
+        try {
+          // "wt" empties a file picked again; a provider without it takes "w".
+          val out = try { resolver.openOutputStream(uri, "wt") } catch (_: Exception) { resolver.openOutputStream(uri, "w") }
+          out?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: throw java.io.IOException("Couldn't open $uri")
+          promise.resolve(true)
+        } catch (e: Exception) {
+          promise.reject("ERR_SAVE", e.message ?: e.toString(), e)
+        }
+      }.start()
     }
 
     Function("position") {

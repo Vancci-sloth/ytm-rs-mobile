@@ -110,6 +110,10 @@ declare class YtmCoreModule extends NativeModule<Events> {
   comments(): string;
   /** Something tapped or typed on the Comments panel, as JSON (`{ type: 'Toggle', id, token }`…). */
   commentsAct(json: string): void;
+  /** Now playing's lyrics options and Search lyrics, as JSON (mobile/rust/src/play/lyrics.rs). */
+  lyricsView(): string;
+  /** Something tapped or typed on the lyrics options or Search lyrics, as JSON (`{ type: 'Source', key }`…). */
+  lyricsAct(json: string): void;
   /** The Spotify transfer's page, as JSON (mobile/rust/src/transfer_view.rs). */
   transfer(): string;
   /** Something tapped or typed on the transfer's page, as JSON; `{copy}` comes back. */
@@ -128,6 +132,9 @@ declare class YtmCoreModule extends NativeModule<Events> {
   restart(): void;
   /** Puts text on the clipboard. */
   copy(text: string): void;
+  /** Asks where to save `text` with Android's own save dialog, `suggestedName` filled in:
+   * true once written, false if backed out of; rejects when it couldn't be written. */
+  saveTextDocument(suggestedName: string, mimeType: string, text: string): Promise<boolean>;
   /** Where the song is, as JSON: `{ pos, total, playing, buffering }`, seconds. */
   position(): string;
   /** A cover from a list's thumbnails (JSON) to draw `px` physical pixels wide, as JSON:

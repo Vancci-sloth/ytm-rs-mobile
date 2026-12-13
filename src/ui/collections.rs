@@ -645,6 +645,10 @@ fn count_of(part: &str) -> Option<(u64, &str)> {
     Some((n.replace(',', "").parse().ok()?, noun))
 }
 
+/// Playlists made here stay listed until the library has them (the core's, shared with
+/// the phone).
+pub(super) use crate::lists::keep_made;
+
 #[cfg(test)]
 mod tests {
     use super::super::lists::Lists;

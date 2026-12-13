@@ -10,7 +10,9 @@ import { colorOf, useTheme } from '../theme';
 import { Arrive, ArriveGroup } from '../ui/arrive';
 import { useActive } from '../ui/Card';
 import { Cover } from '../ui/Cover';
+import { CoverPreview } from '../ui/CoverPreview';
 import { IconButton, Pill, RoundButton } from '../ui/controls';
+import { CreditLine, type Credit } from '../ui/CreditLine';
 import { I, Icon, M, MIcon } from '../ui/icon';
 import { openItems } from '../ui/Menu';
 import { PlayButton } from '../ui/PlayButton';
@@ -20,22 +22,33 @@ import { GUTTER } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
 import { setTopHero, TOP_H, topHeroScroll, useScrolledPast } from '../ui/TopBar';
 import { Linked, SongRow } from '../ui/SongRow';
+import { SyncedTag, type Synced } from '../ui/SyncedTag';
 import { Note, Placeholder } from './common';
 
 export type ListData = {
   id: string;
   isAlbum: boolean;
   own: boolean;
+  /** More › Export: a playlist (not an album or a show). */
+  export?: boolean;
   /** Its Download: what it says, and what it does (null: not a button). */
   download: { label: string; glyph: string; act: object | null } | null;
   /** More › Keep downloaded, for a playlist signed in. */
   keep: { glyph: string; label: string; act: object } | null;
+  /** More › Hide from Library, or Show in Library, for a playlist in it. */
+  hide?: { glyph: string | null; label: string; act: object } | null;
+  /** Someone else's playlist, signed in: Save to library, or Remove from library. */
+  save?: { saved: boolean; label: string; act: object } | null;
+  /** A playlist played partway and left: Resume, from the song it got to (`index`). */
+  resume?: { label: string; from: string; index: number } | null;
   kind: string;
   title: string;
   byline: string;
   artists: Link[];
   stats: string | null;
   description: string | null;
+  /** The description's closing credit (Wikipedia's), taken off it. */
+  credit?: Credit;
   thumbs: Thumb[];
   mix: string | null;
   tracks: Track[];
@@ -52,6 +65,8 @@ export type ListData = {
   movable?: boolean;
   /** History as played: the days it's filed under, each with the row it starts at. */
   days?: { at: number; label: string }[] | null;
+  /** Kept in sync with a Spotify playlist: its tag and sync menu (ui/SyncedTag.tsx). */
+  synced?: Synced | null;
 };
 
 /** Songs picked to act on together (`Selection`): their rows, and what the bar shows. */
@@ -229,24 +244,28 @@ function SelectionBar({ s }: { s: Extract<Select, { on: true }> }) {
   );
 }
 
-/** A long description: two lines, and More opens all of it (`Action::Description`). */
-function Description({ title, text }: { title: string; text: string }) {
+/** A long description: two lines, and More opens all of it (`Action::Description`), with
+ * Wikipedia's credit on a line of its own under it, its links opening in the browser. */
+function Description({ title, text, credit }: { title: string; text: string | null; credit?: Credit }) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   return (
     <View style={{ marginTop: 9, alignItems: 'center' }}>
       {/* Two lines, as YouTube Music cuts it: a tap opens all of it. */}
       <Text numberOfLines={2} onPress={() => setOpen(true)} style={[t.font('regular', 12), { color: t.color.textDim, textAlign: 'center' }]}>
-        {text}
+        {text ?? tr('player-more')}
       </Text>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={{ flex: 1, backgroundColor: t.shade(0.55), justifyContent: 'center', padding: 24 }} onPress={() => setOpen(false)}>
           <Pressable style={{ maxHeight: '80%', borderRadius: t.tokens.radius.menu, backgroundColor: t.color.menuSolid, padding: 24 }}>
             <Text style={[t.font('bold', 20), { color: t.color.text, marginBottom: 12 }]}>{title}</Text>
             <ScrollView>
-              <Text selectable style={[t.font('regular', 14), { color: t.color.textDim }]}>
-                {text}
-              </Text>
+              {text ? (
+                <Text selectable style={[t.font('regular', 14), { color: t.color.textDim }]}>
+                  {text}
+                </Text>
+              ) : null}
+              <CreditLine credit={credit} />
             </ScrollView>
           </Pressable>
         </Pressable>
@@ -269,7 +288,26 @@ function moreOf(d: ListData) {
           : []),
         ...(first ? [{ glyph: 'RADIO', label: tr('ui-radio'), act: d.mix ? { type: 'Mix', track: first, mix: d.mix } : { type: 'Radio', track: first } }] : []),
         { glyph: 'LINK', label: tr('ui-share'), act: { type: 'Share', target: d.target } },
+        // The desktop's Export submenu: its two formats come up as a sheet of their own.
+        ...(d.export
+          ? [
+              {
+                glyph: 'UPLOAD',
+                label: tr('ui-export-playlist'),
+                act: {
+                  type: 'Items',
+                  head: { title: tr('dialog-export-playlist'), sub: d.title },
+                  items: (['csv', 'json'] as const).map((format) => ({
+                    glyph: 'UPLOAD',
+                    label: tr(format === 'csv' ? 'dialog-export-csv' : 'dialog-export-json'),
+                    act: { type: 'ExportPlaylist', id: d.id, title: d.title, format },
+                  })),
+                },
+              },
+            ]
+          : []),
         ...(d.keep ? [d.keep] : []),
+        ...(d.hide ? [d.hide] : []),
         // Only your own playlists can be edited or deleted (`pages.rs`, `own`).
         ...(d.own
           ? [
@@ -320,6 +358,9 @@ function Header({ d }: { d: ListData }) {
   const bg = colorOf(t.color.bg);
   const wash = (a: number) => `rgba(${bg[0]},${bg[1]},${bg[2]},${a})`;
   const active = useActive(d.target);
+  // An album's cover opens big (`Action::PreviewAlbumCover`).
+  const [preview, setPreview] = useState(false);
+  const previews = d.isAlbum && d.thumbs.length > 0;
   const play = () => {
     if (active != null) act({ type: 'TogglePlay' });
     else if (d.sorted) act({ type: 'PlayFound', tracks: d.sorted.map((i) => d.tracks[i]), index: 0 });
@@ -332,7 +373,14 @@ function Header({ d }: { d: ListData }) {
   return (
     <View>
       <View style={{ marginHorizontal: -GUTTER, height: side, alignItems: 'center' }}>
-        <Cover thumbs={d.thumbs} side={side} radius={0} />
+        {previews ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={tr('ui-preview-album-cover')} onPress={() => setPreview(true)}>
+            <Cover thumbs={d.thumbs} side={side} radius={0} />
+          </Pressable>
+        ) : (
+          <Cover thumbs={d.thumbs} side={side} radius={0} />
+        )}
+        {previews ? <CoverPreview thumbs={d.thumbs} open={preview} onClose={() => setPreview(false)} /> : null}
         <LinearGradient pointerEvents="none" colors={[wash(0.5), wash(0)]} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: insets.top + TOP_H + 36 }} />
         <LinearGradient pointerEvents="none" colors={[wash(0), wash(0.6), wash(1)]} locations={[0, 0.72, 1]} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: side * 0.38 }} />
       </View>
@@ -340,14 +388,16 @@ function Header({ d }: { d: ListData }) {
         <Text numberOfLines={2} style={[t.font(app.header_title_weight ?? 'bold', titlePx), { color: t.color.text, textAlign: 'center' }]}>
           {d.title}
         </Text>
-        {d.description ? <Description title={d.title} text={d.description} /> : null}
+        {d.description || d.credit?.length ? <Description title={d.title} text={d.description} credit={d.credit} /> : null}
         <View style={{ minHeight: 26, marginTop: 8, justifyContent: 'center' }}>
           <Linked text={about ? `${d.byline} • ${about}` : d.byline} links={d.artists} style={{ ...t.font('regular', 14), textAlign: 'center' }} color={t.color.textDim} linkColor={t.color.text} lines={2} />
         </View>
+        {d.synced ? <SyncedTag tag={d.synced} /> : null}
       </View>
       <View style={{ height: 16 }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {d.download ? <RoundButton glyph={(I as Record<string, string>)[d.download.glyph] ?? I.DOWNLOAD} label={d.download.label} onPress={() => d.download?.act && act(d.download.act)} /> : null}
+        {d.save ? <RoundButton symbol glyph={d.save.saved ? M.LIBRARY_ADDED : M.LIBRARY_ADD} label={d.save.label} onPress={() => d.save && act(d.save.act)} /> : null}
         {d.own ? (
           <RoundButton symbol glyph={M.EDIT} label={tr('ui-edit')} onPress={() => act({ type: 'EditPlaylist' })} />
         ) : first ? (
@@ -362,10 +412,26 @@ function Header({ d }: { d: ListData }) {
         ) : null}
         <PlayButton radius={28} playing={active === true} buffering={false} onPress={play} />
       </View>
+      {/* Played partway and left for something else: on from the song it got to, which the
+          line beside it names (`pages::collection`'s Resume). */}
+      {d.resume ? <ResumeLine resume={d.resume} tracks={d.tracks} /> : null}
       {/* A download under way says how far it is. */}
       {d.download && d.download.glyph !== 'DOWNLOAD' ? <Text style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 8 }]}>{d.download.label}</Text> : null}
       <FindTools d={d} />
       <View style={{ height: 16 }} />
+    </View>
+  );
+}
+
+/** Resume, and the song it goes on from. */
+function ResumeLine({ resume, tracks }: { resume: NonNullable<ListData['resume']>; tracks: Track[] }) {
+  const t = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16 }}>
+      <Pill label={resume.label} glyph={I.HISTORY} onPress={() => act({ type: 'Play', tracks, index: resume.index })} />
+      <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim, flex: 1 }]}>
+        {resume.from}
+      </Text>
     </View>
   );
 }

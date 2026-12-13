@@ -6,6 +6,10 @@
 //! no PO token for them, so this path is used only when the account has Premium;
 //! otherwise googlevideo cuts the stream off after about 1 MiB.
 //! Mirrors yt-dlp's `web_music` client; update together if YouTube changes it.
+//!
+//! Without Premium, the same songs come from the signed-in TV client
+//! ([`Session::tv_audio_stream`]), whose streams play whole without a PO token: what
+//! yt-dlp plays them with (`tv_downgraded`), done here so nothing has to be run.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,13 +20,25 @@ use sha1::{Digest, Sha1};
 
 use crate::innertube::{Stream, Want};
 use crate::locale::ENGLISH;
-use crate::jsc::Solver;
+use crate::jsc::{Player, Solver};
 
 /// File types YouTube Music accepts for upload.
 pub const UPLOAD_EXTS: &[&str] = &["mp3", "m4a", "flac", "ogg", "wma"];
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VERSION: &str = "1.20260707.12.00";
+
+/// The TV client as yt-dlp 2026.12.06 asks as for a signed-in song (`tv_downgraded` in
+/// `yt_dlp/extractor/youtube/_base.py`): an older TVHTML5, whose URLs are solved with the
+/// `tcl` build of the TV player ([`crate::jsc::Variant::Tv`]). Update together.
+const TV_VERSION: &str = "5.20260707";
+pub const TV_UA: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version";
+
+/// How long a signed-in request may take, its connecting included.
+fn request_wait() -> std::time::Duration {
+    // The Premium check's browse page is about 1 MB, slow through Tor.
+    std::time::Duration::from_secs(if crate::proxy::active().resolve().is_some() { 30 } else { 10 })
+}
 
 /// `resp` if it succeeded; otherwise its status with the start of what the server said,
 /// which says why (a bare status doesn't).
@@ -311,13 +327,7 @@ impl Session {
             .header("X-YouTube-Client-Version", version)
             .header("Origin", origin)
             .header("X-Origin", origin);
-        let resp = self
-            .sign(req, origin)?
-            // The Premium check's browse page is about 1 MB, slow through Tor.
-            .timeout(std::time::Duration::from_secs(if crate::proxy::active().resolve().is_some() { 30 } else { 10 }))
-            .json(&body)
-            .send()
-            .await?;
+        let resp = self.sign(req, origin)?.timeout(request_wait()).json(&body).send().await?;
         self.note_replaced(resp.headers());
         Ok(resp.error_for_status()?.json().await?)
     }
@@ -392,16 +402,50 @@ impl Session {
     /// The web player's answer for `video_id`, if it's playable. `sts`: the player
     /// script's signature timestamp, see [`player_body`].
     async fn player(&self, http: &reqwest::Client, video_id: &str, sts: u32) -> anyhow::Result<Value> {
-        let resp = self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), player_body(video_id, sts)).await?;
-        let status = &resp["playabilityStatus"];
-        if status["status"] != "OK" {
-            return Err(crate::innertube::Refused {
-                status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
-                reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
-            }
-            .into());
+        playable(self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), player_body(video_id, sts)).await?)
+    }
+
+    /// The signed-in TV player's answer for `video_id`, if it's playable, asked as yt-dlp
+    /// asks (`_extract_player_response` with `tv_downgraded`): the session's cookies and
+    /// its SAPISIDHASH for www.youtube.com, its visitor ID, and `sts` from the `tcl` build.
+    async fn tv_player(&self, http: &reqwest::Client, video_id: &str, sts: u32) -> anyhow::Result<Value> {
+        const ORIGIN: &str = "https://www.youtube.com";
+        let mut req = http
+            .post(format!("{ORIGIN}/youtubei/v1/player?prettyPrint=false"))
+            .header("User-Agent", TV_UA)
+            .header("X-YouTube-Client-Name", "7")
+            .header("X-YouTube-Client-Version", TV_VERSION)
+            .header("Origin", ORIGIN)
+            .header("X-Origin", ORIGIN);
+        if let Some(v) = &self.visitor_data {
+            req = req.header("X-Goog-Visitor-Id", v);
         }
-        Ok(resp)
+        let resp = self.sign(req, ORIGIN)?.timeout(request_wait()).json(&tv_player_body(video_id, sts)).send().await?;
+        self.note_replaced(resp.headers());
+        playable(resp.error_for_status()?.json().await?)
+    }
+
+    /// The stream `pick_format` takes for `want` from the signed-in TV player: what plays
+    /// a song that needs an account (age-restricted, an upload) without Premium, whose
+    /// web player's streams stop after 1 MiB without a PO token. The first song after a
+    /// new player version waits while `solver` prepares its `tcl` build (seconds, once).
+    pub async fn tv_audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, want: Want) -> anyhow::Result<TvStream> {
+        let player = solver.tv_player(http).await?;
+        let resp = self.tv_player(http, video_id, player.sts).await?;
+        let formats = tv_formats(&resp);
+        let f = pick_format(&formats, want).ok_or_else(|| anyhow::anyhow!("no audio stream in TV player response"))?;
+        log::info!("TV: {video_id} itag {} ({} kbps)", f["itag"], f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
+        let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
+        let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
+        let loudness_db = crate::innertube::loudness(&resp, f);
+        let url = solved_url(f, solver, &player).await?;
+        let wait = ad_wait(&resp);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
+        Ok(TvStream {
+            stream: Stream { url, size, duration_ms, loudness_db, opus: is_opus(f) },
+            // As yt-dlp counts it: from the next whole second.
+            available_at: (wait > 0.0).then(|| now.ceil() + wait),
+        })
     }
 
     /// The episode's file when `video_id` is from a podcast added by RSS, `None` for
@@ -428,37 +472,64 @@ impl Session {
         let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
         let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
         let loudness_db = crate::innertube::loudness(&resp, f);
-
-        // Either a plain URL, or `signatureCipher` = s=<challenge>&sp=<param>&url=<url>.
-        let (raw, cipher) = match f["url"].as_str() {
-            Some(u) => (u.to_owned(), None),
-            None => {
-                let c = f["signatureCipher"].as_str().ok_or_else(|| anyhow::anyhow!("format has no URL"))?;
-                let q: Vec<(String, String)> = Url::parse(&format!("http://x/?{c}"))?.query_pairs().into_owned().collect();
-                let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-                let url = get("url").ok_or_else(|| anyhow::anyhow!("cipher has no url"))?;
-                let s = get("s").ok_or_else(|| anyhow::anyhow!("cipher has no signature"))?;
-                (url, Some((s, get("sp").unwrap_or_else(|| "signature".into()))))
-            }
-        };
-        let mut url = Url::parse(&raw)?;
-        let mut pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
-        let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
-        let (n_out, sig_out) = solver.solve(&player, n, cipher.as_ref().map(|(s, _)| s.clone())).await?;
-        if let Some(n) = n_out {
-            pairs.iter_mut().filter(|(k, _)| k == "n").for_each(|(_, v)| *v = n.clone());
-        }
-        if let (Some(sig), Some((_, sp))) = (sig_out, cipher) {
-            pairs.push((sp, sig));
-        }
-        url.query_pairs_mut().clear().extend_pairs(pairs);
-        Ok(Audio::YouTube(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f) }))
+        let url = solved_url(f, solver, &player).await?;
+        Ok(Audio::YouTube(Stream { url, size, duration_ms, loudness_db, opus: is_opus(f) }))
     }
+}
+
+/// `f`'s URL with its challenges solved with `player`'s script: its `n`, and its
+/// signature when it comes as `signatureCipher` (s=<challenge>&sp=<param>&url=<url>).
+async fn solved_url(f: &Value, solver: &Solver, player: &Player) -> anyhow::Result<String> {
+    let (raw, cipher) = match f["url"].as_str() {
+        Some(u) => (u.to_owned(), None),
+        None => {
+            let c = f["signatureCipher"].as_str().ok_or_else(|| anyhow::anyhow!("format has no URL"))?;
+            let q: Vec<(String, String)> = Url::parse(&format!("http://x/?{c}"))?.query_pairs().into_owned().collect();
+            let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+            let url = get("url").ok_or_else(|| anyhow::anyhow!("cipher has no url"))?;
+            let s = get("s").ok_or_else(|| anyhow::anyhow!("cipher has no signature"))?;
+            (url, Some((s, get("sp").unwrap_or_else(|| "signature".into()))))
+        }
+    };
+    let mut url = Url::parse(&raw)?;
+    let mut pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
+    let (n_out, sig_out) = solver.solve(player, n, cipher.as_ref().map(|(s, _)| s.clone())).await?;
+    if let Some(n) = n_out {
+        pairs.iter_mut().filter(|(k, _)| k == "n").for_each(|(_, v)| *v = n.clone());
+    }
+    if let (Some(sig), Some((_, sp))) = (sig_out, cipher) {
+        pairs.push((sp, sig));
+    }
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+    Ok(url.into())
+}
+
+/// A player's answer, if it says the video plays; otherwise its `playabilityStatus`.
+fn playable(resp: Value) -> anyhow::Result<Value> {
+    let status = &resp["playabilityStatus"];
+    if status["status"] != "OK" {
+        return Err(crate::innertube::Refused {
+            status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
+            reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
+        }
+        .into());
+    }
+    Ok(resp)
 }
 
 pub enum Audio {
     YouTube(Stream),
     Feed(Feed),
+}
+
+/// A stream from the signed-in TV player.
+pub struct TvStream {
+    pub stream: Stream,
+    /// When googlevideo serves it (Unix time, s): the TV player's URLs come with the ad
+    /// before the song, and are refused (HTTP 403) until it would have played. `None`
+    /// when there's none.
+    pub available_at: Option<f64>,
 }
 
 /// An episode of a podcast YouTube Music took from an RSS feed: the feed's own file
@@ -481,6 +552,72 @@ fn player_body(video_id: &str, sts: u32) -> Value {
         "contentCheckOk": true,
         "racyCheckOk": true,
     })
+}
+
+/// The signed-in TV player's request for `video_id`, as yt-dlp sends it for
+/// `tv_downgraded`. `sts`: the `tcl` build's 8-digit signature timestamp.
+fn tv_player_body(video_id: &str, sts: u32) -> Value {
+    json!({
+        // English: why it can't play is matched as English text (`ui::responses`).
+        "context": {"client": {
+            "clientName": "TVHTML5",
+            "clientVersion": TV_VERSION,
+            "userAgent": TV_UA,
+            "hl": ENGLISH.hl,
+            "gl": ENGLISH.gl,
+            "timeZone": "UTC",
+            "utcOffsetMinutes": 0,
+        }},
+        "videoId": video_id,
+        "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": sts}},
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    })
+}
+
+/// The TV player's audio formats that can play: not under DRM (an experiment puts all
+/// of that client's under it for some accounts), and with a URL (not SABR only), as
+/// yt-dlp keeps them.
+fn tv_formats(resp: &Value) -> Vec<Value> {
+    let all = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    all.iter().filter(|f| f.get("drmFamilies").is_none() && (f["url"].is_string() || f["signatureCipher"].is_string())).cloned().collect()
+}
+
+/// How long the ads before the song last (s), as yt-dlp counts them
+/// (`_get_available_at_timestamp`): an ad placed at the start, or slotted before the
+/// content (alone or in a sequence), each for its length, or until it may be skipped.
+fn ad_wait(resp: &Value) -> f64 {
+    let mut renderers: Vec<&Value> = Vec::new();
+    for p in resp["adPlacements"].as_array().into_iter().flatten() {
+        let r = &p["adPlacementRenderer"];
+        if r["config"]["adPlacementConfig"]["kind"] == "AD_PLACEMENT_KIND_START" {
+            renderers.push(&r["renderer"]["instreamVideoAdRenderer"]);
+        }
+    }
+    for s in resp["adSlots"].as_array().into_iter().flatten() {
+        let r = &s["adSlotRenderer"];
+        if r["adSlotMetadata"]["triggerEvent"] != "SLOT_TRIGGER_EVENT_BEFORE_CONTENT" {
+            continue;
+        }
+        let content = &r["fulfillmentContent"]["fulfilledLayout"]["playerBytesAdLayoutRenderer"]["renderingContent"];
+        renderers.push(&content["instreamVideoAdRenderer"]);
+        for layout in content["playerBytesSequentialLayoutRenderer"]["sequentialLayouts"].as_array().into_iter().flatten() {
+            renderers.push(&layout["playerBytesAdLayoutRenderer"]["renderingContent"]["instreamVideoAdRenderer"]);
+        }
+    }
+    renderers
+        .into_iter()
+        .filter(|r| r.is_object())
+        .filter_map(|r| {
+            let skip = r["skipOffsetMilliseconds"].as_f64().or_else(|| r["skipOffsetMilliseconds"].as_str()?.parse().ok()).map(|ms| ms / 1000.0);
+            // `playerVars` is a query string; its last `length_seconds`.
+            let length = || {
+                let vars = r["playerVars"].as_str()?;
+                Url::parse(&format!("http://x/?{vars}")).ok()?.query_pairs().filter(|(k, _)| k == "length_seconds").last()?.1.parse::<f64>().ok()
+            };
+            skip.or_else(length)
+        })
+        .sum()
 }
 
 /// The web player's `isExternallyHostedPodcast`: its one progressive format is the
@@ -560,6 +697,94 @@ mod tests {
         assert_eq!(body["videoId"], "M77cW_SUPm4");
         assert_eq!(body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"], 20412);
         assert_eq!(body["context"]["client"]["clientName"], "WEB_REMIX");
+    }
+
+    #[test]
+    fn the_tv_player_is_asked_as_yt_dlps_downgraded_tv_client() {
+        let body = tv_player_body("dQw4w9WgXcQ", 20_795_001);
+        assert_eq!(body["context"]["client"]["clientName"], "TVHTML5");
+        assert_eq!(body["context"]["client"]["clientVersion"], "5.20260707");
+        assert_eq!(body["context"]["client"]["userAgent"], TV_UA);
+        assert_eq!(body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"], 20_795_001);
+        assert_eq!((body["contentCheckOk"].as_bool(), body["racyCheckOk"].as_bool()), (Some(true), Some(true)));
+    }
+
+    #[test]
+    fn the_tv_players_drm_and_urlless_formats_are_left_out() {
+        let resp = json!({"streamingData": {"adaptiveFormats": [
+            {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "drmFamilies": ["WIDEVINE"], "url": "https://a/drm"},
+            {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\""},
+            {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "signatureCipher": "s=abc&sp=sig&url=https%3A%2F%2Fa%2F140"},
+        ]}});
+        let formats = tv_formats(&resp);
+        assert_eq!(formats.len(), 1);
+        // So a song whose Opus is under DRM plays its AAC.
+        assert_eq!(pick_format(&formats, Want::Play).map(|f| f["itag"].as_u64()), Some(Some(140)));
+        assert!(tv_formats(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn the_ads_before_a_song_are_waited_out_as_yt_dlp_counts_them() {
+        // A 6 s ad at the start, as the TV player places it.
+        let placed = json!({"adPlacements": [
+            {"adPlacementRenderer": {"config": {"adPlacementConfig": {"kind": "AD_PLACEMENT_KIND_START"}}, "renderer": {"instreamVideoAdRenderer": {"playerVars": "length_seconds=6&video_id=x"}}}},
+            // One at the end, and one with no ad in it, count for nothing.
+            {"adPlacementRenderer": {"config": {"adPlacementConfig": {"kind": "AD_PLACEMENT_KIND_END"}}, "renderer": {"instreamVideoAdRenderer": {"playerVars": "length_seconds=30"}}}},
+            {"adPlacementRenderer": {"config": {"adPlacementConfig": {"kind": "AD_PLACEMENT_KIND_START"}}, "renderer": {"adBreakServiceRenderer": {}}}},
+        ]});
+        assert_eq!(ad_wait(&placed), 6.0);
+        // Slotted before the content: a skippable one until it may be skipped (5.5 s), and
+        // a sequence's each for its length.
+        let ad = |vars: &str, skip: Option<u64>| {
+            let mut r = json!({"playerVars": vars});
+            if let Some(ms) = skip {
+                r["skipOffsetMilliseconds"] = json!(ms);
+            }
+            json!({"playerBytesAdLayoutRenderer": {"renderingContent": {"instreamVideoAdRenderer": r}}})
+        };
+        let slotted = json!({"adSlots": [
+            {"adSlotRenderer": {"adSlotMetadata": {"triggerEvent": "SLOT_TRIGGER_EVENT_BEFORE_CONTENT"}, "fulfillmentContent": {"fulfilledLayout": ad("length_seconds=15", Some(5500))}}},
+            {"adSlotRenderer": {"adSlotMetadata": {"triggerEvent": "SLOT_TRIGGER_EVENT_BEFORE_CONTENT"}, "fulfillmentContent": {"fulfilledLayout": {"playerBytesAdLayoutRenderer": {"renderingContent": {"playerBytesSequentialLayoutRenderer": {"sequentialLayouts": [ad("length_seconds=7", None), ad("length_seconds=8", None)]}}}}}}},
+            {"adSlotRenderer": {"adSlotMetadata": {"triggerEvent": "SLOT_TRIGGER_EVENT_LAYOUT_ID_EXITED"}, "fulfillmentContent": {"fulfilledLayout": ad("length_seconds=20", None)}}},
+        ]});
+        assert_eq!(ad_wait(&slotted), 5.5 + 7.0 + 8.0);
+        assert_eq!(ad_wait(&json!({})), 0.0);
+    }
+
+    /// The TV client's stream, signed out (the request a signed-in one sends, without its
+    /// cookies), solved with today's `tcl` build and waited for past its ad: googlevideo
+    /// serves it past the first MiB, where a URL that wants a PO token stops. Read-only.
+    /// `cargo test --locked -- --ignored tv_stream_plays_whole_live --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn tv_stream_plays_whole_live() {
+        let dir = std::env::temp_dir().join(format!("ytm-tv-live-{}", std::process::id()));
+        let (http, solver) = (reqwest::Client::new(), Solver::new(&dir));
+        let player = solver.tv_player(&http).await.unwrap();
+        let resp: Value = http
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("User-Agent", TV_UA)
+            .header("X-YouTube-Client-Name", "7")
+            .header("X-YouTube-Client-Version", TV_VERSION)
+            .header("Origin", "https://www.youtube.com")
+            .json(&tv_player_body("dQw4w9WgXcQ", player.sts))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let resp = playable(resp).unwrap();
+        let formats = tv_formats(&resp);
+        let f = pick_format(&formats, Want::Play).unwrap();
+        let url = solved_url(f, &solver, &player).await.unwrap();
+        let wait = ad_wait(&resp);
+        println!("player {} sts {}: itag {}, ad {wait} s", player.id, player.sts, f["itag"]);
+        tokio::time::sleep(std::time::Duration::from_secs_f64(wait + 1.0)).await;
+        let (a, b) = (2 << 20, (2 << 20) + 65_535);
+        let body = http.get(format!("{url}&range={a}-{b}")).header("User-Agent", UA).send().await.unwrap().error_for_status().unwrap().bytes().await.unwrap();
+        assert_eq!(body.len(), 65_536);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
