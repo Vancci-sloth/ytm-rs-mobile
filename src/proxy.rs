@@ -168,29 +168,186 @@ pub fn apply(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
 /// 0 = no name (the proxy's own choice).
 static CIRCUIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static HTTP: std::sync::RwLock<Option<reqwest::Client>> = std::sync::RwLock::new(None);
+/// The client for audio streams (`media_http`).
+static MEDIA: std::sync::RwLock<Option<reqwest::Client>> = std::sync::RwLock::new(None);
+/// Incremented whenever the network interface changes (`reset_connections`).
+static NET_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Unix ms of the last `drop_pool`, so several requests lost together drop it once.
+static LAST_DROP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// The client for YouTube Music and its streams. It's rebuilt when `new_circuit`
-/// picks another exit: pooled connections would otherwise stay on the old one.
+/// Observed network telemetry (lock-free EWMA) and OS-reported cellular hints.
+static OBS_RTT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OBS_BPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OBS_AT_SECS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static NET_METERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NET_CELLULAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NET_DOWN_KBPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The client for YouTube Music: its pages, players and pictures, over HTTP/2. It's
+/// rebuilt when `new_circuit` picks another exit, or the network changes.
 pub fn http() -> reqwest::Client {
     if let Some(c) = HTTP.read().unwrap().as_ref() {
         return c.clone();
     }
-    HTTP.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed))).clone()
+    HTTP.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed), false)).clone()
+}
+
+/// The client for audio streams: HTTP/1.1, a connection per request. A request given up
+/// on (it stalled: a phone between cells) takes its connection with it, and the next one
+/// opens a new one. Over HTTP/2 every request to a host shares one connection, and a dead
+/// one would hold the next requests too, until its keep-alive gives up on it.
+pub fn media_http() -> reqwest::Client {
+    if let Some(c) = MEDIA.read().unwrap().as_ref() {
+        return c.clone();
+    }
+    MEDIA.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed), true)).clone()
+}
+
+/// The network changed (Wi-Fi to mobile data, say): every pooled connection is gone with
+/// the old one.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn reset_connections() {
+    NET_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *HTTP.write().unwrap() = None;
+    *MEDIA.write().unwrap() = None;
+}
+
+/// A request was lost on the way: the HTTP/2 connection it went over may be dead, and the
+/// next request would go over it too. A new client opens a new one. Not a network change.
+pub fn drop_pool() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = crate::unix_ms();
+    let prev = LAST_DROP_MS.load(Relaxed);
+    if now.saturating_sub(prev) >= 2000 && LAST_DROP_MS.compare_exchange(prev, now, Relaxed, Relaxed).is_ok() {
+        *HTTP.write().unwrap() = None;
+    }
+}
+
+/// Counts network changes (`reset_connections`).
+pub fn net_generation() -> u64 {
+    NET_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Update OS-reported network state (called from Android ConnectivityManager callback).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn set_network_state(metered: bool, cellular: bool, down_kbps: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let was_cellular = NET_CELLULAR.swap(cellular, Relaxed);
+    NET_METERED.store(metered, Relaxed);
+    NET_DOWN_KBPS.store(down_kbps, Relaxed);
+    // Reset stale throughput/RTT samples on network switch so adaptation responds right away.
+    OBS_RTT_MS.store(0, Relaxed);
+    OBS_BPS.store(0, Relaxed);
+    OBS_AT_SECS.store(0, Relaxed);
+    reset_connections();
+    log::info!("network changed: cellular={cellular} (was {was_cellular}), metered={metered}, down={down_kbps} kbps");
+}
+
+pub fn is_cellular() -> bool {
+    NET_CELLULAR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn is_metered() -> bool {
+    NET_METERED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Record a measured request round-trip (TTFB or handshake) in EWMA telemetry.
+pub fn record_rtt(d: Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let ms = (d.as_millis() as u64).clamp(10, 10_000);
+    let prev = OBS_RTT_MS.load(Relaxed);
+    let next = if prev == 0 { ms } else { (prev * 3 + ms) / 4 };
+    OBS_RTT_MS.store(next, Relaxed);
+    OBS_AT_SECS.store(crate::unix_secs(), Relaxed);
+}
+
+/// Record a completed transfer to estimate the line's throughput: one that had the line to
+/// itself (`stream::fetch_span`), or it measures its share. Short ones mostly measure TCP's
+/// slow start, and are left out.
+pub fn record_throughput(bytes: u64, elapsed: Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if bytes < 64 * 1024 || elapsed < Duration::from_millis(40) {
+        return;
+    }
+    let bps = ((bytes as f64 * 8.0) / elapsed.as_secs_f64()).clamp(20_000.0, 500_000_000.0) as u64;
+    let prev = OBS_BPS.load(Relaxed);
+    let next = if prev == 0 { bps } else { (prev * 7 + bps * 3) / 10 };
+    OBS_BPS.store(next, Relaxed);
+    OBS_AT_SECS.store(crate::unix_secs(), Relaxed);
+}
+
+/// Recent smoothed RTT (ignored if older than 5 minutes).
+pub fn observed_rtt() -> Option<Duration> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let ms = OBS_RTT_MS.load(Relaxed);
+    if ms == 0 || crate::unix_secs().saturating_sub(OBS_AT_SECS.load(Relaxed)) > 300 {
+        return None;
+    }
+    Some(Duration::from_millis(ms))
+}
+
+/// Recent smoothed link throughput in bits/s (ignored if older than 5 minutes).
+pub fn observed_bps() -> Option<u64> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let bps = OBS_BPS.load(Relaxed);
+    if bps == 0 || crate::unix_secs().saturating_sub(OBS_AT_SECS.load(Relaxed)) > 300 {
+        return None;
+    }
+    Some(bps)
+}
+
+/// Best available link throughput estimate (bps): live measurement first, then OS hint.
+pub fn effective_bps() -> Option<u64> {
+    observed_bps().or_else(|| {
+        let kbps = NET_DOWN_KBPS.load(std::sync::atomic::Ordering::Relaxed);
+        (kbps > 0).then(|| u64::from(kbps) * 1000)
+    })
+}
+
+/// True on 3G or congested mobile links where extra concurrent connections hurt latency.
+pub fn is_slow_link() -> bool {
+    observed_bps().is_some_and(|bps| bps < 1_800_000)
+        || observed_rtt().is_some_and(|rtt| rtt >= Duration::from_millis(160))
+        || ((is_cellular() || is_metered()) && effective_bps().is_some_and(|bps| bps < 2_500_000))
+}
+
+/// True on weak 3G / edge links where keeping a single active connection is critical.
+pub fn is_very_slow_link() -> bool {
+    observed_bps().is_some_and(|bps| bps < 850_000)
+        || observed_rtt().is_some_and(|rtt| rtt >= Duration::from_millis(260))
+}
+
+/// True when the link is too slow to sustain 140 kbps audio smoothly without stepping down.
+pub fn is_starved_link() -> bool {
+    observed_bps().is_some_and(|bps| bps < 220_000)
+        || (is_cellular() && observed_bps().is_some_and(|bps| bps < 260_000))
 }
 
 /// How long finding and reaching YouTube's servers may take, proxy or not. On a slow
 /// line the first contact alone takes about 5 s, the name lookup included (#777).
 pub const CONNECT: Duration = Duration::from_secs(15);
 
-/// How long the client for YouTube Music waits.
-fn waits(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+/// Socket, HTTP/2 and pool tuning shared by YouTube Music's HTTP clients.
+pub fn tune(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     b.connect_timeout(CONNECT)
-        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
         // A server that stops sending mid-response; streams have their own, tighter check.
         .read_timeout(Duration::from_secs(30))
+        .tcp_nodelay(true)
+        .tcp_keepalive(Some(Duration::from_secs(30)))
+        .http2_adaptive_window(true)
+        .http2_keep_alive_interval(Some(Duration::from_secs(15)))
+        .http2_keep_alive_timeout(Duration::from_secs(4))
+        .http2_keep_alive_while_idle(false)
 }
 
-fn build_for(n: u32) -> reqwest::Client {
+/// [`tune`] for audio streams: HTTP/1.1 (see `media_http`).
+pub fn tune_media(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    tune(b).http1_only()
+}
+
+fn build_for(n: u32, media: bool) -> reqwest::Client {
     let b = match (n, active().resolve()) {
         (1.., Some(mut p)) => {
             let _ = p.set_username(&format!("ytm-rs-{n}"));
@@ -199,8 +356,8 @@ fn build_for(n: u32) -> reqwest::Client {
         }
         _ => apply(reqwest::Client::builder()),
     };
-    waits(b)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
+    let b = if media { tune_media(b) } else { tune(b) };
+    b.user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
         .build()
         .unwrap_or_default()
 }
@@ -226,7 +383,7 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
         let tries = (1..=AT_ONCE).map(|i| base + round * AT_ONCE + i).map(|n| {
             let available = &available;
             async move {
-                let c = build_for(n);
+                let c = build_for(n, false);
                 anyhow::ensure!(available(&c).await, "no");
                 anyhow::Ok((n, c))
             }
@@ -235,6 +392,7 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
             log::info!("proxy: switched to another exit (circuit {n})");
             CIRCUIT.store(n, Relaxed);
             *HTTP.write().unwrap() = Some(c);
+            *MEDIA.write().unwrap() = None;
             return true;
         }
     }
@@ -610,6 +768,15 @@ fn plain(e: reqwest::Error, proxy: Option<&url::Url>) -> String {
 mod tests {
     use super::*;
 
+    /// A request lost on the way goes again on a new connection; that's no network change,
+    /// which would forget what's known of this one (HLS mode, cached stream URLs).
+    #[test]
+    fn a_lost_request_is_not_a_network_change() {
+        let before = net_generation();
+        drop_pool();
+        assert_eq!(net_generation(), before);
+    }
+
     /// A line where finding YouTube's servers takes 6 s (#777): the client waits for it
     /// rather than give up on the first contact. Time is paused, so the wait is instant.
     #[tokio::test(start_paused = true)]
@@ -623,7 +790,7 @@ mod tests {
                 })
             }
         }
-        let http = waits(reqwest::Client::builder().no_proxy().dns_resolver(std::sync::Arc::new(Slow))).build().unwrap();
+        let http = tune(reqwest::Client::builder().no_proxy().dns_resolver(std::sync::Arc::new(Slow))).build().unwrap();
         let e = http.get("http://music.youtube.test/").send().await.unwrap_err();
         let chain = format!("{:?}", anyhow::Error::new(e));
         assert!(chain.contains("looked up"), "{chain}");

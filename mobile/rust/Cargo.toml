@@ -30,7 +30,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 localzone = "0.3.1"
 log = "0.4.34"
 memmap2 = "0.9.11"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "http2", "json", "socks"] }
 rubato = "5.1.0"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
 rquickjs = "0.14.0"

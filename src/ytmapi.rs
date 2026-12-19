@@ -17,6 +17,9 @@ const ORIGIN: &str = "https://music.youtube.com";
 const FALLBACK_VERSION: &str = "1.20261006.10.00";
 /// How long a scraped client version (and visitor ID) is trusted before re-reading it.
 const REFRESH: Duration = Duration::from_secs(24 * 3600);
+/// How long a stale visitor ID may still be served immediately while a background task
+/// refreshes it, avoiding a multi-second cold-start stall on the first song of the day.
+const STALE_GRACE: Duration = Duration::from_secs(7 * 24 * 3600);
 /// Accepts YouTube's cookie consent, so anonymous requests get content, not a consent page.
 const CONSENT: &str = "SOCS=CAISAiAD";
 
@@ -31,7 +34,7 @@ struct Web {
 
 pub struct Api {
     file: PathBuf,
-    web: tokio::sync::Mutex<Option<Web>>,
+    web: Arc<tokio::sync::Mutex<Option<Web>>>,
     account: RwLock<Option<Arc<Session>>>,
     /// See [`Api::epoch`].
     epoch: std::sync::atomic::AtomicU64,
@@ -40,10 +43,12 @@ pub struct Api {
     /// Through a proxy, where it connects from was checked this run (a cached visitor
     /// ID may be from another address), and whether YouTube Music is offered there.
     checked: std::sync::atomic::AtomicBool,
-    unavailable: std::sync::atomic::AtomicBool,
+    unavailable: Arc<std::sync::atomic::AtomicBool>,
     /// When reading the page last failed (unix seconds): offline, every call would
     /// otherwise fetch it again first.
-    failed_at: std::sync::atomic::AtomicU64,
+    failed_at: Arc<std::sync::atomic::AtomicU64>,
+    /// Background stale-while-revalidate refresh currently in flight.
+    refreshing: Arc<std::sync::atomic::AtomicBool>,
     /// A signed-in request was answered as signed out (see `take_signed_out`).
     signed_out: std::sync::atomic::AtomicBool,
     /// YouTube refuses the odd signed-in request (403) and takes it when sent again a
@@ -80,13 +85,14 @@ impl Api {
         let web = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Web>(&b).ok());
         Self {
             file,
-            web: tokio::sync::Mutex::new(web),
+            web: Arc::new(tokio::sync::Mutex::new(web)),
             account: RwLock::new(Session::load(data_dir).map(Arc::new)),
             epoch: Default::default(),
             tz: local_tz(),
             checked: Default::default(),
             unavailable: Default::default(),
             failed_at: Default::default(),
+            refreshing: Default::default(),
             signed_out: Default::default(),
             paused_until: Default::default(),
             refusals: Default::default(),
@@ -263,18 +269,51 @@ impl Api {
 
     /// The cached client version and visitor ID, read from music.youtube.com when
     /// missing, a day old, or `fresh` (a request was refused with the current ones).
+    /// When a non-Tor cached copy is merely past its 24 h refresh window (and < 7 days old),
+    /// it is returned immediately and refreshed in the background (stale-while-revalidate).
     async fn web(&self, fresh: bool) -> Web {
         let mut slot = self.web.lock().await;
         let now = crate::unix_secs();
         // Tor changes exit every ten minutes or so, so check about as often there.
-        let refresh = if crate::proxy::can_switch_exit() { 9 * 60 } else { REFRESH.as_secs() };
+        let tor = crate::proxy::can_switch_exit();
+        let refresh = if tor { 9 * 60 } else { REFRESH.as_secs() };
         let unchecked = crate::proxy::active().resolve().is_some() && !self.checked.load(Relaxed);
-        let stale = unchecked || slot.as_ref().is_none_or(|w| fresh || now.saturating_sub(w.at) > refresh || w.visitor_data.is_empty());
+        let age = slot.as_ref().map_or(u64::MAX, |w| now.saturating_sub(w.at));
+        let usable = slot.as_ref().is_some_and(|w| !w.visitor_data.is_empty());
+        let stale = unchecked || !usable || fresh || age > refresh;
         let backing_off = now.saturating_sub(self.failed_at.load(Relaxed)) < 30;
+        if stale && !fresh && !unchecked && !tor && usable && age <= STALE_GRACE.as_secs() {
+            let cached = slot.clone().unwrap();
+            drop(slot);
+            if !backing_off && self.refreshing.compare_exchange(false, true, Relaxed, Relaxed).is_ok() {
+                let (web, file, unavailable, failed_at, refreshing) = (
+                    self.web.clone(),
+                    self.file.clone(),
+                    self.unavailable.clone(),
+                    self.failed_at.clone(),
+                    self.refreshing.clone(),
+                );
+                tokio::spawn(async move {
+                    match read_web_page().await {
+                        Ok(w) => {
+                            let _ = std::fs::write(&file, serde_json::to_vec(&w).unwrap_or_default());
+                            *web.lock().await = Some(w);
+                            unavailable.store(false, Relaxed);
+                        }
+                        Err(e) => {
+                            log::warn!("background visitor refresh failed: {e:#}");
+                            failed_at.store(crate::unix_secs(), Relaxed);
+                        }
+                    }
+                    refreshing.store(false, Relaxed);
+                });
+            }
+            return cached;
+        }
         if stale && !(backing_off && !unchecked) {
             let mut switched = false;
             loop {
-                match self.read_web().await {
+                match read_web_page().await {
                     Ok(w) => {
                         let _ = std::fs::write(&self.file, serde_json::to_vec(&w).unwrap_or_default());
                         *slot = Some(w);
@@ -298,36 +337,6 @@ impl Api {
             self.checked.store(true, Relaxed);
         }
         slot.clone().unwrap_or_else(|| Web { version: FALLBACK_VERSION.into(), ..Default::default() })
-    }
-
-    async fn read_web(&self) -> anyhow::Result<Web> {
-        let resp = crate::proxy::http()
-            .get(ORIGIN)
-            .header("User-Agent", webmusic::UA)
-            .header("Cookie", CONSENT)
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await?
-            .error_for_status()?;
-        // The visitor ID also arrives as a cookie; the page's ytcfg has it too.
-        let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
-            let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
-            (!v.is_empty()).then(|| v.to_owned())
-        });
-        let html = resp.text().await?;
-        // The full page carries its region; the "not available" one is a short stub.
-        if !html.contains("\"INNERTUBE_CONTEXT_GL\"") && html.len() < 100_000 {
-            anyhow::bail!(Unavailable);
-        }
-        let visitor_data = cookie
-            .or_else(|| between(&html, "\"VISITOR_DATA\":\"", "\"").map(str::to_owned))
-            .ok_or_else(|| anyhow::anyhow!("no visitor data on the page"))?;
-        let version = between(&html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\"")
-            .or_else(|| between(&html, "\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"", "\""))
-            .unwrap_or(FALLBACK_VERSION)
-            .to_owned();
-        log::info!("music.youtube.com client {version}");
-        Ok(Web { version, visitor_data, at: crate::unix_secs() })
     }
 
     /// An anonymous visitor ID (the visionOS player needs one too).
@@ -590,7 +599,18 @@ impl Api {
         if let Some(a) = self.account().filter(|a| a.cookie == cookie) {
             self.keep(&a, set_cookies.iter().map(String::as_str));
         }
-        let html = resp.error_for_status()?.text().await?;
+        let mut resp = resp.error_for_status()?;
+        let mut buf = Vec::with_capacity(48 * 1024);
+        while let Some(chunk) = resp.chunk().await? {
+            buf.extend_from_slice(&chunk);
+            if buf.len() >= 16 * 1024 {
+                let s = String::from_utf8_lossy(&buf);
+                if s.contains("</head>") && s.contains("\"USER_SESSION_ID\":\"") && s.contains("\"VISITOR_DATA\":\"") {
+                    break;
+                }
+            }
+        }
+        let html = String::from_utf8_lossy(&buf);
         anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), NotSignedIn);
         // `datasyncId` is "<page>||<user>" for a brand channel and "<user>||" for the
         // account's own channel; requests for a brand channel name it in X-Goog-PageId.
@@ -666,6 +686,68 @@ fn is_retryable(e: &anyhow::Error) -> bool {
 /// as any request has to reach it, or the page would never come back by itself (#777).
 pub async fn reachable(http: &reqwest::Client) -> bool {
     http.head(ORIGIN).timeout(crate::proxy::CONNECT + Duration::from_secs(5)).send().await.is_ok()
+}
+
+/// Stream music.youtube.com's HTML and stop as soon as the `<head>` `ytcfg` carries
+/// `INNERTUBE_CONTEXT_GL`, `VISITOR_DATA` (or the `__Secure-YEC` cookie), and the client
+/// version — typically within the first ~26 KB (~6 KB compressed) instead of ~700 KB.
+async fn read_web_page() -> anyhow::Result<Web> {
+    let mut resp = crate::proxy::http()
+        .get(ORIGIN)
+        .header("User-Agent", webmusic::UA)
+        .header("Cookie", CONSENT)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?
+        .error_for_status()?;
+    // The visitor ID also arrives as a cookie; the page's ytcfg has it too.
+    let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
+        let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
+        (!v.is_empty()).then(|| v.to_owned())
+    });
+    let mut buf = Vec::with_capacity(32 * 1024);
+    while let Some(chunk) = resp.chunk().await? {
+        buf.extend_from_slice(&chunk);
+        if buf.len() >= 1024 {
+            let html = String::from_utf8_lossy(&buf);
+            if let Some(web) = parse_web_early(&html, cookie.as_deref()) {
+                log::info!("music.youtube.com client {} (early at {} B)", web.version, buf.len());
+                return Ok(web);
+            }
+        }
+    }
+    let html = String::from_utf8_lossy(&buf);
+    // The full page carries its region; the "not available" one is a short stub.
+    if !html.contains("\"INNERTUBE_CONTEXT_GL\"") && html.len() < 100_000 {
+        anyhow::bail!(Unavailable);
+    }
+    let visitor_data = cookie
+        .or_else(|| between(&html, "\"VISITOR_DATA\":\"", "\"").map(str::to_owned))
+        .ok_or_else(|| anyhow::anyhow!("no visitor data on the page"))?;
+    let version = between(&html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\"")
+        .or_else(|| between(&html, "\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"", "\""))
+        .unwrap_or(FALLBACK_VERSION)
+        .to_owned();
+    log::info!("music.youtube.com client {version}");
+    Ok(Web { version, visitor_data, at: crate::unix_secs() })
+}
+
+/// Extract `Web` from a streamed prefix of music.youtube.com once region, visitor ID and
+/// client version have all appeared (complete with closing quotes).
+fn parse_web_early(html: &str, cookie: Option<&str>) -> Option<Web> {
+    if !html.contains("\"INNERTUBE_CONTEXT_GL\"") {
+        return None;
+    }
+    let visitor_data = cookie.or_else(|| between(html, "\"VISITOR_DATA\":\"", "\""))?;
+    if visitor_data.is_empty() {
+        return None;
+    }
+    let version = between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\"")
+        .or_else(|| between(html, "\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"", "\""))?;
+    if version.is_empty() {
+        return None;
+    }
+    Some(Web { version: version.to_owned(), visitor_data: visitor_data.to_owned(), at: crate::unix_secs() })
 }
 
 /// Whether music.youtube.com is offered through `http`: its "not available in your
@@ -842,6 +924,20 @@ mod tests {
         assert_eq!(between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\""), Some("1.20261006.10.00"));
         assert_eq!(between(html, "\"VISITOR_DATA\":\"", "\""), Some("Cgt4eXo%3D"));
         assert_eq!(between(html, "\"MISSING\":\"", "\""), None);
+    }
+
+    #[test]
+    fn parse_web_early_stops_once_all_fields_arrive() {
+        // Incomplete prefix without closing quote or GL does not finish early.
+        let partial = r#"{"VISITOR_DATA":"Cgt4eXo","INNERTUBE_CLIENT_VERSION":"1.2026"#;
+        assert!(parse_web_early(partial, None).is_none());
+        let complete = r#"{"INNERTUBE_CONTEXT_GL":"US","VISITOR_DATA":"Cgt4eXo","INNERTUBE_CLIENT_VERSION":"1.20261006.10.00"}"#;
+        let w = parse_web_early(complete, None).unwrap();
+        assert_eq!((w.visitor_data.as_str(), w.version.as_str()), ("Cgt4eXo", "1.20261006.10.00"));
+        // Cookie overrides or supplies visitor_data even before VISITOR_DATA appears in HTML.
+        let no_vd = r#"{"INNERTUBE_CONTEXT_GL":"US","INNERTUBE_CLIENT_VERSION":"1.20261006.10.00"}"#;
+        assert!(parse_web_early(no_vd, None).is_none());
+        assert_eq!(parse_web_early(no_vd, Some("cookie_vd")).unwrap().visitor_data, "cookie_vd");
     }
 
     #[test]

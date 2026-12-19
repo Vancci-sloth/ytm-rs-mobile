@@ -34,9 +34,14 @@ const VERSION: &str = "1.20260707.12.00";
 const TV_VERSION: &str = "5.20260707";
 pub const TV_UA: &str = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version";
 
+/// Partial-response field masks (`$fields`) for signed-in InnerTube endpoints.
+/// `is_premium` shrinks from ~1 MB (whole YouTube home browse) to ~350 bytes on the wire.
+const PREMIUM_FIELDS: &str = "topbar.desktopTopbarRenderer.logo.topbarLogoRenderer";
+const WEB_PLAYER_FIELDS: &str = "playabilityStatus(status,reason),videoDetails(isExternallyHostedPodcast,lengthSeconds),streamingData(formats(url,approxDurationMs),adaptiveFormats(itag,url,signatureCipher,contentLength,approxDurationMs,bitrate,averageBitrate,loudnessDb,xtags,audioTrack,mimeType)),playerConfig.audioConfig";
+const TV_PLAYER_FIELDS: &str = "playabilityStatus(status,reason),streamingData.adaptiveFormats(itag,url,signatureCipher,contentLength,approxDurationMs,bitrate,averageBitrate,loudnessDb,xtags,audioTrack,mimeType,drmFamilies),playerConfig.audioConfig,adPlacements,adSlots";
+
 /// How long a signed-in request may take, its connecting included.
 fn request_wait() -> std::time::Duration {
-    // The Premium check's browse page is about 1 MB, slow through Tor.
     std::time::Duration::from_secs(if crate::proxy::active().resolve().is_some() { 30 } else { 10 })
 }
 
@@ -318,10 +323,14 @@ impl Session {
         self.login == other.login
     }
 
-    async fn post(&self, http: &reqwest::Client, origin: &str, endpoint: &str, client: (&str, &str, &str), body: Value) -> anyhow::Result<Value> {
+    async fn post(&self, http: &reqwest::Client, origin: &str, endpoint: &str, fields: Option<&str>, client: (&str, &str, &str), body: Value) -> anyhow::Result<Value> {
         let (number, version, ua) = client;
+        let url = match fields {
+            Some(f) => format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false&$fields={f}"),
+            None => format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false"),
+        };
         let req = http
-            .post(format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false"))
+            .post(url)
             .header("User-Agent", ua)
             .header("X-YouTube-Client-Name", number)
             .header("X-YouTube-Client-Version", version)
@@ -393,7 +402,7 @@ impl Session {
         const WEB: &str = "2.20260708.00.00";
         // English: the logo's tooltip is matched as English text below.
         let body = json!({"context": {"client": {"clientName": "WEB", "clientVersion": WEB, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}, "browseId": "FEwhat_to_watch"});
-        let resp = self.post(http, "https://www.youtube.com", "browse", ("1", WEB, UA), body).await?;
+        let resp = self.post(http, "https://www.youtube.com", "browse", Some(PREMIUM_FIELDS), ("1", WEB, UA), body).await?;
         let logo = &resp["topbar"]["desktopTopbarRenderer"]["logo"]["topbarLogoRenderer"];
         Ok(logo["iconImage"]["iconType"] == "YOUTUBE_PREMIUM_LOGO"
             || logo["tooltipText"].to_string().to_lowercase().contains("premium"))
@@ -402,7 +411,7 @@ impl Session {
     /// The web player's answer for `video_id`, if it's playable. `sts`: the player
     /// script's signature timestamp, see [`player_body`].
     async fn player(&self, http: &reqwest::Client, video_id: &str, sts: u32) -> anyhow::Result<Value> {
-        playable(self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), player_body(video_id, sts)).await?)
+        playable(self.post(http, "https://music.youtube.com", "player", Some(WEB_PLAYER_FIELDS), ("67", VERSION, UA), player_body(video_id, sts)).await?)
     }
 
     /// The signed-in TV player's answer for `video_id`, if it's playable, asked as yt-dlp
@@ -411,7 +420,7 @@ impl Session {
     async fn tv_player(&self, http: &reqwest::Client, video_id: &str, sts: u32) -> anyhow::Result<Value> {
         const ORIGIN: &str = "https://www.youtube.com";
         let mut req = http
-            .post(format!("{ORIGIN}/youtubei/v1/player?prettyPrint=false"))
+            .post(format!("{ORIGIN}/youtubei/v1/player?prettyPrint=false&$fields={TV_PLAYER_FIELDS}"))
             .header("User-Agent", TV_UA)
             .header("X-YouTube-Client-Name", "7")
             .header("X-YouTube-Client-Version", TV_VERSION)
@@ -442,7 +451,16 @@ impl Session {
         let wait = ad_wait(&resp);
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64();
         Ok(TvStream {
-            stream: Stream { url, size, duration_ms, loudness_db, opus: is_opus(f) },
+            stream: Stream {
+                url,
+                size,
+                duration_ms,
+                loudness_db,
+                opus: is_opus(f),
+                hls_manifest_url: None,
+                audio_track_id: None,
+                reduced: crate::innertube::reduced(want, f["itag"].as_u64().unwrap_or(0)),
+            },
             // As yt-dlp counts it: from the next whole second.
             available_at: (wait > 0.0).then(|| now.ceil() + wait),
         })
@@ -473,7 +491,8 @@ impl Session {
         let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
         let loudness_db = crate::innertube::loudness(&resp, f);
         let url = solved_url(f, solver, &player).await?;
-        Ok(Audio::YouTube(Stream { url, size, duration_ms, loudness_db, opus: is_opus(f) }))
+        let reduced = crate::innertube::reduced(want, f["itag"].as_u64().unwrap_or(0));
+        Ok(Audio::YouTube(Stream { url, size, duration_ms, loudness_db, opus: is_opus(f), hls_manifest_url: None, audio_track_id: None, reduced }))
     }
 }
 
@@ -642,6 +661,7 @@ fn feed_of(resp: &Value) -> anyhow::Result<Option<Feed>> {
 /// takes the format it's saved in first: AAC only for an .m4a, Opus first for an .opus.
 fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
     let itags: &[u64] = match want {
+        Want::Play if crate::proxy::is_starved_link() => &[250, 249, 139, 251, 140, 774, 141],
         Want::Play => &[774, 141, 251, 140, 139],
         Want::Aac => &[141, 140, 139],
         Want::Opus => &[774, 251, 141, 140, 139],

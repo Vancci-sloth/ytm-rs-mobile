@@ -24,6 +24,17 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_initAndroidContext(e
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_onNetworkChanged(
+    _env: JNIEnv,
+    _class: JClass,
+    metered: jni::sys::jboolean,
+    cellular: jni::sys::jboolean,
+    down_kbps: jni::sys::jint,
+) {
+    crate::proxy::set_network_state(metered != 0, cellular != 0, down_kbps.max(0) as u32);
+}
+
 /// Takes (`on`) or lets go of Wi-Fi's multicast lock: without it Android drops the
 /// multicast answers speakers give to the search for them (`destination::discover`).
 pub(crate) fn multicast_lock(on: bool) -> Result<(), String> {
