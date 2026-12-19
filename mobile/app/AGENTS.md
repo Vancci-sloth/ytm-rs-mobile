@@ -56,6 +56,16 @@ Run lint and typecheck before declaring any task done.
 Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
 Docs: https://docs.expo.dev/eas/index.md
 
+- The APK is the `apk` profile (`npx eas-cli@latest build -p android --profile apk`), after
+  the Rust core is built (`TARGETS=arm64-v8a sh mobile/rust/build.sh --release`): the cloud
+  doesn't build it, and `.easignore` uploads the built library with the app.
+- The runtime version is the fingerprint of the native code, the core's library included.
+  A change to the JavaScript alone ships with `npx eas-cli@latest update --channel apk
+  --platform android`, published from a tree holding the core the installed build has.
+- A build whose native code changed needs installing: announce it with
+  `python mobile/tools/announce_apk.py <build-id> --notes "..."`, and installed apps offer
+  it (`ui/NewVersion.tsx`).
+
 ## Building on Windows
 
 A library with its own C++ (Fabric codegen: react-native-svg, react-native-safe-area-context,

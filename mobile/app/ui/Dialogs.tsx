@@ -69,7 +69,7 @@ export function DialogLayer() {
 
 /** A dialog's answer: a pill 36 tall, outlined, or filled for the one that goes ahead (red
  * where that can't be taken back). */
-function Btn({ label, name, glyph, kind, disabled, wide, grow, onPress }: { label: string; name?: string; glyph?: string; kind?: 'primary' | 'danger' | 'soft'; disabled?: boolean; wide?: boolean; grow?: boolean; onPress(): void }) {
+export function Btn({ label, name, glyph, kind, disabled, wide, grow, onPress }: { label: string; name?: string; glyph?: string; kind?: 'primary' | 'danger' | 'soft'; disabled?: boolean; wide?: boolean; grow?: boolean; onPress(): void }) {
   const t = useTheme();
   const accent = !!t.tokens.preset.app?.controls?.accent_primary;
   return (

@@ -16,6 +16,7 @@ import { AccountLayer } from './ui/Account';
 import { DialogLayer } from './ui/Dialogs';
 import { LyricsLayer } from './ui/Lyrics';
 import { MenuLayer } from './ui/Menu';
+import { NewVersionLayer } from './ui/NewVersion';
 import { ChoiceLayer } from './ui/Sheet';
 import { NowPlaying, TABS_H } from './ui/NowPlaying';
 import { PlayOnLayer } from './ui/PlayOn';
@@ -159,6 +160,8 @@ function Frame() {
       <PlayOnLayer />
       {/* Over everything, 18 points above the bar wherever it is. */}
       <Snackbar bottom={insets.bottom + barRoom + (open ? 0 : tabRoom)} />
+      {/* A newer build to install, in a window of its own over all of it. */}
+      <NewVersionLayer />
     </View>
   );
 }
