@@ -4,10 +4,10 @@
 //! Playback resolution also lives here: resolve stream → start progressive download →
 //! build the decoder on a blocking thread → hand it to the audio engine.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossbeam_channel::Sender;
 use tokio::runtime::Runtime;
@@ -1161,9 +1161,11 @@ impl DownloadQueue {
         next
     }
 
-    /// How many more workers to start for the songs waiting.
+    /// How many more workers to start for the songs waiting. On very slow links (weak 3G),
+    /// download one song at a time so each finishes twice as fast with less slow-start waste.
     fn more_workers(&mut self) -> usize {
-        let start = DOWNLOADS_AT_ONCE.min(self.workers + self.waiting.len()).saturating_sub(self.workers);
+        let cap = if crate::proxy::is_very_slow_link() { 1 } else { DOWNLOADS_AT_ONCE };
+        let start = cap.min(self.workers + self.waiting.len()).saturating_sub(self.workers);
         self.workers += start;
         start
     }
@@ -1262,7 +1264,17 @@ pub fn is_downloaded(t: &Track) -> bool {
 type StreamSlot = Arc<std::sync::Mutex<Option<(String, Arc<Shared>)>>>;
 /// A staged gapless track: generation, video id, and stream buffer.
 type StagedSlot = Arc<std::sync::Mutex<Option<(u64, String, Arc<Shared>)>>>;
+type RecentCache = Arc<std::sync::Mutex<VecDeque<(String, bool, Arc<Shared>)>>>;
+type CoverCache = Arc<std::sync::Mutex<VecDeque<(String, Vec<u8>)>>>;
 type SongCell = Arc<tokio::sync::OnceCell<Option<Track>>>;
+
+struct HlsHint {
+    manifest_url: String,
+    audio_track_id: Option<String>,
+    duration_ms: u64,
+    loudness_db: Option<f32>,
+    cdn_url: Option<String>,
+}
 
 /// A music video's stream opened while its song was looked up. Left unused, it stops.
 struct EarlyVideo(Option<tokio::task::JoinHandle<anyhow::Result<Arc<Shared>>>>);
@@ -1333,6 +1345,26 @@ pub struct Backend {
     /// The stream most recently started, kept so a replay of a fully downloaded song
     /// (repeat one, restart) doesn't download it again.
     current: StreamSlot,
+    /// Recently completed streams kept in memory (LRU) for instant Prev/Next/Replay.
+    recent: RecentCache,
+    /// Resolved stream URLs cached in memory until shortly before YouTube's `expire=`.
+    url_cache: Arc<UrlCache>,
+    /// Recently downloaded 1200 px album covers (LRU) so album downloads fetch each cover once.
+    cover_cache: CoverCache,
+    /// Last googlevideo edge `/generate_204` URL used, kept warm while browsing so the next
+    /// song avoids a 2-RTT TCP+TLS handshake on mobile data.
+    last_cdn_warm: Arc<std::sync::Mutex<Option<String>>>,
+    /// Playback startup priority gate: side tasks (radio, lyrics, art, thumbnails) yield
+    /// briefly while a newly tapped song resolves and buffers its first seconds of audio.
+    play_gate_ms: Arc<AtomicU64>,
+    play_gate_gen: Arc<AtomicU64>,
+    current_gen: Arc<AtomicU64>,
+    play_gate_notify: Arc<tokio::sync::Notify>,
+    /// Bounded concurrency for background offline lyrics saved during batch downloads.
+    download_lyrics_sem: Arc<tokio::sync::Semaphore>,
+    /// The playing song's file stream was cut off partway: the stream it reopens from,
+    /// opened ahead of time (`ready_reopen`).
+    reopen: StreamSlot,
     jsc: Arc<jsc::Solver>,
     /// Whether the signed-in account has Premium; checked once per sign-in. A failed
     /// check is retried no sooner than `PREMIUM_RETRY` later.
@@ -1346,6 +1378,8 @@ pub struct Backend {
     /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
     /// wants a PO token for them on this network): songs play from its HLS segments.
     visionos_hls: Arc<std::sync::atomic::AtomicBool>,
+    /// Network generation when `visionos_hls` was last checked/set; clears on network switch.
+    visionos_hls_gen: Arc<AtomicU64>,
     /// Sources whose stream of a song was refused lately: it reopens from the next one.
     refusals: Arc<Refusals>,
     /// Song versions of music videos looked up this session (`None`: there's none), by
@@ -1385,7 +1419,45 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let initial_hls = load_visionos_hls(&data_dir);
+        let net_gen = crate::proxy::net_generation();
+        let trim_dir = data_dir.clone();
+        std::thread::spawn(move || audio_cache_trim(&trim_dir));
+        let backend = Self {
+            rt: Arc::new(rt),
+            api,
+            tx,
+            audio,
+            wake,
+            prefetched: Default::default(),
+            staged: Default::default(),
+            current: Default::default(),
+            recent: Default::default(),
+            url_cache: Default::default(),
+            cover_cache: Default::default(),
+            last_cdn_warm: Default::default(),
+            play_gate_ms: Default::default(),
+            play_gate_gen: Default::default(),
+            current_gen: Default::default(),
+            play_gate_notify: Arc::new(tokio::sync::Notify::new()),
+            download_lyrics_sem: Arc::new(tokio::sync::Semaphore::new(2)),
+            reopen: Default::default(),
+            data_dir,
+            lyrics,
+            translate,
+            jsc,
+            premium: Arc::new(tokio::sync::Mutex::new(Err(None))),
+            hq: Default::default(),
+            backup_stream: Default::default(),
+            clean: Default::default(),
+            visionos_hls: Arc::new(AtomicBool::new(initial_hls)),
+            visionos_hls_gen: Arc::new(AtomicU64::new(net_gen)),
+            refusals: Default::default(),
+            songs: Default::default(),
+            batch: Default::default(),
+            new_playlists: Default::default(),
+        };
+        backend.warm_player_host();
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1538,8 +1610,16 @@ impl Backend {
 
     fn send(&self, req: Req, load: Option<u64>) {
         let (what, quiet) = (req.name(), req.quiet());
+        // A page of songs: one may be played next.
+        if matches!(req, Req::Home(_) | Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. }) {
+            self.warm_player_host();
+        }
         let play_gen = match &req {
-            Req::Play { generation, .. } => Some(*generation),
+            Req::Play { generation, .. } => {
+                self.play_gate_gen.store(*generation, Ordering::Release);
+                self.play_gate_ms.store(crate::unix_ms(), Ordering::Release);
+                Some(*generation)
+            }
             _ => None,
         };
         let kept = match &req {
@@ -1705,8 +1785,112 @@ impl Backend {
         }
     }
 
-    /// A request answered before this returns (or given up on after a few seconds), its
-    /// answer dropped: for the app closing, which can't wait for one.
+    /// Opens a connection to the player's host while the listener looks through a page,
+    /// so a song they pick there starts without waiting for one: on mobile data that's two
+    /// round trips (TCP, then TLS), half a second or more. At most every 45 s (the client
+    /// keeps idle sockets for 90 s), or immediately after a network switch.
+    fn warm_player_host(&self) {
+        static WARMED_SECS: AtomicU64 = AtomicU64::new(0);
+        static WARMED_GEN: AtomicU64 = AtomicU64::new(u64::MAX);
+        let now = crate::unix_secs();
+        let net_gen = crate::proxy::net_generation();
+        let prev_secs = WARMED_SECS.load(Ordering::Relaxed);
+        let prev_gen = WARMED_GEN.load(Ordering::Relaxed);
+        if prev_gen == net_gen && now.saturating_sub(prev_secs) < 45 {
+            return;
+        }
+        if WARMED_SECS.compare_exchange(prev_secs, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            return;
+        }
+        WARMED_GEN.store(net_gen, Ordering::Relaxed);
+        let (http, media) = (self.http(), crate::proxy::media_http());
+        let hls = self.is_visionos_hls();
+        let cdn_warm = self.last_cdn_warm.lock().unwrap().clone();
+        self.rt.spawn(async move {
+            let warm_one = |http: &reqwest::Client, url: String| {
+                let http = http.clone();
+                async move {
+                    if let Err(e) = http.head(&url).header("User-Agent", innertube::UA).timeout(std::time::Duration::from_secs(10)).send().await {
+                        log::debug!("warming {url}: {e:#}");
+                    }
+                }
+            };
+            let p1 = warm_one(&http, innertube::WARM_URL.to_owned());
+            let p2 = async {
+                if hls {
+                    warm_one(&http, innertube::MANIFEST_WARM_URL.to_owned()).await;
+                }
+            };
+            // On the streams' client: the connection the next song's audio comes over.
+            let p3 = async {
+                if let Some(cdn) = cdn_warm {
+                    warm_one(&media, cdn).await;
+                }
+            };
+            tokio::join!(p1, p2, p3);
+        });
+    }
+
+    /// Hold heavy side requests (related songs, a music video, a Canvas clip, the next
+    /// song's prefetch) while a newly tapped song is resolving and buffering its first 6 s
+    /// of audio, so playback has the line to itself as it starts (3.5 s at most). Small
+    /// ones that show at once (cover, lyrics, rating, radio, SponsorBlock) go ahead: a few
+    /// KB each, they'd only show late.
+    pub async fn wait_for_play_start(&self) {
+        const MAX_WAIT_MS: u64 = 3_500;
+        const SAFE_BUFFER: std::time::Duration = std::time::Duration::from_secs(6);
+        loop {
+            let started = self.play_gate_ms.load(Ordering::Acquire);
+            if started == 0 {
+                return;
+            }
+            let elapsed = crate::unix_ms().saturating_sub(started);
+            if elapsed >= MAX_WAIT_MS {
+                return;
+            }
+            let want_gen = self.play_gate_gen.load(Ordering::Acquire);
+            let cur_gen = self.current_gen.load(Ordering::Acquire);
+            if cur_gen >= want_gen {
+                let ready = self.current.lock().unwrap().as_ref().is_none_or(|(_, s)| {
+                    s.is_complete() || s.error().is_some() || s.abandoned() || s.head_in_memory() >= SAFE_BUFFER
+                });
+                if ready {
+                    return;
+                }
+            }
+            let left = std::time::Duration::from_millis((MAX_WAIT_MS - elapsed).min(120));
+            let notified = self.play_gate_notify.notified();
+            let _ = tokio::time::timeout(left, notified).await;
+        }
+    }
+
+    fn release_play_gate(&self, generation: u64) {
+        self.current_gen.fetch_max(generation, Ordering::Release);
+        self.play_gate_notify.notify_waiters();
+    }
+
+    /// Whether visionOS file streams are currently bypassed in favor of HLS.
+    /// Automatically clears on network switches (e.g. carrier data -> Wi-Fi).
+    fn is_visionos_hls(&self) -> bool {
+        let net_gen = crate::proxy::net_generation();
+        if self.visionos_hls_gen.swap(net_gen, Ordering::Relaxed) != net_gen {
+            self.visionos_hls.store(false, Ordering::Relaxed);
+            clear_visionos_hls(&self.data_dir);
+            self.url_cache.clear();
+            return false;
+        }
+        self.visionos_hls.load(Ordering::Relaxed)
+    }
+
+    fn mark_visionos_hls(&self) {
+        self.visionos_hls_gen.store(crate::proxy::net_generation(), Ordering::Relaxed);
+        if !self.visionos_hls.swap(true, Ordering::Relaxed) {
+            log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
+            save_visionos_hls(&self.data_dir);
+            self.url_cache.clear();
+        }
+    }
+
     pub fn request_now(&self, req: Req) {
         let what = req.name();
         // In the runtime: a timeout made outside it panics.
@@ -1887,6 +2071,7 @@ impl Backend {
                     Resp::CommentsPage { token: format!("video:{video_id}"), page: page.ok() }
                 }
                 Req::Related { video_id, generation, epoch } => {
+                    self.wait_for_play_start().await;
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
@@ -2063,6 +2248,7 @@ impl Backend {
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), generation, at, report).await {
                     Ok(()) => return Ok(None),
                     Err(e) => {
+                        self.release_play_gate(generation);
                         log::warn!("play {video_id}: {e:#}");
                         let msg = if unreachable(&e) { crate::tr!("backend-unreachable").to_owned() } else { format!("{e:#}") };
                         Resp::PlayError { generation, msg, offer_backup_at: None }
@@ -2075,8 +2261,14 @@ impl Backend {
                     }
                     Resp::VideoStream { video_id, max_height, stream: found.ok() }
                 }
-                Req::MusicVideo(song) => Resp::MusicVideo { video: self.music_video(&song).await?, song: song.id },
-                Req::Canvas(track) => Resp::Canvas { clip: crate::canvas::find(&self.http(), &self.data_dir, &track).await, video_id: track.id },
+                Req::MusicVideo(song) => {
+                    self.wait_for_play_start().await;
+                    Resp::MusicVideo { video: self.music_video(&song).await?, song: song.id }
+                }
+                Req::Canvas(track) => {
+                    self.wait_for_play_start().await;
+                    Resp::Canvas { clip: crate::canvas::find(&self.http(), &self.data_dir, &track).await, video_id: track.id }
+                }
                 Req::Prefetch { video_id, song_of } => {
                     self.prefetch(video_id, song_of).await?;
                     return Ok(None);
@@ -2499,15 +2691,35 @@ impl Backend {
         if moot() {
             return Ok(());
         }
-        // The URL is looked up meanwhile, but the playing song finishes downloading
-        // first: it gets the whole bandwidth.
+        // Wait for the playing song's startup gate before resolving, so the next track's
+        // lookup never competes with the current song's first seconds of audio.
+        self.wait_for_play_start().await;
+        if moot() {
+            return Ok(());
+        }
+        // Resolve the next song's URL (populates `url_cache` too), then wait until the
+        // playing song either finishes downloading or has plenty of audio buffered ahead
+        // before spending bandwidth on the next song's head.
         let backup_stream = self.backup_stream.load(Ordering::Relaxed);
         let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
         let (found, ()) = tokio::join!(self.find_stream(&video_id), async {
             if let Some(s) = playing {
-                s.finished().await;
+                let target = if crate::proxy::is_very_slow_link() {
+                    std::time::Duration::from_secs(40)
+                } else {
+                    std::time::Duration::from_secs(25)
+                };
+                while !s.is_complete() && !s.abandoned() && s.error().is_none() && s.buffered_ahead() < target {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
             }
         });
+        // File streams turned out to be cut off meanwhile (the playing song's was): this
+        // one would be too, and is opened from HLS when it plays.
+        let found = match found {
+            Ok(Found::Url(Source::VisionOs, _)) if self.is_visionos_hls() => self.find_stream(&video_id).await,
+            found => found,
+        };
         if moot() {
             return Ok(());
         }
@@ -2721,7 +2933,30 @@ impl Backend {
         let staged = self.staged.lock().unwrap().take_if(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s);
         self.clear_staged();
         let prefetched = self.prefetched.lock().unwrap().take();
-        let replay = self.current.lock().unwrap().take().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s);
+        let prev_current = self.current.lock().unwrap().take();
+        let replay = match prev_current {
+            Some((id, s)) if id == video_id && s.is_complete() && reusable(&s) => Some(s),
+            Some((id, s)) => {
+                if s.is_complete() && !s.is_reduced() && s.segments.is_none() && !s.feed && s.total <= AUDIO_CACHE_MAX_FILE as u64 {
+                    self.remember_recent(id, self.hq.load(Ordering::Relaxed), s);
+                }
+                None
+            }
+            None => None,
+        }
+        .or_else(|| self.take_recent(&video_id, self.hq.load(Ordering::Relaxed)));
+        // Reopened where its file stream was cut off: from the stream readied for that.
+        let replay = match self.reopen.lock().unwrap().take() {
+            Some((id, s)) if replay.is_none() && id == video_id && self.stream_usable(&s) => {
+                log::debug!("play {video_id} (gen {generation}): using the stream readied to reopen it");
+                Some(s)
+            }
+            Some((_, s)) => {
+                s.cancel();
+                replay
+            }
+            None => replay,
+        };
         let ready = match prefetched {
             // Not one whose download failed (refused, say): that opens afresh.
             // Nor a file stream fetched before file streams turned out to be cut off.
@@ -2800,6 +3035,7 @@ impl Backend {
         }
         let video_id = video_id.as_str();
         *self.current.lock().unwrap() = Some((video_id.to_owned(), shared.clone()));
+        self.release_play_gate(generation);
         log::debug!("play {video_id} (gen {generation}): stream open in {:?}", t0.elapsed());
         if self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation {
             shared.cancel();
@@ -2861,7 +3097,7 @@ impl Backend {
     }
 
     fn stream_usable(&self, s: &Arc<Shared>) -> bool {
-        s.error().is_none() && !(self.visionos_hls.load(Ordering::Relaxed) && s.segments.is_none() && !s.is_complete())
+        s.error().is_none() && !(self.is_visionos_hls() && s.segments.is_none() && !s.is_complete())
     }
 
     fn cancel_if_not_current(&self, s: &Arc<Shared>) {
@@ -2889,7 +3125,7 @@ impl Backend {
             let mut slot = self.prefetched.lock().unwrap();
             slot.as_ref().is_some_and(|(id, s)| *id == video_id && self.stream_usable(s)).then(|| slot.take().unwrap().1)
         }
-        .or_else(|| self.current.lock().unwrap().as_ref().filter(|(id, s)| *id == video_id && s.is_complete()).map(|(_, s)| s.clone()))
+        .or_else(|| self.current.lock().unwrap().as_ref().filter(|(id, s)| *id == video_id && s.is_complete() && reusable(s)).map(|(_, s)| s.clone()))
         // Staged before a pause or seek near the end let it go: the same stream again.
         .or_else(|| self.staged.lock().unwrap().as_ref().filter(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s.clone()));
         let shared = match buffered {
@@ -3156,14 +3392,46 @@ impl Backend {
         Ok(self.start_stream(video_id, found, prefetch))
     }
 
-    /// The saved download, or a stream URL to download from.
+    /// The saved download, recent in-memory stream, persistent audio cache, or a stream URL.
     async fn find_stream(&self, video_id: &str) -> anyhow::Result<Found> {
         let id = video_id.to_owned();
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));
         }
+        let want_hq = self.hq.load(Ordering::Relaxed) && self.api.account().is_some() && !self.known_not_premium();
+        if let Some(shared) = self.take_recent(video_id, want_hq) {
+            log::debug!("stream {video_id}: instant hit from recent memory cache");
+            return Ok(Found::Saved(shared));
+        }
+        let (dir, id) = (self.data_dir.clone(), video_id.to_owned());
+        if let Some(cached) = tokio::task::spawn_blocking(move || audio_cache_read(&dir, &id)).await?
+            && (!want_hq || cached.hq)
+        {
+            log::info!("stream {video_id}: instant hit from local audio cache ({} bytes)", cached.data.len());
+            let shared = Shared::from_bytes(cached.data, cached.duration_ms, cached.loudness_db);
+            self.remember_recent(video_id.to_owned(), cached.hq, shared.clone());
+            return Ok(Found::Saved(shared));
+        }
         let (source, s) = self.resolve(video_id, Want::Play).await?;
         Ok(Found::Url(source, s))
+    }
+
+    fn remember_recent(&self, video_id: String, hq: bool, shared: Arc<Shared>) {
+        // Each is a whole song in memory (3 to 8 MB), on a phone: the last two, to go back
+        // to. Older ones come from the audio cache on disk, as fast to the ear.
+        const KEEP_RECENT: usize = 2;
+        let mut recent = self.recent.lock().unwrap();
+        recent.retain(|(id, _, _)| id != &video_id);
+        recent.push_front((video_id, hq, shared));
+        recent.truncate(KEEP_RECENT);
+    }
+
+    fn take_recent(&self, video_id: &str, want_hq: bool) -> Option<Arc<Shared>> {
+        let recent = self.recent.lock().unwrap();
+        recent
+            .iter()
+            .find(|(id, hq, s)| id == video_id && (!want_hq || *hq) && s.is_complete() && s.error().is_none() && reusable(s))
+            .map(|(_, _, s)| s.clone())
     }
 
     fn start_stream(&self, video_id: &str, found: Found, prefetch: bool) -> Arc<Shared> {
@@ -3179,30 +3447,171 @@ impl Backend {
         if source == Source::YtDlpAfterBotCheck {
             shared.mark_after_bot_check();
         }
+        if s.reduced {
+            shared.mark_reduced();
+        }
         self.note_refusal(&shared, source, video_id);
         let refresh = Some(self.refresher(source, video_id, &s));
-        let (this, buffer) = (self.clone(), shared.clone());
+        let hls_hint = s.hls_manifest_url.clone().map(|manifest_url| {
+            let cdn_url = match &s.media {
+                stream::Media::File(u) => Some(u.clone()),
+                _ => None,
+            };
+            HlsHint {
+                manifest_url,
+                audio_track_id: s.audio_track_id.clone(),
+                duration_ms: s.duration_ms,
+                loudness_db: s.loudness_db,
+                cdn_url,
+            }
+        });
+        let sample_cdn = match &s.media {
+            stream::Media::File(u) => innertube::origin_204_url(u),
+            stream::Media::Segments(urls) => urls.first().and_then(|u| innertube::origin_204_url(u)),
+            _ => None,
+        };
+        if let Some(cdn) = sample_cdn {
+            *self.last_cdn_warm.lock().unwrap() = Some(cdn);
+        }
+        let is_hq = source == Source::WebMusic;
+        let cacheable = !s.reduced && s.starts.is_none() && !matches!(s.media, stream::Media::Feed(_)) && s.size > 0 && s.size <= AUDIO_CACHE_MAX_FILE as u64;
+        let (this, buffer, id) = (self.clone(), shared.clone(), video_id.to_owned());
         self.rt.spawn(async move {
-            stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh).await;
+            stream::download(crate::proxy::media_http(), s.media, s.user_agent, buffer.clone(), refresh).await;
+            if cacheable && buffer.error().is_none() && buffer.is_complete() {
+                this.remember_recent(id.clone(), is_hq, buffer.clone());
+                if let Some(bytes) = buffer.bytes() {
+                    let (dir, id, dur, loud, opus) = (this.data_dir.clone(), id.clone(), buffer.duration_ms, buffer.loudness_db, buffer.opus);
+                    tokio::task::spawn_blocking(move || audio_cache_write(&dir, &id, &bytes, dur, loud, opus, is_hq));
+                }
+            }
             // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
             // here, past the first MiB. Its HLS segments play without one; the song
             // reopens where it stopped, and the rest of the session goes that way.
-            if source == Source::VisionOs && buffer.refused() && !this.visionos_hls.swap(true, Ordering::Relaxed) {
-                log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
+            if source == Source::VisionOs && buffer.refused() {
+                this.mark_visionos_hls();
+                this.ready_reopen(id, buffer, hls_hint).await;
             }
         });
         shared
     }
 
+    /// The playing song's file stream was refused partway (`start_stream`): its reader
+    /// will reach the hole and reopen the song there (`Player::recover`). Opened from HLS
+    /// now, fetching from about where the hole is, the reopen finds it waiting: resolving
+    /// and fetching only then is seconds of silence on a slow line.
+    async fn ready_reopen(&self, video_id: String, cut: Arc<Shared>, hls_hint: Option<HlsHint>) {
+        // A little before the hole, which is estimated from the file's bytes.
+        const MARGIN: f64 = 5.0;
+        // A song stopped with its reopen unused, or reopened without it, stops it after
+        // this long (a reopen takes it in milliseconds).
+        const UNUSED_FOR: u32 = 5;
+        let playing = || self.current.lock().unwrap().as_ref().is_some_and(|(id, c)| *id == video_id && Arc::ptr_eq(c, &cut));
+        if !playing() {
+            return;
+        }
+        // Fast path: reuse `hlsManifestUrl` from the initial `/player` response so reopen
+        // skips a second `/player` round trip AND pre-warms the CDN socket in parallel.
+        let fast = match hls_hint {
+            Some(hint) => {
+                match innertube::hls_audio_from_manifest(
+                    &self.http(),
+                    &crate::proxy::media_http(),
+                    &video_id,
+                    &hint.manifest_url,
+                    hint.audio_track_id.as_deref(),
+                    hint.duration_ms,
+                    hint.loudness_db,
+                    hint.cdn_url.as_deref(),
+                )
+                .await
+                {
+                    Ok(s) => {
+                        let (starts, urls) = s.segments.into_iter().unzip();
+                        Some((
+                            Source::VisionOsHls,
+                            ResolvedStream {
+                                media: stream::Media::Segments(urls),
+                                starts: Some(starts),
+                                size: 0,
+                                duration_ms: s.duration_ms,
+                                user_agent: innertube::UA.to_owned(),
+                                loudness_db: s.loudness_db,
+                                opus: false,
+                                hls_manifest_url: None,
+                                audio_track_id: None,
+                                reduced: false,
+                            },
+                        ))
+                    }
+                    Err(e) => {
+                        log::debug!("{video_id}: cached HLS manifest failed ({e:#}); resolving fresh");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        let (source, s) = match fast {
+            Some(found) => found,
+            None => match self.resolve(&video_id, Want::Play).await {
+                Ok(found) => found,
+                Err(e) => {
+                    log::debug!("{video_id}: no stream to reopen it from yet ({e:#})");
+                    return;
+                }
+            },
+        };
+        // Reopened already, or another song plays.
+        if s.starts.is_none() || !playing() || cut.abandoned() {
+            return;
+        }
+        let from = cut.head_in_memory().as_secs_f64() - MARGIN;
+        let shared = self.start_stream(&video_id, Found::Url(source, s), false);
+        shared.fetch_from(from);
+        log::info!("{video_id}: stream to reopen it from ready, fetching from {from:.0} s");
+        if let Some((_, old)) = self.reopen.lock().unwrap().replace((video_id.clone(), shared.clone())) {
+            old.cancel();
+        }
+        let mut unused = 0;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if self.reopen.lock().unwrap().as_ref().is_none_or(|(_, s)| !Arc::ptr_eq(s, &shared)) {
+                return;
+            }
+            unused = if playing() && !cut.abandoned() { 0 } else { unused + 1 };
+            if unused >= UNUSED_FOR {
+                if let Some((_, s)) = self.reopen.lock().unwrap().take_if(|(_, s)| Arc::ptr_eq(s, &shared)) {
+                    log::debug!("{video_id}: the stream readied to reopen it went unused");
+                    s.cancel();
+                }
+                return;
+            }
+        }
+    }
+
     /// Should `source`'s stream be refused for good (HTTP 403s past its URL refreshes), the
     /// song is opened from the next source in line for a while, not this one again.
     fn note_refusal(&self, shared: &Shared, source: Source, video_id: &str) {
-        let (refusals, hls, id) = (self.refusals.clone(), self.visionos_hls.clone(), video_id.to_owned());
+        let (refusals, hls, hls_gen, data_dir, url_cache, id) = (
+            self.refusals.clone(),
+            self.visionos_hls.clone(),
+            self.visionos_hls_gen.clone(),
+            self.data_dir.clone(),
+            self.url_cache.clone(),
+            video_id.to_owned(),
+        );
         shared.on_refused(move || {
             log::warn!("{id}: {source:?} refused its stream; trying the next source from now on");
+            url_cache.invalidate(&id);
             // visionOS's HLS, next in line, goes before its file once the song reopens.
-            if source == Source::VisionOs && !hls.swap(true, Ordering::Relaxed) {
-                log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
+            if source == Source::VisionOs {
+                hls_gen.store(crate::proxy::net_generation(), Ordering::Relaxed);
+                if !hls.swap(true, Ordering::Relaxed) {
+                    log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
+                    save_visionos_hls(&data_dir);
+                    url_cache.clear();
+                }
             }
             refusals.add(&id, source, std::time::Instant::now());
         });
@@ -3220,12 +3629,18 @@ impl Backend {
     /// Resolves a fresh URL from the same source and format, for a download that got a 403.
     fn refresher(&self, source: Source, video_id: &str, stream: &ResolvedStream) -> stream::Refresh {
         let (this, id) = (self.clone(), video_id.to_owned());
-        let (opus, size) = (stream.opus, stream.size);
+        let (opus, size, reduced) = (stream.opus, stream.size, stream.reduced);
         let starts = stream.starts.as_deref().map(Arc::<[f64]>::from);
         Arc::new(move || {
             let (this, id, starts) = (this.clone(), id.clone(), starts.clone());
             Box::pin(async move {
-                let want = if opus { Want::Opus } else { Want::Aac };
+                // A step down is only picked to play (on a line still starved: else it's
+                // another file, which the checks below turn down).
+                let want = match (reduced, opus) {
+                    (true, _) => Want::Play,
+                    (false, true) => Want::Opus,
+                    (false, false) => Want::Aac,
+                };
                 let s = this.resolve_from(source, &id, want).await?;
                 // The buffer is laid out for the format it started with.
                 anyhow::ensure!(s.opus == opus, "the stream changed format");
@@ -3258,36 +3673,78 @@ impl Backend {
             let current = self.current.clone();
             Arc::new(move || current.lock().unwrap().as_ref().map(|(_, s)| s.clone())) as stream::Ahead
         });
-        let mut tries = 0;
-        let shared = loop {
-            tries += 1;
-            let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }).await?;
-            log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
-            anyhow::ensure!(!opus || s.opus || !crate::downloads::opus_only(), "this song has no Opus stream, and downloads are set to skip it");
-            anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
-            // Saved as a tagged .m4a or .opus, which a feed's MP3 isn't.
-            anyhow::ensure!(!matches!(s.media, stream::Media::Feed(_)), "episodes of podcasts added by RSS can't be downloaded");
-            let shared = s.buffer(false);
-            self.note_refusal(&shared, source, &t.id);
-            let refresh = Some(self.refresher(source, &t.id, &s));
-            stream::download_behind(self.http(), s.media, s.user_agent, shared.clone(), refresh, ahead.clone()).await;
-            if let Some(done) = download_ended(&t.id, shared, tries)? {
-                break done;
+        let audio = async {
+            // Fast path: reuse already-buffered bytes from playback or audio-cache when the
+            // container format and quality already match what the download wants (0 B network!).
+            let need_hq = match self.api.account() {
+                Some(session) => self.is_premium(&session).await,
+                None => false,
+            };
+            // The playing song is among the recent ones once it's all in, with the quality
+            // it came in, which a download must match; a step down never is.
+            if let Some(s) = self.take_recent(&t.id, need_hq).filter(|s| s.segments.is_none() && !s.feed && s.opus == opus) {
+                log::info!("download {}: reusing in-memory stream ({} bytes)", t.id, s.total);
+                return anyhow::Ok(s);
+            }
+            let (dir, id) = (self.data_dir.clone(), t.id.clone());
+            if let Some(cached) = tokio::task::spawn_blocking(move || audio_cache_read(&dir, &id)).await?
+                && cached.opus == opus
+                && (!need_hq || cached.hq)
+            {
+                log::info!("download {}: reusing local audio cache ({} bytes)", t.id, cached.data.len());
+                return anyhow::Ok(Shared::from_bytes(cached.data, cached.duration_ms, cached.loudness_db));
+            }
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }).await?;
+                log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
+                anyhow::ensure!(!opus || s.opus || !crate::downloads::opus_only(), "this song has no Opus stream, and downloads are set to skip it");
+                anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
+                // Saved as a tagged .m4a or .opus, which a feed's MP3 isn't.
+                anyhow::ensure!(!matches!(s.media, stream::Media::Feed(_)), "episodes of podcasts added by RSS can't be downloaded");
+                let shared = s.buffer(false);
+                // Saved, not listened to as it comes: every connection from the start.
+                shared.whole_at_once();
+                self.note_refusal(&shared, source, &t.id);
+                let refresh = Some(self.refresher(source, &t.id, &s));
+                stream::download_behind(crate::proxy::media_http(), s.media, s.user_agent, shared.clone(), refresh, ahead.clone()).await;
+                if let Some(done) = download_ended(&t.id, shared, tries)? {
+                    break anyhow::Ok(done);
+                }
             }
         };
-        let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
-        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
-            Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
-            None => None,
+        // The cover and the play count while the audio comes, not after: on mobile data
+        // each takes a round trip or several. Cover URLs are deduplicated across an album.
+        let playing_fills = || ahead.as_ref().is_some_and(|ahead| ahead().is_some_and(|s| s.filling()));
+        let cover = async {
+            let url = model::pick(&t.thumbs, 120).map(|u| sized(u, 1200))?;
+            if let Some(cached) = self.cached_download_cover(&url).await {
+                return Some(cached);
+            }
+            while playing_fills() {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            self.fetch_download_cover(&url).await
         };
-        let (mut t, duration_ms, loudness) = (t.clone(), shared.duration_ms, shared.loudness_db);
         // Not every list gives a song's plays (album pages often don't): keep them with the download.
-        if t.plays.is_none() {
-            match ytm::song_plays(&self.api, &t).await {
-                Ok(plays) => t.plays = plays,
-                Err(e) => log::debug!("download {}: no play count: {e:#}", t.id),
+        let plays = async {
+            if t.plays.is_some() {
+                return t.plays;
             }
-        }
+            while playing_fills() {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            ytm::song_plays(&self.api, t).await.unwrap_or_else(|e| {
+                log::debug!("download {}: no play count: {e:#}", t.id);
+                None
+            })
+        };
+        let (shared, cover, plays) = tokio::join!(audio, cover, plays);
+        let shared = shared?;
+        let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
+        let (mut t, duration_ms, loudness) = (t.clone(), shared.duration_ms, shared.loudness_db);
+        t.plays = plays;
         let path = tokio::task::spawn_blocking(move || crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref())).await??;
         Ok((path, true))
     }
@@ -3421,10 +3878,39 @@ impl Backend {
             // Saved meanwhile by another download, lyrics and all.
             return Ok(None);
         }
-        // Its lyrics too, for offline: before the next song, so a long run doesn't pile them up.
-        let found = self.lyrics_for(&song).await.0.sources.len();
-        log::info!("download {}: lyrics from {found} source(s) kept", song.id);
+        // Fetch offline lyrics in the background under a bounded semaphore so the download
+        // worker starts the next song's audio immediately instead of blocking 3-8 s per track.
+        let (this, lyrics_song) = (self.clone(), song.clone());
+        self.rt.spawn(async move {
+            let Ok(_permit) = this.download_lyrics_sem.acquire().await else { return };
+            let found = this.lyrics_for(&lyrics_song).await.0.sources.len();
+            log::info!("download {}: lyrics from {found} source(s) kept", lyrics_song.id);
+        });
         Ok(Some(Saved { id: song.id, path, new }))
+    }
+
+    async fn cached_download_cover(&self, url: &str) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.cover_cache.lock().unwrap().iter().find(|(u, _)| u == url).map(|(_, b)| b.clone()) {
+            return Some(bytes);
+        }
+        let path = thumb_disk_path(&self.data_dir, url);
+        let bytes = tokio::task::spawn_blocking(move || std::fs::read(path).ok()).await.ok().flatten()?;
+        self.remember_download_cover(url.to_owned(), bytes.clone());
+        Some(bytes)
+    }
+
+    async fn fetch_download_cover(&self, url: &str) -> Option<Vec<u8>> {
+        let bytes = async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok()?.to_vec();
+        self.remember_download_cover(url.to_owned(), bytes.clone());
+        Some(bytes)
+    }
+
+    fn remember_download_cover(&self, url: String, bytes: Vec<u8>) {
+        const KEEP_COVERS: usize = 16;
+        let mut cache = self.cover_cache.lock().unwrap();
+        cache.retain(|(u, _)| u != &url);
+        cache.push_front((url, bytes));
+        cache.truncate(KEEP_COVERS);
     }
 
     /// The songs `ids` are the listener's: downloaded by hand, even if a playlist kept
@@ -3470,6 +3956,27 @@ impl Backend {
     async fn resolve(&self, video_id: &str, want: Want) -> anyhow::Result<(Source, ResolvedStream)> {
         let best = want != Want::Play;
         let hq = best || self.hq.load(Ordering::Relaxed);
+        let hls = self.is_visionos_hls();
+        let cache_key = UrlCacheKey {
+            video_id: video_id.to_owned(),
+            want,
+            hq,
+            hls,
+            epoch: self.api.epoch(),
+            net_gen: crate::proxy::net_generation(),
+        };
+        if let Some((src, stream)) = self.url_cache.get(&cache_key)
+            && !self.refused(video_id, src)
+        {
+            log::debug!("resolve {video_id}: URL cache hit ({src:?})");
+            return Ok((src, stream));
+        }
+        let resolved = self.resolve_uncached(video_id, want, best, hq, hls).await?;
+        self.url_cache.put(cache_key, resolved.0, &resolved.1);
+        Ok(resolved)
+    }
+
+    async fn resolve_uncached(&self, video_id: &str, want: Want, best: bool, hq: bool, hls: bool) -> anyhow::Result<(Source, ResolvedStream)> {
         if best
             && !self.jsc.ready()
             && let Some(session) = self.api.account()
@@ -3486,7 +3993,7 @@ impl Backend {
             log::info!("{video_id}: solver not ready yet, standard quality for now");
             self.warm_signed_in();
         }
-        let visionos_out = || visionos_file_out(best, self.visionos_hls.load(Ordering::Relaxed), || self.refused(video_id, Source::VisionOs));
+        let visionos_out = || visionos_file_out(best, hls, || self.refused(video_id, Source::VisionOs));
         // The signed-in web player refused already: it isn't asked again below.
         let mut web_refused = false;
         if hq
@@ -3512,7 +4019,7 @@ impl Backend {
             }
         }
         // Downloads stay on the file stream: they're saved as the file it is.
-        if !best && self.visionos_hls.load(Ordering::Relaxed) && !self.refused(video_id, Source::VisionOsHls) {
+        if !best && hls && !self.refused(video_id, Source::VisionOsHls) {
             match self.resolve_from(Source::VisionOsHls, video_id, Want::Aac).await {
                 Ok(s) => return Ok((Source::VisionOsHls, s)),
                 // The signed-in paths below take it.
@@ -3660,6 +4167,9 @@ impl Backend {
             user_agent: ua.to_owned(),
             loudness_db: s.loudness_db,
             opus: s.opus,
+            hls_manifest_url: s.hls_manifest_url,
+            audio_track_id: s.audio_track_id,
+            reduced: s.reduced,
         };
         Ok(match source {
             Source::VisionOs => plain(self.visionos_stream(video_id, want).await?, innertube::UA),
@@ -3670,7 +4180,7 @@ impl Backend {
             Source::VisionOsHls => {
                 let s = self.visionos_hls(video_id).await?;
                 let (starts, urls) = s.segments.into_iter().unzip();
-                ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false }
+                ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false, hls_manifest_url: None, audio_track_id: None, reduced: false }
             }
             Source::WebMusic => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
@@ -3709,10 +4219,10 @@ impl Backend {
                 if format == ytdlp::Format::SafariHls {
                     let (segments, duration_ms) = crate::hls::safari_playlist(&self.http(), &s.url, &s.user_agent).await?;
                     let (starts, urls) = segments.into_iter().unzip();
-                    ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false }
+                    ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false, hls_manifest_url: None, audio_track_id: None, reduced: false }
                 } else {
                     // yt-dlp's JSON doesn't carry YouTube's loudness figure.
-                    ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus }
+                    ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus, hls_manifest_url: None, audio_track_id: None, reduced: false }
                 }
             }
         })
@@ -3731,6 +4241,9 @@ impl Backend {
             user_agent: webmusic::UA.to_owned(),
             loudness_db: None,
             opus: false,
+            hls_manifest_url: None,
+            audio_track_id: None,
+            reduced: false,
         })
     }
 
@@ -3780,13 +4293,19 @@ impl Backend {
 
     async fn visionos_hls(&self, video_id: &str) -> anyhow::Result<innertube::HlsStream> {
         let vd = self.api.visitor_data(false).await?;
-        match innertube::hls_audio(&self.http(), video_id, &vd).await {
+        let media = crate::proxy::media_http();
+        match innertube::hls_audio(&self.http(), &media, video_id, &vd).await {
             Ok(s) => Ok(s),
             Err(e) if needs_account(&e) => Err(e),
+            Err(e) if lost_on_the_way(&e) => {
+                log::info!("visionOS player (HLS): {e:#}; trying again");
+                crate::proxy::drop_pool();
+                innertube::hls_audio(&self.http(), &media, video_id, &vd).await
+            }
             Err(e) => {
                 log::info!("visionOS player (HLS): {e:#}; retrying with new visitor data");
                 let vd = self.api.visitor_data(true).await?;
-                innertube::hls_audio(&self.http(), video_id, &vd).await
+                innertube::hls_audio(&self.http(), &media, video_id, &vd).await
             }
         }
     }
@@ -3796,6 +4315,14 @@ impl Backend {
         match innertube::audio_stream(&self.http(), video_id, &vd, want).await {
             Ok(s) => Ok(s),
             Err(e) if needs_account(&e) => Err(e),
+            // Lost on the way (a phone between networks, a connection gone dead): once more
+            // as it was, on a new connection. A fresh visitor ID would first read the whole
+            // of music.youtube.com, seconds on mobile data.
+            Err(e) if lost_on_the_way(&e) => {
+                log::info!("visionOS player: {e:#}; trying again");
+                crate::proxy::drop_pool();
+                innertube::audio_stream(&self.http(), video_id, &vd, want).await
+            }
             Err(e) => {
                 // A stale/flagged visitor ID is the usual cause; retry once with a fresh one.
                 log::info!("visionOS player: {e:#}; retrying with new visitor data");
@@ -4001,6 +4528,7 @@ enum Found {
     Url(Source, ResolvedStream),
 }
 
+#[derive(Clone)]
 struct ResolvedStream {
     media: stream::Media,
     /// HLS: each segment's start (s).
@@ -4012,6 +4540,221 @@ struct ResolvedStream {
     loudness_db: Option<f32>,
     /// Opus in WebM; otherwise AAC in MP4, or a podcast feed's file.
     opus: bool,
+    /// HLS manifest URL from the same `/player` call (visionOS), for zero-resolve reopen.
+    hls_manifest_url: Option<String>,
+    /// Original audio track ID for dubbed videos.
+    audio_track_id: Option<String>,
+    /// A step down to play on a starved line (`innertube::reduced`): never kept, to play
+    /// again or to save, nor its URL.
+    reduced: bool,
+}
+
+/// A buffer to play again: not a step down taken on a starved line, unless the line is
+/// still that slow.
+fn reusable(s: &Shared) -> bool {
+    !s.is_reduced() || crate::proxy::is_starved_link()
+}
+
+/// Persistent bounded audio cache (`<data_dir>/audio-cache/<id>.aud`), cleared by Settings › Storage.
+const AUDIO_CACHE_MAGIC: &[u8; 4] = b"YTMA";
+const AUDIO_CACHE_HEADER: usize = 20;
+const AUDIO_CACHE_MAX_FILE: usize = 16 * 1024 * 1024;
+const AUDIO_CACHE_BUDGET: u64 = 128 * 1024 * 1024;
+/// How long persisted `visionos_hls` stays active across launches (cleared sooner on network change).
+const VISIONOS_HLS_TTL: u64 = 6 * 3600;
+
+struct CachedAudio {
+    data: Vec<u8>,
+    duration_ms: u64,
+    loudness_db: Option<f32>,
+    opus: bool,
+    hq: bool,
+}
+
+fn audio_cache_path(data_dir: &Path, video_id: &str) -> PathBuf {
+    let safe: String = video_id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    data_dir.join("audio-cache").join(format!("{safe}.aud"))
+}
+
+fn audio_cache_read(data_dir: &Path, video_id: &str) -> Option<CachedAudio> {
+    let path = audio_cache_path(data_dir, video_id);
+    let raw = std::fs::read(&path).ok()?;
+    if raw.len() <= AUDIO_CACHE_HEADER || &raw[..4] != AUDIO_CACHE_MAGIC {
+        return None;
+    }
+    let flags = raw[4];
+    let opus = flags & 1 != 0;
+    let hq = flags & 2 != 0;
+    let has_loudness = raw[5] != 0;
+    let duration_ms = u64::from_le_bytes(raw[8..16].try_into().ok()?);
+    let loudness_db = has_loudness.then(|| f32::from_le_bytes(raw[16..20].try_into().ok().unwrap_or([0; 4])));
+    let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    Some(CachedAudio { data: raw[AUDIO_CACHE_HEADER..].to_vec(), duration_ms, loudness_db, opus, hq })
+}
+
+fn audio_cache_write(data_dir: &Path, video_id: &str, data: &[u8], duration_ms: u64, loudness_db: Option<f32>, opus: bool, hq: bool) {
+    if data.is_empty() || data.len() > AUDIO_CACHE_MAX_FILE {
+        return;
+    }
+    let dir = data_dir.join("audio-cache");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = audio_cache_path(data_dir, video_id);
+    let part = path.with_extension("part");
+    let mut buf = Vec::with_capacity(AUDIO_CACHE_HEADER + data.len());
+    buf.extend_from_slice(AUDIO_CACHE_MAGIC);
+    let flags = (u8::from(opus)) | (u8::from(hq) << 1);
+    buf.push(flags);
+    buf.push(u8::from(loudness_db.is_some()));
+    buf.extend_from_slice(&[0, 0]);
+    buf.extend_from_slice(&duration_ms.to_le_bytes());
+    buf.extend_from_slice(&loudness_db.unwrap_or(0.0).to_bits().to_le_bytes());
+    buf.extend_from_slice(data);
+    if std::fs::write(&part, &buf).is_ok() && std::fs::rename(&part, &path).is_ok() {
+        static LAST_TRIM: AtomicU64 = AtomicU64::new(0);
+        let now = crate::unix_secs();
+        let prev = LAST_TRIM.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) >= 30 && LAST_TRIM.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            audio_cache_trim(data_dir);
+        }
+    } else {
+        let _ = std::fs::remove_file(&part);
+    }
+}
+
+fn audio_cache_trim(data_dir: &Path) {
+    let dir = data_dir.join("audio-cache");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return };
+    let mut files: Vec<_> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            if !m.is_file() {
+                return None;
+            }
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= AUDIO_CACHE_BUDGET {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    for (_, len, path) in files {
+        if total <= AUDIO_CACHE_BUDGET {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+fn visionos_hls_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("visionos_hls")
+}
+
+fn load_visionos_hls(data_dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(visionos_hls_file(data_dir)) else { return false };
+    let Ok(at) = text.trim().parse::<u64>() else { return false };
+    crate::unix_secs().saturating_sub(at) < VISIONOS_HLS_TTL
+}
+
+fn save_visionos_hls(data_dir: &Path) {
+    let _ = std::fs::write(visionos_hls_file(data_dir), crate::unix_secs().to_string());
+}
+
+fn clear_visionos_hls(data_dir: &Path) {
+    let _ = std::fs::remove_file(visionos_hls_file(data_dir));
+}
+
+/// Same hash path `images.rs` uses for `<data_dir>/thumbs/`, so download covers reuse cached art.
+fn thumb_disk_path(data_dir: &Path, uri: &str) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    uri.hash(&mut h);
+    data_dir.join("thumbs").join(format!("{:016x}", h.finish()))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct UrlCacheKey {
+    video_id: String,
+    want: Want,
+    hq: bool,
+    hls: bool,
+    epoch: u64,
+    net_gen: u64,
+}
+
+struct CachedUrl {
+    key: UrlCacheKey,
+    source: Source,
+    stream: ResolvedStream,
+    expires_at: u64,
+}
+
+#[derive(Default)]
+struct UrlCache(std::sync::Mutex<VecDeque<CachedUrl>>);
+
+impl UrlCache {
+    const CAP: usize = 32;
+    const MARGIN_SECS: u64 = 5 * 60;
+    const MAX_TTL_SECS: u64 = 30 * 60;
+
+    fn get(&self, key: &UrlCacheKey) -> Option<(Source, ResolvedStream)> {
+        let now = crate::unix_secs();
+        let mut q = self.0.lock().unwrap();
+        q.retain(|e| e.expires_at > now);
+        let pos = q.iter().position(|e| &e.key == key)?;
+        let entry = q.remove(pos)?;
+        let res = (entry.source, entry.stream.clone());
+        q.push_front(entry);
+        Some(res)
+    }
+
+    fn put(&self, key: UrlCacheKey, source: Source, stream: &ResolvedStream) {
+        // A step down is for now: the next time the song plays, the line may do better.
+        if stream.reduced || !matches!(source, Source::VisionOs | Source::VisionOsHls | Source::IosProducer | Source::WebMusic) {
+            return;
+        }
+        let sample_url = match &stream.media {
+            stream::Media::File(u) => Some(u.as_str()),
+            stream::Media::Segments(urls) => urls.first().map(String::as_str),
+            _ => None,
+        };
+        let now = crate::unix_secs();
+        let exp = sample_url.and_then(extract_expire).map(|e| e.saturating_sub(Self::MARGIN_SECS)).unwrap_or(now + Self::MAX_TTL_SECS);
+        let expires_at = exp.min(now + Self::MAX_TTL_SECS);
+        if expires_at <= now + 30 {
+            return;
+        }
+        let mut q = self.0.lock().unwrap();
+        q.retain(|e| e.key != key && e.expires_at > now);
+        q.push_front(CachedUrl { key, source, stream: stream.clone(), expires_at });
+        q.truncate(Self::CAP);
+    }
+
+    fn invalidate(&self, video_id: &str) {
+        self.0.lock().unwrap().retain(|e| e.key.video_id != video_id);
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
+/// Extract YouTube's `expire=<unix_secs>` from query params (`?expire=...`) or HLS path (`/expire/.../`).
+fn extract_expire(url: &str) -> Option<u64> {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    query
+        .split('&')
+        .find_map(|p| p.strip_prefix("expire=")?.parse().ok())
+        .or_else(|| {
+            let mut parts = path.split('/');
+            parts.find(|p| *p == "expire")?;
+            parts.next()?.parse().ok()
+        })
 }
 
 impl ResolvedStream {
@@ -4099,6 +4842,15 @@ fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Ba
 fn unreachable(e: &anyhow::Error) -> bool {
     let proxy_said_no = e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"));
     !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+}
+
+/// Whether `e` is that the request was lost on the way: no connection, or one that
+/// stopped answering or dropped mid-answer. Not a server's answer: sent again as it was,
+/// it may go through.
+fn lost_on_the_way(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<reqwest::Error>())
+        .any(|e| e.status().is_none() && (e.is_timeout() || e.is_connect() || e.is_request() || e.is_body()))
 }
 
 pub fn art_url(t: &Track) -> Option<String> {
@@ -4721,5 +5473,56 @@ mod download_source_tests {
         // Refused for this song lately: out for both.
         assert!(visionos_file_out(false, false, || true));
         assert!(visionos_file_out(true, false, || true));
+    }
+
+    #[test]
+    fn audio_cache_round_trips_and_visionos_hls_persists() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-audio-cache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bytes = vec![0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4];
+        audio_cache_write(&dir, "4RzTAS6njw4", &bytes, 208_000, Some(-1.5), true, false);
+        let got = audio_cache_read(&dir, "4RzTAS6njw4").unwrap();
+        assert_eq!(got.data, bytes);
+        assert_eq!((got.duration_ms, got.loudness_db, got.opus, got.hq), (208_000, Some(-1.5), true, false));
+        assert!(audio_cache_read(&dir, "missing").is_none());
+
+        assert!(!load_visionos_hls(&dir));
+        save_visionos_hls(&dir);
+        assert!(load_visionos_hls(&dir));
+        clear_visionos_hls(&dir);
+        assert!(!load_visionos_hls(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn url_cache_honors_expiry_and_invalidation() {
+        let now = crate::unix_secs();
+        let future = now + 3600;
+        let query_url = format!("https://rr1---sn-a.googlevideo.com/videoplayback?expire={future}&itag=251");
+        let hls_url = format!("https://rr1---sn-a.googlevideo.com/videoplayback/expire/{future}/itag/234/file/seg.ts");
+        assert_eq!(extract_expire(&query_url), Some(future));
+        assert_eq!(extract_expire(&hls_url), Some(future));
+
+        let cache = UrlCache::default();
+        let key = UrlCacheKey { video_id: "vid1".into(), want: Want::Play, hq: false, hls: false, epoch: 0, net_gen: 0 };
+        let stream = ResolvedStream {
+            media: stream::Media::File(query_url),
+            starts: None,
+            size: 1000,
+            duration_ms: 10_000,
+            user_agent: innertube::UA.into(),
+            loudness_db: None,
+            opus: true,
+            hls_manifest_url: None,
+            audio_track_id: None,
+            reduced: false,
+        };
+        cache.put(key.clone(), Source::VisionOs, &stream);
+        assert!(cache.get(&key).is_some());
+        cache.invalidate("vid1");
+        assert!(cache.get(&key).is_none());
+        // A step down taken on a starved line isn't kept for the next time.
+        cache.put(key.clone(), Source::VisionOs, &ResolvedStream { reduced: true, ..stream });
+        assert!(cache.get(&key).is_none());
     }
 }

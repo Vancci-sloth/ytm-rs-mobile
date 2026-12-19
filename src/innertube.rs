@@ -13,7 +13,30 @@ use serde_json::{Value, json};
 use crate::locale::ENGLISH;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+/// A cheap answer from the player's host (`player_with`), asked to have a connection
+/// there ready (`Backend::warm_player_host`).
+pub const WARM_URL: &str = "https://www.youtube.com/generate_204";
+/// Same for the HLS manifest host, warmed when HLS mode is active.
+pub const MANIFEST_WARM_URL: &str = "https://manifest.googlevideo.com/generate_204";
 pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+
+/// Partial-response field masks (`$fields`) for InnerTube `/player`: YouTube drops
+/// storyboards, captions, tracking URLs, engagement panels and video metadata, cutting
+/// the compressed wire payload by ~65-70% so it fits in a single TCP flight on 3G.
+const AUDIO_FIELDS: &str = "playabilityStatus(status,reason),streamingData(hlsManifestUrl,adaptiveFormats(itag,url,contentLength,approxDurationMs,bitrate,averageBitrate,loudnessDb,xtags,audioTrack)),playerConfig.audioConfig";
+const VIDEO_FIELDS: &str = "playabilityStatus(status,reason),streamingData.adaptiveFormats(itag,url,mimeType,height,width,fps,initRange,indexRange)";
+
+/// `https://<host>/generate_204` for a stream URL, to pre-warm its CDN edge socket.
+pub fn origin_204_url(url: &str) -> Option<String> {
+    let u = reqwest::Url::parse(url).ok()?;
+    let host = u.host_str()?;
+    let mut out = format!("{}://{host}", u.scheme());
+    if let Some(p) = u.port() {
+        out.push_str(&format!(":{p}"));
+    }
+    out.push_str("/generate_204");
+    Some(out)
+}
 
 /// The audio format a stream is picked in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,6 +49,7 @@ pub enum Want {
     Opus,
 }
 
+#[derive(Clone)]
 pub struct Stream {
     pub url: String,
     pub size: u64,
@@ -34,6 +58,20 @@ pub struct Stream {
     pub loudness_db: Option<f32>,
     /// Opus in WebM; otherwise AAC in MP4.
     pub opus: bool,
+    /// HLS manifest URL returned in the same `/player` answer (visionOS), so 1 MiB
+    /// cutoff recovery can open HLS without a second `/player` round trip.
+    pub hls_manifest_url: Option<String>,
+    /// Original audio track ID (for dubbed videos), passed to HLS rendition matching.
+    pub audio_track_id: Option<String>,
+    /// A step down to play on a starved line ([`reduced`]): played, but never kept, to
+    /// play again or to save.
+    pub reduced: bool,
+}
+
+/// Format `itag`, picked to play (`want`), is a step down from what the song has: Opus at
+/// 50 or 70 kbps, HE-AAC at 48, which only a line too slow for the rest gets.
+pub fn reduced(want: Want, itag: u64) -> bool {
+    want == Want::Play && matches!(itag, 249 | 250 | 139)
 }
 
 /// A format's loudness relative to YouTube's target, falling back to the track-level
@@ -103,20 +141,31 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
 
 /// Opus (itag 251, about 130-160 kbps) when the song has it and `want` takes it, else AAC.
 pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, want: Want) -> anyhow::Result<Stream> {
-    let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;
+    let resp = player_with(http, video_id, visitor_data, &VISIONOS, AUDIO_FIELDS).await?;
     pick_audio(&resp, video_id, want, "visionOS")
 }
 
 /// [`audio_stream`] as iOS Producer, for a Made for Kids song (see [`IOS_PRODUCER`]).
 pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Stream> {
-    let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await?;
+    let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER, AUDIO_FIELDS).await?;
     pick_audio(&resp, video_id, Want::Aac, "iOS Producer")
 }
 
 fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
     // Opus in WebM (251) when it's wanted; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
+    // On severely starved links (<220-260 kbps) playback steps down to Opus 250 (~68 kbps)
+    // or 249 (~50 kbps) to prevent stalls; offline downloads always keep full quality.
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let itags: &[u64] = if want == Want::Aac { &[140, 139] } else { &[251, 140, 139] };
+    let hls_manifest_url = resp["streamingData"]["hlsManifestUrl"].as_str().map(str::to_owned);
+    let audio_track_id = audio_format(formats, 140)
+        .or_else(|| audio_format(formats, 251))
+        .and_then(|f| f["audioTrack"]["id"].as_str())
+        .map(str::to_owned);
+    let itags: &[u64] = match want {
+        Want::Aac => &[140, 139],
+        Want::Play if crate::proxy::is_starved_link() => &[250, 249, 139, 251, 140],
+        Want::Play | Want::Opus => &[251, 140, 139],
+    };
     itags
         .iter()
         .find_map(|itag| {
@@ -127,7 +176,10 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
                 size: f["contentLength"].as_str()?.parse().ok()?,
                 duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
                 loudness_db: loudness(resp, f),
-                opus: *itag == 251,
+                opus: matches!(*itag, 249..=251),
+                hls_manifest_url: hls_manifest_url.clone(),
+                audio_track_id: audio_track_id.clone(),
+                reduced: reduced(want, *itag),
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
@@ -135,6 +187,7 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
 
 /// The AAC stream as HLS segments: what plays where YouTube cuts the visionOS player's
 /// progressive URLs off at 1 MiB without a PO token (see `hls.rs`).
+#[derive(Clone)]
 pub struct HlsStream {
     /// Each segment's start (s) and URL.
     pub segments: Vec<(f64, String)>,
@@ -143,24 +196,69 @@ pub struct HlsStream {
 }
 
 /// HLS audio: itag 234, the AAC-LC of itag 140. (233, HE-AAC, needs SBR, which
-/// Symphonia's decoder doesn't do.)
-pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<HlsStream> {
-    let resp = player(http, video_id, visitor_data).await?;
+/// Symphonia's decoder doesn't do.) `media` is the client its segments will come over.
+pub async fn hls_audio(http: &reqwest::Client, media: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<HlsStream> {
+    // Pre-warm manifest.googlevideo.com's HTTP/2 TLS socket IN PARALLEL with `/player`,
+    // hiding its 2-RTT TCP+TLS handshake completely behind `/player`'s server latency!
+    let manifest_warm = {
+        let http = http.clone();
+        tokio::spawn(async move {
+            let _ = http.head(MANIFEST_WARM_URL).header("User-Agent", UA).timeout(std::time::Duration::from_secs(5)).send().await;
+        })
+    };
+    let resp = player_with(http, video_id, visitor_data, &VISIONOS, AUDIO_FIELDS).await?;
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(450), manifest_warm).await;
     let master_url = resp["streamingData"]["hlsManifestUrl"].as_str().ok_or_else(|| anyhow::anyhow!("no HLS manifest in visionOS player response"))?;
+    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let aac = audio_format(formats, 140);
+    let track = aac.and_then(|f| f["audioTrack"]["id"].as_str());
+    let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or(0);
+    let loudness_db = loudness(&resp, aac.unwrap_or(&Value::Null));
+    let cdn_hint = aac.and_then(|f| f["url"].as_str()).or_else(|| audio_format(formats, 251).and_then(|f| f["url"].as_str()));
+    hls_audio_from_manifest(http, media, video_id, master_url, track, duration_ms, loudness_db, cdn_hint).await
+}
+
+/// Resolve HLS segments from an already-fetched `hlsManifestUrl`, pre-warming `cdn_hint`
+/// (which shares the exact `rr*---sn-*` googlevideo edge host as segment 0) in parallel
+/// with the master and media playlists so segment 0 avoids a cold TCP+TLS handshake. The
+/// connection is opened on `media`, the client the segments come over, to be theirs.
+#[allow(clippy::too_many_arguments)]
+pub async fn hls_audio_from_manifest(
+    http: &reqwest::Client,
+    media: &reqwest::Client,
+    video_id: &str,
+    master_url: &str,
+    track: Option<&str>,
+    duration_ms: u64,
+    loudness_db: Option<f32>,
+    cdn_hint: Option<&str>,
+) -> anyhow::Result<HlsStream> {
+    let warmed_host = cdn_hint.and_then(|u| reqwest::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_owned));
+    let cdn_warm = cdn_hint.and_then(origin_204_url).map(|warm_url| {
+        let media = media.clone();
+        tokio::spawn(async move {
+            let _ = media.head(warm_url).header("User-Agent", UA).timeout(std::time::Duration::from_secs(5)).send().await;
+        })
+    });
     let get = |url: String| async move {
         let r = http.get(url).header("User-Agent", UA).timeout(std::time::Duration::from_secs(8)).send().await?.error_for_status()?;
         anyhow::Ok(r.text().await?)
     };
-    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let aac = audio_format(formats, 140);
-    let track = aac.and_then(|f| f["audioTrack"]["id"].as_str());
     let master = get(master_url.to_owned()).await?;
     let media_url = hls_audio_playlist(&master, "234", track).ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?;
     let (segments, listed) = hls_segments(&get(media_url).await?);
     anyhow::ensure!(!segments.is_empty(), "empty HLS audio playlist");
-    let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or((listed * 1000.0) as u64);
+    // Wait briefly for the CDN pre-warm when segment 0 targets that same edge host, so its
+    // keep-alive socket lands in the pool before segment 0 starts.
+    if let Some(handle) = cdn_warm {
+        let seg0_host = segments.first().and_then(|(_, u)| reqwest::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_owned));
+        if seg0_host.is_some() && seg0_host == warmed_host {
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(600), handle).await;
+        }
+    }
+    let duration_ms = if duration_ms > 0 { duration_ms } else { (listed * 1000.0) as u64 };
     log::info!("visionOS: {video_id} HLS itag 234 ({} segments)", segments.len());
-    Ok(HlsStream { segments, duration_ms, loudness_db: loudness(&resp, aac.unwrap_or(&Value::Null)) })
+    Ok(HlsStream { segments, duration_ms, loudness_db })
 }
 
 /// The URI of an HLS master playlist's audio rendition in `group`: the one of `track`
@@ -220,7 +318,7 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
 }
 
 pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, max_height: u64) -> anyhow::Result<VideoStream> {
-    let resp = player(http, video_id, visitor_data).await?;
+    let resp = player_with(http, video_id, visitor_data, &VISIONOS, VIDEO_FIELDS).await?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
     pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in visionOS player response"))
 }
@@ -244,11 +342,7 @@ const VISIONOS: Client = Client { name: "VISIONOS", id: "101", version: "1.02", 
 /// AAC files, with no PO token or cipher.
 const IOS_PRODUCER: Client = Client { name: "IOS_PRODUCER", id: "92", version: "0.147.945", ua: IOS_PRODUCER_UA, model: "iPhone16,2", os: "iPhone", os_version: "18.3.2.22D82" };
 
-async fn player(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Value> {
-    player_with(http, video_id, visitor_data, &VISIONOS).await
-}
-
-async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str, client: &Client) -> anyhow::Result<Value> {
+async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str, client: &Client, fields: &str) -> anyhow::Result<Value> {
     let body = json!({
         "context": {"client": {
             "clientName": client.name,
@@ -268,7 +362,7 @@ async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str,
         "racyCheckOk": true,
     });
     let resp: Value = http
-        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .post(format!("https://www.youtube.com/youtubei/v1/player?prettyPrint=false&$fields={fields}"))
         .header("User-Agent", client.ua)
         .header("X-YouTube-Client-Name", client.id)
         .header("X-YouTube-Client-Version", client.version)
@@ -402,5 +496,24 @@ mod tests {
         assert_eq!((opus.url.as_str(), opus.size, opus.opus), ("https://a/251", 2_200_000, true));
         let aac = pick_audio(&resp, "seTbuUPzwFw", Want::Aac, "iOS Producer").unwrap();
         assert_eq!((aac.url.as_str(), aac.size, aac.opus), ("https://a/139", 1_126_625, false));
+        assert!(!opus.reduced && !aac.reduced, "what was wanted, or a download's");
+    }
+
+    /// Only a step down picked to play is marked, so it's never kept.
+    #[test]
+    fn a_step_down_to_play_is_marked_reduced() {
+        assert!(reduced(Want::Play, 250) && reduced(Want::Play, 249) && reduced(Want::Play, 139));
+        assert!(!reduced(Want::Play, 251) && !reduced(Want::Play, 140) && !reduced(Want::Play, 774));
+        assert!(!reduced(Want::Aac, 139) && !reduced(Want::Opus, 139), "a download takes what there is");
+    }
+
+    #[test]
+    fn origin_204_url_extracts_cdn_origin() {
+        assert_eq!(
+            origin_204_url("https://rr3---sn-a5mekn6z.googlevideo.com/videoplayback?expire=1&itag=140").as_deref(),
+            Some("https://rr3---sn-a5mekn6z.googlevideo.com/generate_204")
+        );
+        assert_eq!(origin_204_url("http://127.0.0.1:8080/x").as_deref(), Some("http://127.0.0.1:8080/generate_204"));
+        assert_eq!(origin_204_url("not a url"), None);
     }
 }

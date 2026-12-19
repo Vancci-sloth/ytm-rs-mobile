@@ -130,9 +130,10 @@ pub struct HlsSource {
     reader: StreamReader,
     /// Each segment's start (s), from the playlist.
     starts: Arc<[f64]>,
-    /// The segment being read, its bytes, and where its next frame starts.
+    /// The segment being read, its bytes so far, whether it is complete, and where its next frame starts.
     seg: usize,
     data: Bytes,
+    seg_complete: bool,
     off: usize,
     /// The first segment's ID3 time: the others' are taken relative to it.
     base: Option<f64>,
@@ -149,11 +150,29 @@ pub struct HlsSource {
 }
 
 impl HlsSource {
-    /// Reads the first segment for the stream's format, so it opens once that's here.
+    /// Reads the start of the first segment progressively so playback opens on the very
+    /// first TCP packet (~1-4 KB) instead of waiting for the whole ~112 KB segment.
     pub fn new(mut reader: StreamReader, starts: Arc<[f64]>, duration_ms: u64) -> anyhow::Result<Self> {
-        let data = reader.block_at(0)?;
-        let (off, base) = id3(&data);
-        let first = (off..data.len().min(off + 4096)).find_map(|o| adts_at(&data, o)).ok_or_else(|| anyhow::anyhow!("no AAC frames in the first HLS segment"))?;
+        let mut min_len = 512;
+        let (data, seg_complete, off, base, first) = loop {
+            let (data, complete) = reader.segment_snapshot(0, min_len)?;
+            let (off, base) = id3(&data);
+            // Wait until the ID3 tag (if present) and at least one full ADTS frame have arrived.
+            let id3_ready = data.len() < 10 || &data[..3] != b"ID3" || {
+                let size = data[6..10].iter().fold(0usize, |n, &b| (n << 7) | (b & 0x7F) as usize);
+                let footer = if data[5] & 0x10 != 0 { 10 } else { 0 };
+                data.len() >= 10 + size + footer
+            };
+            if id3_ready
+                && let Some(first) = (off..data.len().min(off + 4096)).find_map(|o| adts_at(&data, o))
+            {
+                break (data, complete, off, base, first);
+            }
+            if complete {
+                anyhow::bail!("no AAC frames in the first HLS segment");
+            }
+            min_len = data.len() + 1;
+        };
         let (rate, channels) = (first.rate, first.channels);
         anyhow::ensure!(matches!(channels, 1 | 2), "{channels}-channel AAC isn't supported");
         let mut params = CodecParameters::new();
@@ -164,6 +183,7 @@ impl HlsSource {
             starts,
             seg: 0,
             data,
+            seg_complete,
             off,
             base,
             decoder,
@@ -177,12 +197,26 @@ impl HlsSource {
         })
     }
 
-    /// Makes segment `k` the one being read, from its first frame; returns its start
-    /// time, or None when it won't arrive (the download failed or stopped).
+    /// Makes segment `k` the one being read, from its first frame (progressively, as soon
+    /// as its ID3 tag arrives); returns its start time, or None when it won't arrive.
     fn load(&mut self, k: usize) -> Option<f64> {
         if k != self.seg || self.data.is_empty() {
-            self.data = self.reader.block_at(k).ok()?;
-            self.seg = k;
+            let mut min_len = 256;
+            loop {
+                let (data, complete) = self.reader.segment_snapshot(k, min_len).ok()?;
+                let id3_ready = data.len() < 10 || &data[..3] != b"ID3" || {
+                    let size = data[6..10].iter().fold(0usize, |n, &b| (n << 7) | (b & 0x7F) as usize);
+                    let footer = if data[5] & 0x10 != 0 { 10 } else { 0 };
+                    data.len() >= 10 + size + footer
+                };
+                if id3_ready || complete {
+                    self.data = data;
+                    self.seg_complete = complete;
+                    self.seg = k;
+                    break;
+                }
+                min_len = data.len() + 1;
+            }
         }
         let (off, ts) = id3(&self.data);
         self.off = off;
@@ -192,12 +226,20 @@ impl HlsSource {
         })
     }
 
-    /// The next frame's payload, moving on to the next segment at the end of this one.
+    /// The next frame's payload, waiting for more bytes of the current segment while it is
+    /// still streaming, or moving on to the next segment once this one is complete.
     fn next_payload(&mut self) -> Option<Bytes> {
         loop {
             if let Some(f) = adts_at(&self.data, self.off) {
                 self.off = f.next;
                 return Some(self.data.slice(f.payload));
+            }
+            if !self.seg_complete {
+                let need = self.data.len() + 1;
+                let (data, complete) = self.reader.segment_snapshot(self.seg, need).ok()?;
+                self.data = data;
+                self.seg_complete = complete;
+                continue;
             }
             // A damaged frame: pick up at the next sync word, or go on to the next segment.
             let resync = (self.off + 1..self.data.len().saturating_sub(1)).find(|&i| self.data[i] == 0xFF && self.data[i + 1] & 0xF6 == 0xF0);
@@ -409,7 +451,7 @@ mod tests {
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-hls-test"));
         let vd = api.visitor_data(false).await.unwrap();
         let http = reqwest::Client::new();
-        let s = crate::innertube::hls_audio(&http, "4RzTAS6njw4", &vd).await.unwrap();
+        let s = crate::innertube::hls_audio(&http, &http, "4RzTAS6njw4", &vd).await.unwrap();
         let (starts, urls): (Vec<f64>, Vec<String>) = s.segments.into_iter().unzip();
         let shared = crate::stream::Shared::segmented(starts, s.duration_ms, s.loudness_db, false);
         let t = std::time::Instant::now();

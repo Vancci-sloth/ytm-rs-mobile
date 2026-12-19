@@ -18,24 +18,44 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-const BLOCK: u64 = 256 * 1024;
-/// The first block is smaller: a decoder opens after a few hundred bytes, so playback
-/// waits on this one alone, and it still holds seconds of audio while the next arrive.
-const FIRST: u64 = 64 * 1024;
+/// The first block is small: a decoder opens after a few hundred bytes (and reads
+/// progressively from live chunks before block 0 even finishes). The next `RAMP` blocks
+/// double, and the rest are `BLOCK`s. Contiguous file blocks are fetched in streaming
+/// HTTP spans up to `SPAN_BYTES` (~1 MiB) so TCP stays at full congestion window without
+/// inter-block RTT bubbles while preserving 1 MiB PO-token cutoff detection.
+const FIRST: u64 = 32 * 1024;
+const RAMP: usize = 3;
+const BLOCK: u64 = FIRST << RAMP;
+/// Maximum contiguous byte span per HTTP range request for file/feed streams (1 MiB).
+/// Starting at block 0 this covers blocks 0..6 (992 KiB < 1 MiB); later spans cover 4 × 256 KiB.
+const SPAN_BYTES: u64 = 1024 * 1024;
 const WORKERS: usize = 4;
-/// Tries per block before the download gives up, waiting a little longer each time
+/// Tries per span before the download gives up, waiting a little longer each time
 /// (about half a minute in all): long enough to ride out a dropped connection.
 const RETRIES: u32 = 6;
 /// A response that delivers nothing for this long is dead; a slow one that keeps
 /// delivering is fine, however long the block takes.
-const STALL: Duration = Duration::from_secs(20);
+const STALL: Duration = Duration::from_secs(15);
+/// The same for the block a reader is waiting on: playback is silent meanwhile. A phone
+/// that changed cells or lost signal for a moment leaves its connections dead without a
+/// word, and a new one gets going at once; one given up on that was only slow costs its
+/// handshake, since the next request goes on from what it got.
+const WAITED_STALL: Duration = Duration::from_secs(4);
+/// Fallback check interval for stall/hedge timers (`changed.notified()` wakes seeks immediately).
+const TICK: Duration = Duration::from_millis(200);
 /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
 /// a freshly resolved URL for the same video resumes the download.
 const MAX_REFRESHES: u32 = 2;
-/// A prefetch only fetches this much (~10 s of audio at 256 kbps, two HLS segments)
-/// until playback actually opens it: enough to start at once, without holding a whole
-/// extra song in memory.
-const HEAD_BLOCKS: usize = 2;
+/// A prefetch only fetches this much (224 KB of a file, ~7 s at 256 kbps and twice that
+/// at 128; two HLS segments) until playback actually opens it: enough to start at once,
+/// without holding a whole extra song in memory.
+const HEAD_BLOCKS: usize = RAMP;
+const HEAD_SEGMENTS: usize = 2;
+
+/// How many blocks of a file or segments of an HLS stream (`segmented`) a prefetch takes.
+fn head(segmented: bool) -> usize {
+    if segmented { HEAD_SEGMENTS } else { HEAD_BLOCKS }
+}
 /// Files larger than this (about 20 minutes at 256 kbps: long mixes, whole albums in
 /// one video) aren't kept whole. Each reader keeps a window around where it reads,
 /// `AHEAD` blocks forward (about 5 minutes at 256 kbps) and `BEHIND` back; the rest is dropped and
@@ -44,14 +64,17 @@ const WINDOWED_FROM: u64 = 40 * 1024 * 1024;
 const AHEAD: usize = 40;
 const BEHIND: usize = 8;
 
+/// Where the doubling blocks end: `FIRST` + 2 × `FIRST` + 4 × `FIRST`.
+const RAMP_END: u64 = FIRST * ((1 << RAMP) - 1);
+
 /// Block `idx`'s first byte in a file.
 fn block_start(idx: usize) -> u64 {
-    if idx == 0 { 0 } else { FIRST + (idx as u64 - 1) * BLOCK }
+    if idx <= RAMP { FIRST * ((1 << idx) - 1) } else { RAMP_END + (idx - RAMP) as u64 * BLOCK }
 }
 
 /// The block holding byte `pos` of a file.
 fn block_of(pos: u64) -> usize {
-    if pos < FIRST { 0 } else { 1 + ((pos - FIRST) / BLOCK) as usize }
+    if pos < RAMP_END { (pos / FIRST + 1).ilog2() as usize } else { RAMP + ((pos - RAMP_END) / BLOCK) as usize }
 }
 
 /// How many blocks a file of `total` bytes takes.
@@ -60,8 +83,9 @@ fn block_count(total: u64) -> usize {
 }
 
 /// What a download fetches.
+#[derive(Clone)]
 pub enum Media {
-    /// One file, in ranges: `FIRST` bytes, then `BLOCK`s.
+    /// One file, in ranges: `FIRST` bytes, twice and four times that, then `BLOCK`s.
     File(String),
     /// A podcast feed's file on its own server: the same ranges, asked for in a
     /// `Range` header (googlevideo's `&range=` means nothing there).
@@ -80,9 +104,86 @@ pub struct DownloadFailure {
     pub offer_backup: bool,
 }
 
+/// Progressively received bytes of a block before it finishes.
+/// Strictly append-only until moved into `blocks[idx]`, so readers can decode TCP packet #1
+/// immediately without waiting for the entire block or HLS segment to finish.
+#[derive(Default)]
+struct LiveBlock {
+    chunks: Vec<Bytes>,
+    len: usize,
+}
+
+impl LiveBlock {
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn push(&mut self, chunk: Bytes) {
+        if !chunk.is_empty() {
+            self.len += chunk.len();
+            self.chunks.push(chunk);
+        }
+    }
+
+    fn copy_at(&self, mut off: usize, out: &mut [u8]) -> usize {
+        if off >= self.len || out.is_empty() {
+            return 0;
+        }
+        let mut written = 0;
+        for c in &self.chunks {
+            if off >= c.len() {
+                off -= c.len();
+                continue;
+            }
+            let avail = &c[off..];
+            let take = avail.len().min(out.len() - written);
+            out[written..written + take].copy_from_slice(&avail[..take]);
+            written += take;
+            off = 0;
+            if written == out.len() {
+                break;
+            }
+        }
+        written
+    }
+
+    fn snapshot(&self) -> Bytes {
+        match self.chunks.as_slice() {
+            [] => Bytes::new(),
+            [only] => only.clone(),
+            many => {
+                let mut buf = bytes::BytesMut::with_capacity(self.len);
+                for c in many {
+                    buf.extend_from_slice(c);
+                }
+                buf.freeze()
+            }
+        }
+    }
+
+    fn take_bytes(&mut self) -> Bytes {
+        self.len = 0;
+        let chunks = std::mem::take(&mut self.chunks);
+        match chunks.len() {
+            0 => Bytes::new(),
+            1 => chunks.into_iter().next().unwrap(),
+            _ => {
+                let total: usize = chunks.iter().map(Bytes::len).sum();
+                let mut buf = bytes::BytesMut::with_capacity(total);
+                for c in chunks {
+                    buf.extend_from_slice(&c);
+                }
+                buf.freeze()
+            }
+        }
+    }
+}
+
 struct Inner {
     blocks: Vec<Option<Bytes>>,
     in_flight: Vec<bool>,
+    /// Concurrent HTTP streaming workers currently fetching a span (`claim_span`).
+    active_spans: usize,
     /// Block a reader most recently needed; workers prioritize from here.
     want: usize,
     error: Option<String>,
@@ -102,6 +203,16 @@ struct Inner {
     /// once each was, even if a windowed file has dropped some since.
     ever: Vec<bool>,
     fetched: usize,
+    /// A download nobody will be waiting on (`Shared::whole_at_once`): every worker from
+    /// the start.
+    whole: bool,
+    /// The blocks readers are waiting on now, one entry per waiting reader.
+    blocked: Vec<usize>,
+    /// Live chunks received so far for each incomplete block (both while streaming and
+    /// when a request yields or fails partway through).
+    live: Vec<LiveBlock>,
+    /// Where to go on from once the first block is in (`Shared::fetch_from`).
+    then: Option<usize>,
 }
 
 impl Inner {
@@ -109,13 +220,81 @@ impl Inner {
     fn in_window(&self, i: usize) -> bool {
         !self.windowed || self.wants.is_empty() || self.wants.iter().any(|&(_, w)| i + BEHIND >= w && i < w + AHEAD)
     }
+
+    /// A reader waits on a block nobody's fetching (after a seek, mostly): the request for
+    /// span `cur..end`, now receiving `cur`, makes way for it, else it would wait for the
+    /// rest to finish first, which on a slow line takes seconds. Also when the reader
+    /// jumped to a later block of this span (`cur+1..end`), and during playback (`!whole`)
+    /// whenever a reader waits on another block, so the line is all its own.
+    fn yields_span(&self, cur: usize, end: usize) -> bool {
+        self.blocked
+            .iter()
+            .any(|&b| b != cur && self.blocks[b].is_none() && (!self.in_flight[b] || (cur + 1..end).contains(&b) || !self.whole))
+    }
+
+    /// A reader is waiting on block `idx`.
+    fn awaited(&self, idx: usize) -> bool {
+        self.blocked.contains(&idx)
+    }
 }
 
-enum Claim {
-    Block(usize),
-    /// Everything allowed so far is fetched or in flight; wait for the limit to lift.
+enum SpanClaim {
+    /// Contiguous range of blocks `start..end` to fetch in a single streaming request.
+    Span(std::ops::Range<usize>),
     Wait,
     Done,
+}
+
+struct Look {
+    stall: Duration,
+    hedge_after: Option<Duration>,
+    yields: bool,
+}
+
+/// How fast the line is, as `proxy` measures it: how many spans are fetched at once
+/// (`Shared::parallel_spans`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Fast,
+    Slow,
+    VerySlow,
+}
+
+impl Line {
+    fn now() -> Self {
+        if crate::proxy::is_very_slow_link() {
+            Line::VerySlow
+        } else if crate::proxy::is_slow_link() {
+            Line::Slow
+        } else {
+            Line::Fast
+        }
+    }
+}
+
+/// Responses delivering audio right now, every download's: a transfer measures the line
+/// (`proxy::record_throughput`) only while it has it to itself.
+static STREAMING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One response delivering audio, counted in `STREAMING` while it lives.
+struct Streaming;
+
+impl Streaming {
+    fn start() -> Self {
+        STREAMING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Streaming
+    }
+
+    /// No other response is delivering audio.
+    fn alone() -> bool {
+        STREAMING.load(std::sync::atomic::Ordering::Relaxed) <= 1
+    }
+}
+
+impl Drop for Streaming {
+    fn drop(&mut self) {
+        STREAMING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Stream buffers alive, for the `YTM_MEM` dev log.
@@ -153,6 +332,8 @@ pub struct Shared {
     on_refused: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// `on_refused` was told.
     refusal_told: std::sync::atomic::AtomicBool,
+    /// A step down to play on a starved line (`innertube::reduced`): never kept.
+    reduced: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -176,12 +357,13 @@ impl Shared {
 
     #[allow(clippy::too_many_arguments)]
     fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, opus: bool, feed: bool, segments: Option<Arc<[f64]>>, head_only: bool) -> Arc<Self> {
-        let limit = if head_only { HEAD_BLOCKS.min(n) } else { n };
+        let limit = if head_only { head(segments.is_some()).min(n) } else { n };
         LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 blocks: vec![None; n],
                 in_flight: vec![false; n],
+                active_spans: 0,
                 want: 0,
                 error: None,
                 refused: false,
@@ -193,6 +375,10 @@ impl Shared {
                 windowed,
                 ever: vec![false; n],
                 fetched: 0,
+                whole: false,
+                blocked: Vec::new(),
+                live: (0..n).map(|_| LiveBlock::default()).collect(),
+                then: None,
             }),
             ready: Condvar::new(),
             total,
@@ -206,6 +392,7 @@ impl Shared {
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             on_refused: Mutex::new(None),
             refusal_told: std::sync::atomic::AtomicBool::new(false),
+            reduced: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -245,25 +432,46 @@ impl Shared {
     }
 
     /// How much of the song's start is in memory, unbroken: reading that far won't wait
-    /// on the download. (Estimated from its bytes, outside HLS.)
+    /// on the download. (Estimated from its bytes, outside HLS, including live bytes.)
     pub fn head_in_memory(&self) -> Duration {
         let inner = self.inner.lock().unwrap();
         let n = inner.blocks.iter().take_while(|b| b.is_some()).count();
         let secs = match &self.segments {
             _ if n == inner.blocks.len() => self.duration_ms as f64 / 1000.0,
             Some(starts) => starts.get(n).copied().unwrap_or(0.0),
-            None => block_start(n) as f64 / self.total.max(1) as f64 * self.duration_ms as f64 / 1000.0,
+            None => {
+                let bytes = block_start(n).saturating_add(inner.live.get(n).map_or(0, |l| l.len as u64)).min(self.total);
+                bytes as f64 / self.total.max(1) as f64 * self.duration_ms as f64 / 1000.0
+            }
         };
         Duration::from_secs_f64(secs.max(0.0))
     }
 
-    /// Wait up to `max_wait` for the first `HEAD_BLOCKS` (~320 KB / ~10 s at 256 kbps, or
+    /// Approximate audio buffered ahead of the reader (`want`), in seconds.
+    pub fn buffered_ahead(&self) -> Duration {
+        let inner = self.inner.lock().unwrap();
+        Duration::from_secs_f64(self.ahead_secs(&inner).max(0.0))
+    }
+
+    fn ahead_secs(&self, inner: &Inner) -> f64 {
+        let n = inner.blocks.len();
+        let from = inner.want.min(n);
+        let to = (from..n).find(|&i| inner.blocks[i].is_none()).unwrap_or(n);
+        let mut ahead = self.secs_at(to, n) - self.secs_at(from, n);
+        if self.segments.is_none() && to < n && !inner.live[to].is_empty() && self.total > 0 {
+            let secs = if self.duration_ms > 0 { self.duration_ms as f64 / 1000.0 } else { self.total as f64 / 16_000.0 };
+            ahead += inner.live[to].len as f64 / self.total as f64 * secs;
+        }
+        ahead.max(0.0)
+    }
+
+    /// Wait up to `max_wait` for a prefetch's worth (`head`: 224 KB, ~7 s at 256 kbps, or
     /// two HLS segments) to land in memory, so a staged gapless track doesn't stall the
     /// audio callback on the network right after handoff.
     pub fn warm_head(&self, max_wait: Duration) {
         let deadline = std::time::Instant::now() + max_wait;
         let mut inner = self.inner.lock().unwrap();
-        let need = HEAD_BLOCKS.min(inner.blocks.len());
+        let need = head(self.segments.is_some()).min(inner.blocks.len());
         while !inner.cancelled && inner.error.is_none() && (0..need).any(|i| inner.blocks[i].is_none()) {
             let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
                 break;
@@ -277,6 +485,7 @@ impl Shared {
     }
 
     /// Wait until the download stops, however it ends.
+    #[cfg(test)]
     pub async fn finished(&self) {
         let _ = self.done.subscribe().wait_for(|d| *d).await;
     }
@@ -302,6 +511,16 @@ impl Shared {
         self.refusal_told.load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// This stream is a step down to play on a starved line: it's not to be kept.
+    pub fn mark_reduced(&self) {
+        self.reduced.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// See [`mark_reduced`](Self::mark_reduced).
+    pub fn is_reduced(&self) -> bool {
+        self.reduced.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn mark_after_bot_check(&self) {
         self.inner.lock().unwrap().after_bot_check = true;
     }
@@ -319,6 +538,11 @@ impl Shared {
     pub fn filling(&self) -> bool {
         let inner = self.inner.lock().unwrap();
         !inner.cancelled && inner.error.is_none() && (0..inner.limit).any(|i| inner.blocks[i].is_none() && inner.in_window(i))
+    }
+
+    /// Stopped: cancelled, or every reader it had is gone.
+    pub fn abandoned(&self) -> bool {
+        self.inner.lock().unwrap().cancelled
     }
 
     /// Stop downloading (e.g. a prefetch that was superseded).
@@ -345,32 +569,242 @@ impl Shared {
         }
     }
 
-    fn claim(&self) -> Claim {
+    /// Fetch with every worker from the start: a download saved to a file, which nobody
+    /// listens to as it comes (see `parallel_spans`).
+    pub fn whole_at_once(&self) {
+        self.inner.lock().unwrap().whole = true;
+        self.changed.notify_waiters();
+    }
+
+    /// Fetch from `secs` into the song on, for a reader that will start there, after the
+    /// first block, which a decoder reads to open.
+    pub fn fetch_from(&self, secs: f64) {
+        let mut inner = self.inner.lock().unwrap();
+        let n = inner.blocks.len();
+        let k = (0..n).take_while(|&i| self.secs_at(i, n) <= secs).count().saturating_sub(1);
+        if inner.blocks.first().is_some_and(Option::is_some) {
+            inner.want = k;
+        } else {
+            inner.then = Some(k);
+        }
+        drop(inner);
+        self.changed.notify_waiters();
+    }
+
+    /// About where in the song block `idx` of `n` starts (s): exact in HLS, estimated
+    /// from its bytes in a file (at 128 kbps if its length isn't known).
+    fn secs_at(&self, idx: usize, n: usize) -> f64 {
+        let secs = self.duration_ms as f64 / 1000.0;
+        match &self.segments {
+            Some(starts) => starts.get(idx).copied().unwrap_or(secs),
+            None if secs > 0.0 && self.total > 0 => block_start(idx.min(n)).min(self.total) as f64 / self.total as f64 * secs,
+            None => block_start(idx.min(n)) as f64 / 16_000.0,
+        }
+    }
+
+    /// How many spans may be fetched at once (`claim_span`). Spans fetched together share
+    /// the line and land together, so the one playback needs next lands as late as the
+    /// last: more at once only once what's in memory covers it.
+    /// - Offline downloads (`whole`): 2 workers on very slow links, 4 on 4G/Wi-Fi.
+    /// - File playback (1 MiB spans): 1 worker during startup/low buffer (zero slow-start
+    ///   contention), 2 workers once >= 20 s buffered (eliminates inter-span RTT gaps),
+    ///   scaling up to 4 on fast links so the track finishes and frees the mobile radio.
+    /// - HLS playback (~112 KB segments): 1 worker for segment 0 (instant first sound),
+    ///   then 2 workers on 3G/weak 3G (pipelining away per-segment RTT gaps), up to 4 on 4G.
+    fn parallel_spans(&self, inner: &Inner, line: Line) -> usize {
+        let very_slow = line == Line::VerySlow;
+        let slow = very_slow || line == Line::Slow;
+        if inner.whole {
+            return if very_slow { 2 } else { WORKERS };
+        }
+        let ahead = self.ahead_secs(inner);
+        if self.segments.is_some() {
+            if ahead < 5.0 {
+                1
+            } else if very_slow {
+                2
+            } else if slow {
+                if ahead >= 20.0 { 3 } else { 2 }
+            } else {
+                (1 + (ahead / 6.0) as usize).min(WORKERS)
+            }
+        } else if ahead < 16.0 {
+            1
+        } else if very_slow {
+            if ahead >= 22.0 { 2 } else { 1 }
+        } else if slow {
+            2
+        } else {
+            (1 + (ahead / 12.0) as usize).min(WORKERS)
+        }
+    }
+
+    /// Claim the highest-priority missing block, and for file/feed streams (`multi_block`)
+    /// extend it into a contiguous streaming span up to `SPAN_BYTES` (~1 MiB).
+    fn claim_span(&self, multi_block: bool) -> SpanClaim {
+        self.claim_span_on(multi_block, Line::now())
+    }
+
+    /// [`claim_span`](Self::claim_span) on a line as fast as `line`.
+    fn claim_span_on(&self, multi_block: bool, line: Line) -> SpanClaim {
         let mut inner = self.inner.lock().unwrap();
         if inner.cancelled || inner.error.is_some() {
-            return Claim::Done;
+            return SpanClaim::Done;
         }
         let n = inner.blocks.len();
         let start = inner.want.min(n.saturating_sub(1));
+        let flying = inner.active_spans;
+        let allowed = self.parallel_spans(&inner, line);
+        let fail_from = FAIL_FROM.load(std::sync::atomic::Ordering::Relaxed);
+        let refuse_from = REFUSE_FROM.load(std::sync::atomic::Ordering::Relaxed);
         let mut missing = false;
         for i in (start..n).chain(0..start) {
-            if inner.blocks[i].is_some() || inner.in_flight[i] {
+            if inner.blocks[i].is_some() {
                 continue;
             }
-            missing = true;
-            if i < inner.limit && inner.in_window(i) {
-                inner.in_flight[i] = true;
-                return Claim::Block(i);
+            let needed = !std::mem::replace(&mut missing, true) || inner.awaited(i);
+            if inner.in_flight[i] {
+                continue;
+            }
+            if i < inner.limit && inner.in_window(i) && (needed || flying < allowed) {
+                let mut end = i + 1;
+                // Extend into a contiguous multi-block span unless this is block 0 of a
+                // partway-reopen (`then` jumps away right after block 0).
+                if multi_block && !(i == 0 && inner.then.is_some()) {
+                    let span_origin = block_start(i);
+                    while end < n
+                        && end < inner.limit
+                        && inner.in_window(end)
+                        && inner.blocks[end].is_none()
+                        && !inner.in_flight[end]
+                        && inner.live[end].is_empty()
+                        && end != fail_from
+                        && end != refuse_from
+                        && block_start(end + 1).min(self.total) - span_origin <= SPAN_BYTES
+                    {
+                        end += 1;
+                    }
+                }
+                inner.in_flight[i..end].fill(true);
+                inner.active_spans += 1;
+                return SpanClaim::Span(i..end);
             }
         }
-        // A windowed file may need dropped blocks again while it's being read.
-        if missing || (inner.windowed && inner.readers > 0) { Claim::Wait } else { Claim::Done }
+        if missing || (inner.windowed && inner.readers > 0) { SpanClaim::Wait } else { SpanClaim::Done }
     }
 
-    fn put(&self, idx: usize, data: Bytes) {
+    /// Release `in_flight` flags for unfinished blocks in `rem` and decrement `active_spans`.
+    fn release_span(&self, rem: std::ops::Range<usize>) {
         let mut inner = self.inner.lock().unwrap();
+        for i in rem {
+            inner.in_flight[i] = false;
+        }
+        inner.active_spans = inner.active_spans.saturating_sub(1);
+        drop(inner);
+        self.changed.notify_waiters();
+    }
+
+    /// Bytes already received (and published) for incomplete block `idx`.
+    fn live_len(&self, idx: usize) -> usize {
+        self.inner.lock().unwrap().live[idx].len
+    }
+
+    /// Exact byte size of file block `idx`.
+    fn block_len(&self, idx: usize) -> usize {
+        (block_start(idx + 1).min(self.total) - block_start(idx)) as usize
+    }
+
+    /// Append a live chunk to block `idx` and wake waiting readers immediately.
+    fn push_live(&self, idx: usize, chunk: Bytes) {
+        if chunk.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if inner.blocks[idx].is_some() {
+            return;
+        }
+        inner.live[idx].push(chunk);
+        drop(inner);
+        self.ready.notify_all();
+    }
+
+    /// Append the final piece of block `idx` (if any) and mark the block complete.
+    fn finish_live_block(&self, idx: usize, tail: Bytes) {
+        let mut inner = self.inner.lock().unwrap();
+        if !tail.is_empty() {
+            inner.live[idx].push(tail);
+        }
+        let data = inner.live[idx].take_bytes();
+        self.put_locked(&mut inner, idx, data);
+        drop(inner);
+        self.ready.notify_all();
+        self.changed.notify_waiters();
+    }
+
+    /// Stream an arbitrary network chunk across consecutive file blocks in `cur..end`.
+    fn push_file_chunk(&self, cur: &mut usize, end: usize, mut chunk: Bytes) {
+        while !chunk.is_empty() && *cur < end {
+            let idx = *cur;
+            let b_len = self.block_len(idx);
+            let have = self.live_len(idx);
+            let need = b_len.saturating_sub(have);
+            let take = chunk.len().min(need);
+            let piece = chunk.split_to(take);
+            if have + take >= b_len {
+                self.finish_live_block(idx, piece);
+                *cur += 1;
+            } else {
+                self.push_live(idx, piece);
+            }
+        }
+    }
+
+    /// Stall timeout, proactive hedge delay, and seek-yield check for a span currently
+    /// receiving block `cur` of `cur..end`.
+    fn look_span(&self, cur: usize, end: usize, got_headers: bool) -> Look {
+        let inner = self.inner.lock().unwrap();
+        let yields = inner.yields_span(cur, end);
+        let awaited = inner.awaited(cur);
+        let is_head_missing = inner.readers > 0
+            && cur >= inner.want
+            && (inner.want..cur).all(|i| inner.blocks[i].is_some());
+        let ahead = self.ahead_secs(&inner);
+        let rtt = crate::proxy::observed_rtt().unwrap_or(Duration::from_millis(250));
+        let stall = if awaited {
+            WAITED_STALL
+        } else if is_head_missing && got_headers && ahead < 20.0 {
+            Duration::from_secs(8)
+        } else {
+            STALL
+        };
+        let hedge_after = if awaited {
+            if got_headers {
+                Some((rtt * 4).clamp(Duration::from_millis(1200), Duration::from_millis(1800)))
+            } else {
+                Some((rtt * 6).clamp(Duration::from_millis(1800), Duration::from_millis(2600)))
+            }
+        } else if is_head_missing && ahead < 20.0 {
+            if got_headers {
+                Some((rtt * 5).clamp(Duration::from_millis(1600), Duration::from_millis(2200)))
+            } else {
+                Some((rtt * 6).clamp(Duration::from_millis(2200), Duration::from_millis(3000)))
+            }
+        } else {
+            None
+        };
+        Look { stall, hedge_after, yields }
+    }
+
+    fn put_locked(&self, inner: &mut Inner, idx: usize, data: Bytes) {
         inner.blocks[idx] = Some(data);
         inner.in_flight[idx] = false;
+        inner.live[idx] = LiveBlock::default();
+        if idx == 0
+            && let Some(k) = inner.then.take()
+            && inner.readers == 0
+        {
+            inner.want = k;
+        }
         if !std::mem::replace(&mut inner.ever[idx], true) {
             inner.fetched += 1;
             if inner.fetched == inner.blocks.len() {
@@ -384,7 +818,15 @@ impl Shared {
                 }
             }
         }
+    }
+
+    fn put(&self, idx: usize, data: Bytes) {
+        let mut inner = self.inner.lock().unwrap();
+        self.put_locked(&mut inner, idx, data);
+        drop(inner);
         self.ready.notify_all();
+        // More in memory ahead of the reader may let more blocks be fetched at once.
+        self.changed.notify_waiters();
     }
 
     /// Lock-free flag that flips to true if this download fails partway through.
@@ -417,10 +859,6 @@ impl Shared {
     #[cfg(test)]
     pub fn fail_for_test(&self, err: &str, refused: bool, for_good: bool) {
         self.fail(err.into(), refused, for_good);
-    }
-
-    fn range(&self, idx: usize) -> (u64, u64) {
-        (block_start(idx), block_start(idx + 1).min(self.total) - 1)
     }
 }
 
@@ -524,22 +962,35 @@ pub(crate) fn second_host(url: &str) -> Option<String> {
 }
 
 /// A host that can't be reached, or that took the request and sent nothing for `STALL`
-/// (a broken cache, a blackholed address): the second host is worth a try at once.
+/// (a broken cache, a blackholed address, a connection a phone's change of network left
+/// dead): the second host is worth a try at once.
 fn unresponsive(e: &anyhow::Error) -> bool {
     e.is::<Stalled>() || e.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect)
 }
 
-/// Nothing came for `STALL`.
+/// Nothing came for this long (`STALL`, or `WAITED_STALL`).
 #[derive(Debug)]
-struct Stalled;
+struct Stalled(Duration);
 
 impl std::fmt::Display for Stalled {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "no data for {} s", STALL.as_secs())
+        write!(f, "no data for {} s", self.0.as_secs())
     }
 }
 
 impl std::error::Error for Stalled {}
+
+/// A request stopped to make way for a block a reader is waiting on (`Inner::yields`).
+#[derive(Debug)]
+struct Yielded;
+
+impl std::fmt::Display for Yielded {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("made way for a block a reader is waiting on")
+    }
+}
+
+impl std::error::Error for Yielded {}
 
 /// The buffer a background download makes way for (the playing song's), if any.
 pub type Ahead = Arc<dyn Fn() -> Option<Arc<Shared>> + Send + Sync>;
@@ -550,7 +1001,19 @@ pub async fn download(http: reqwest::Client, media: Media, ua: String, shared: A
     download_behind(http, media, ua, shared, refresh, None).await;
 }
 
-/// `download`, but before each block it waits while `ahead`'s buffer still has blocks
+struct SpanGuard {
+    shared: Arc<Shared>,
+    cur: usize,
+    end: usize,
+}
+
+impl Drop for SpanGuard {
+    fn drop(&mut self) {
+        self.shared.release_span(self.cur..self.end);
+    }
+}
+
+/// `download`, but before each span it waits while `ahead`'s buffer still has blocks
 /// to come that a reader may need: the playing song gets the bandwidth first.
 pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, shared: Arc<Shared>, refresh: Option<Refresh>, ahead: Option<Ahead>) {
     let segments = shared.segments.as_ref().map(|s| s.len());
@@ -564,7 +1027,7 @@ pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, sh
     for _ in 0..WORKERS {
         let (http, ua, shared, slot, ahead) = (http.clone(), ua.clone(), shared.clone(), slot.clone(), ahead.clone());
         set.spawn(async move {
-            loop {
+            'work: loop {
                 if let Some(ahead) = &ahead {
                     while ahead().is_some_and(|s| !Arc::ptr_eq(&s, &shared) && s.filling()) {
                         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -574,53 +1037,65 @@ pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, sh
                 let changed = shared.changed.notified();
                 tokio::pin!(changed);
                 changed.as_mut().enable();
-                let idx = match shared.claim() {
-                    Claim::Block(idx) => idx,
-                    Claim::Wait => {
+                let span = match shared.claim_span(segments.is_none()) {
+                    SpanClaim::Span(span) => span,
+                    SpanClaim::Wait => {
                         changed.await;
                         continue;
                     }
-                    Claim::Done => break,
+                    SpanClaim::Done => break,
                 };
-                let (a, b) = if segments.is_none() { shared.range(idx) } else { (0, 0) };
-                let what = if segments.is_some() { format!("segment {idx}") } else { format!("range {a}-{b}") };
-                let mut attempt = 0;
+                let mut guard = SpanGuard { shared: shared.clone(), cur: span.start, end: span.end };
+                let mut attempt = 0u32;
                 loop {
-                    let (url, range, version) = {
+                    if guard.cur >= guard.end {
+                        break;
+                    }
+                    let idx = guard.cur;
+                    let (base_url, kind, version) = {
                         let slot = slot.url.lock().await;
                         match &slot.0 {
-                            Media::File(url) => (format!("{url}&range={a}-{b}"), Range::Param(a, b), slot.1),
-                            Media::Feed(url) => (url.clone(), Range::Header(a, b), slot.1),
-                            Media::Segments(urls) | Media::TransportStream(urls) => (urls[idx].clone(), Range::Whole, slot.1),
+                            Media::File(url) => (url.clone(), FetchKind::Param, slot.1),
+                            Media::Feed(url) => (url.clone(), FetchKind::Header, slot.1),
+                            Media::Segments(urls) => (urls[idx].clone(), FetchKind::SegmentLive, slot.1),
+                            Media::TransportStream(urls) => (urls[idx].clone(), FetchKind::SegmentTs, slot.1),
                         }
                     };
+                    let span_end_byte = if segments.is_none() { block_start(guard.end).min(shared.total) - 1 } else { 0 };
+                    let what = if segments.is_some() {
+                        format!("segment {idx}")
+                    } else {
+                        let a = block_start(idx) + shared.live_len(idx) as u64;
+                        format!("range {a}-{span_end_byte}")
+                    };
                     // A refreshed URL is tied to the address that resolved it, which is the
-                    // current shared client's (a proxy may have switched exits since).
-                    let client = if version > 0 { crate::proxy::http() } else { http.clone() };
+                    // current client's (a proxy may have switched exits since).
+                    let client = if version > 0 { crate::proxy::media_http() } else { http.clone() };
                     let res = if idx >= FAIL_FROM.load(std::sync::atomic::Ordering::Relaxed) {
                         Err(anyhow::anyhow!("simulated network failure"))
                     } else if segments.is_none() && idx >= REFUSE_FROM.load(std::sync::atomic::Ordering::Relaxed) {
                         Err(anyhow::Error::new(SimulatedRefusal))
                     } else {
-                        fetch(&client, &url, &ua, range).await.and_then(|data| {
-                            let empty_tail = short_tail && Some(idx + 1) == segments && data.is_empty();
-                            if transport_stream && !empty_tail {
-                                crate::hls::unpack_audio(&data)
-                            } else {
-                                Ok(data)
-                            }
-                        })
+                        fetch_span(&client, &base_url, &ua, kind, &shared, &mut guard.cur, guard.end, span_end_byte, short_tail && Some(idx + 1) == segments).await
                     };
                     match res {
-                        Ok(data) => {
-                            shared.put(idx, data);
+                        Ok(outcome) => {
+                            if outcome.hedge_used_second_host {
+                                let _ = slot.fall_back(host_of(&base_url).unwrap_or_default()).await;
+                            }
                             break;
+                        }
+                        // A reader waits on another block: drop guard (releasing unfinished blocks
+                        // while preserving live/partial bytes) and immediately claim what's wanted.
+                        Err(e) if e.is::<Yielded>() => {
+                            drop(guard);
+                            continue 'work;
                         }
                         Err(e) if is_forbidden(&e) && slot.renew(version).await => {}
                         // A host that can't be reached (one blocked by name) or that sends
                         // nothing (a broken ISP cache) won't do better on a retry: its URL's
                         // second host, at once.
-                        Err(e) if unresponsive(&e) && slot.fall_back(host_of(&url).unwrap_or_default()).await => {
+                        Err(e) if unresponsive(&e) && slot.fall_back(host_of(&base_url).unwrap_or_default()).await => {
                             log::warn!("{what}: {e:#}");
                         }
                         Err(e) if attempt < RETRIES && !is_forbidden(&e) => {
@@ -702,45 +1177,329 @@ pub fn init_dev_hooks() {
     }
 }
 
-/// The bytes `a`-`b` a request asks for, and how.
-#[derive(Clone, Copy)]
-enum Range {
-    /// googlevideo's `&range=a-b`, already in the URL.
-    Param(u64, u64),
-    /// An HTTP `Range` header, which the server must honor (206).
-    Header(u64, u64),
-    /// A whole segment, its length unknown.
-    Whole,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FetchKind {
+    /// googlevideo's `&range=a-b`, streamed progressively across `cur..end`.
+    Param,
+    /// HTTP `Range: bytes=a-b` header (206), streamed progressively across `cur..end`.
+    Header,
+    /// Packed-audio HLS segment, streamed progressively into `live[cur]`.
+    SegmentLive,
+    /// MPEG-TS HLS segment, buffered whole then unpacked via `hls::unpack_audio`.
+    SegmentTs,
 }
 
-/// A range comes back with exactly its length; a segment's isn't known.
-async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> anyhow::Result<Bytes> {
-    let stalled = || anyhow::Error::new(Stalled);
-    let mut req = http.get(url).header("User-Agent", ua);
-    if let Range::Header(a, b) = range {
-        req = req.header("Range", format!("bytes={a}-{b}"));
+struct FetchOutcome {
+    hedge_used_second_host: bool,
+}
+
+enum Primary {
+    Sending(Pin<Box<dyn Future<Output = Result<reqwest::Response, reqwest::Error>> + Send>>),
+    Reading { resp: reqwest::Response, skip: usize },
+    Dead,
+}
+
+enum PrimaryEvent {
+    Headers(Result<reqwest::Response, reqwest::Error>),
+    Chunk(Result<Option<Bytes>, reqwest::Error>),
+}
+
+async fn next_primary(p: &mut Primary) -> PrimaryEvent {
+    match p {
+        Primary::Sending(fut) => PrimaryEvent::Headers(fut.await),
+        Primary::Reading { resp, .. } => PrimaryEvent::Chunk(resp.chunk().await),
+        Primary::Dead => std::future::pending().await,
     }
-    // Errors leave the URL out: it carries the client's IP address and signatures (logs).
-    let mut resp = tokio::time::timeout(STALL, req.send())
-        .await
-        .map_err(|_| stalled())?
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(reqwest::Error::without_url)?;
-    if matches!(range, Range::Header(..)) {
-        anyhow::ensure!(resp.status() == reqwest::StatusCode::PARTIAL_CONTENT, "the server sent the whole file, not a range");
+}
+
+enum Hedge {
+    Sending(Pin<Box<dyn Future<Output = Result<reqwest::Response, reqwest::Error>> + Send>>),
+    Reading { resp: reqwest::Response, skip: usize },
+}
+
+enum HedgeEvent {
+    Headers(Result<reqwest::Response, reqwest::Error>),
+    Chunk(Result<Option<Bytes>, reqwest::Error>),
+}
+
+async fn next_hedge(h: &mut Option<Hedge>) -> HedgeEvent {
+    match h {
+        Some(Hedge::Sending(fut)) => HedgeEvent::Headers(fut.await),
+        Some(Hedge::Reading { resp, .. }) => HedgeEvent::Chunk(resp.chunk().await),
+        None => std::future::pending().await,
     }
-    let expect = match range {
-        Range::Param(a, b) | Range::Header(a, b) => Some(b - a + 1),
-        Range::Whole => None,
-    };
-    let mut buf = bytes::BytesMut::with_capacity(expect.or(resp.content_length()).unwrap_or(0) as usize);
-    while let Some(chunk) = tokio::time::timeout(STALL, resp.chunk()).await.map_err(|_| stalled())?.map_err(reqwest::Error::without_url)? {
-        buf.extend_from_slice(&chunk);
+}
+
+fn build_request(http: &reqwest::Client, base_url: &str, ua: &str, kind: FetchKind, from: u64, to: u64) -> reqwest::RequestBuilder {
+    match kind {
+        FetchKind::Param => http.get(format!("{base_url}&range={from}-{to}")).header("User-Agent", ua),
+        FetchKind::Header => http.get(base_url).header("User-Agent", ua).header("Range", format!("bytes={from}-{to}")),
+        FetchKind::SegmentLive | FetchKind::SegmentTs => http.get(base_url).header("User-Agent", ua),
     }
-    if let Some(expect) = expect {
-        anyhow::ensure!(buf.len() as u64 == expect, "short read: {} of {expect} bytes", buf.len());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_chunk(
+    kind: FetchKind,
+    shared: &Shared,
+    cur: &mut usize,
+    end: usize,
+    ts_buf: &mut bytes::BytesMut,
+    mut chunk: Bytes,
+    skip: &mut usize,
+    received: &mut u64,
+    expect: Option<u64>,
+) -> anyhow::Result<()> {
+    if *skip > 0 {
+        let drop_n = (*skip).min(chunk.len());
+        let _ = chunk.split_to(drop_n);
+        *skip -= drop_n;
+        if chunk.is_empty() {
+            return Ok(());
+        }
     }
-    Ok(buf.freeze())
+    *received += chunk.len() as u64;
+    if let Some(exp) = expect {
+        anyhow::ensure!(*received <= exp, "oversized response: {} > {exp}", *received);
+    }
+    match kind {
+        FetchKind::Param | FetchKind::Header => shared.push_file_chunk(cur, end, chunk),
+        FetchKind::SegmentLive => shared.push_live(*cur, chunk),
+        FetchKind::SegmentTs => ts_buf.extend_from_slice(&chunk),
+    }
+    Ok(())
+}
+
+/// Stream a contiguous span `cur..end` (or single HLS segment) directly into `shared`,
+/// waking readers on every chunk, yielding immediately on `shared.changed` when a seek
+/// needs another block, and launching a hedged retry on a fresh connection / second host
+/// when playback goes silent mid-stream (e.g. cellular handover blackhole).
+#[allow(clippy::too_many_arguments)]
+async fn fetch_span(
+    http: &reqwest::Client,
+    base_url: &str,
+    ua: &str,
+    kind: FetchKind,
+    shared: &Shared,
+    cur: &mut usize,
+    end: usize,
+    span_end_byte: u64,
+    empty_tail: bool,
+) -> anyhow::Result<FetchOutcome> {
+    let is_ranged = matches!(kind, FetchKind::Param | FetchKind::Header);
+    let initial_from = if is_ranged { block_start(*cur) + shared.live_len(*cur) as u64 } else { 0 };
+    let initial_skip = if kind == FetchKind::SegmentLive { shared.live_len(*cur) } else { 0 };
+    let mut expect: Option<u64> = is_ranged.then(|| span_end_byte - initial_from + 1);
+    let mut received: u64 = 0;
+    let mut ts_buf = bytes::BytesMut::new();
+
+    let send_started = tokio::time::Instant::now();
+    let warm_rtt_sample = *cur > 0;
+    let mut primary = Primary::Sending(Box::pin(build_request(http, base_url, ua, kind, initial_from, span_end_byte).send()));
+    let mut primary_err: Option<anyhow::Error> = None;
+    let mut hedge: Option<Hedge> = None;
+    let mut hedge_is_second_host = false;
+    let mut hedge_expect: Option<u64> = None;
+    let mut hedge_tried = false;
+    let mut hedge_used_second_host = false;
+
+    let mut got_headers = false;
+    let mut body_start: Option<tokio::time::Instant> = None;
+    // Delivering, and whether it had the line to itself all along: it measures the line.
+    let mut streaming: Option<Streaming> = None;
+    let mut alone = true;
+    let mut heard = tokio::time::Instant::now();
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.reset();
+
+    loop {
+        // Register change notification BEFORE checking yields so seek wakeups are instant.
+        let changed = shared.changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        let look = shared.look_span(*cur, end, got_headers);
+        if look.yields {
+            anyhow::bail!(Yielded);
+        }
+        tokio::select! {
+            ev = next_primary(&mut primary) => match ev {
+                PrimaryEvent::Headers(sent) => {
+                    let res = sent
+                        .and_then(reqwest::Response::error_for_status)
+                        .map_err(reqwest::Error::without_url)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|resp| {
+                            if kind == FetchKind::Header {
+                                anyhow::ensure!(resp.status() == reqwest::StatusCode::PARTIAL_CONTENT, "the server sent the whole file, not a range");
+                            }
+                            Ok(resp)
+                        });
+                    match res {
+                        Ok(resp) => {
+                            if warm_rtt_sample && !got_headers {
+                                crate::proxy::record_rtt(send_started.elapsed());
+                            }
+                            got_headers = true;
+                            body_start.get_or_insert_with(tokio::time::Instant::now);
+                            streaming.get_or_insert_with(Streaming::start);
+                            heard = tokio::time::Instant::now();
+                            primary = Primary::Reading { resp, skip: initial_skip };
+                        }
+                        Err(e) => {
+                            if hedge.is_some() {
+                                primary_err = Some(e);
+                                primary = Primary::Dead;
+                            } else {
+                                return Err(e);
+                            }
+                        }
+                    }
+                }
+                PrimaryEvent::Chunk(chunk) => match chunk.map_err(reqwest::Error::without_url) {
+                    Ok(Some(chunk)) => {
+                        heard = tokio::time::Instant::now();
+                        alone &= Streaming::alone();
+                        if !chunk.is_empty() && hedge.is_some() {
+                            // Primary is delivering again; cancel the speculative hedge.
+                            hedge = None;
+                        }
+                        let skip = match &mut primary {
+                            Primary::Reading { skip, .. } => skip,
+                            _ => unreachable!(),
+                        };
+                        deliver_chunk(kind, shared, cur, end, &mut ts_buf, chunk, skip, &mut received, expect)?;
+                    }
+                    Ok(None) => {
+                        drop(hedge.take());
+                        break;
+                    }
+                    Err(e) => {
+                        let e = anyhow::Error::from(e);
+                        if hedge.is_some() {
+                            primary_err = Some(e);
+                            primary = Primary::Dead;
+                        } else {
+                            return Err(e);
+                        }
+                    }
+                }
+            },
+            ev = next_hedge(&mut hedge) => match ev {
+                HedgeEvent::Headers(sent) => {
+                    let res = sent
+                        .and_then(reqwest::Response::error_for_status)
+                        .map_err(reqwest::Error::without_url)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|resp| {
+                            if kind == FetchKind::Header {
+                                anyhow::ensure!(resp.status() == reqwest::StatusCode::PARTIAL_CONTENT, "the server sent the whole file, not a range");
+                            }
+                            Ok(resp)
+                        });
+                    match res {
+                        Ok(resp) => {
+                            let skip = if kind == FetchKind::SegmentLive { shared.live_len(*cur) } else { 0 };
+                            hedge = Some(Hedge::Reading { resp, skip });
+                        }
+                        Err(e) => {
+                            hedge = None;
+                            if matches!(primary, Primary::Dead) {
+                                return Err(primary_err.unwrap_or(e));
+                            }
+                        }
+                    }
+                }
+                HedgeEvent::Chunk(chunk) => match chunk.map_err(reqwest::Error::without_url) {
+                    Ok(Some(chunk)) => {
+                        let Some(Hedge::Reading { resp, mut skip }) = hedge.take() else { continue };
+                        if kind == FetchKind::SegmentTs {
+                            ts_buf.clear();
+                        }
+                        // Promote hedge to primary as soon as it delivers data past any skipped prefix.
+                        let mut h_received = 0u64;
+                        let drop_n = skip.min(chunk.len());
+                        let useful = chunk.len() - drop_n;
+                        if useful == 0 {
+                            skip -= drop_n;
+                            hedge = Some(Hedge::Reading { resp, skip });
+                            continue;
+                        }
+                        log::info!("stream hedge won (second_host={hedge_is_second_host})");
+                        hedge_used_second_host = hedge_is_second_host;
+                        streaming.get_or_insert_with(Streaming::start);
+                        expect = hedge_expect;
+                        primary_err = None;
+                        got_headers = true;
+                        body_start = Some(tokio::time::Instant::now());
+                        heard = tokio::time::Instant::now();
+                        deliver_chunk(kind, shared, cur, end, &mut ts_buf, chunk, &mut skip, &mut h_received, expect)?;
+                        received = h_received;
+                        primary = Primary::Reading { resp, skip };
+                    }
+                    Ok(None) => {
+                        hedge = None;
+                        if matches!(primary, Primary::Dead) {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        hedge = None;
+                        if matches!(primary, Primary::Dead) {
+                            return Err(primary_err.unwrap_or_else(|| anyhow::Error::from(e)));
+                        }
+                    }
+                }
+            },
+            _ = &mut changed => {
+                // Re-loop checks `look.yields` right at the top.
+            }
+            _ = tick.tick() => {
+                let look = shared.look_span(*cur, end, got_headers);
+                if look.yields {
+                    anyhow::bail!(Yielded);
+                }
+                if let Some(after) = look.hedge_after
+                    && !hedge_tried
+                    && hedge.is_none()
+                    && heard.elapsed() >= after
+                {
+                    hedge_tried = true;
+                    let alt = second_host(base_url);
+                    hedge_is_second_host = alt.is_some();
+                    let h_url = alt.as_deref().unwrap_or(base_url);
+                    let h_from = if is_ranged { block_start(*cur) + shared.live_len(*cur) as u64 } else { 0 };
+                    hedge_expect = is_ranged.then(|| span_end_byte - h_from + 1);
+                    log::debug!("stream hedging after {:?} (second_host={hedge_is_second_host})", heard.elapsed());
+                    hedge = Some(Hedge::Sending(Box::pin(build_request(http, h_url, ua, kind, h_from, span_end_byte).send())));
+                }
+                if heard.elapsed() >= look.stall {
+                    anyhow::bail!(Stalled(look.stall));
+                }
+            }
+        }
+    }
+
+    // A hedge overlapped the response it raced, and started cold.
+    if let Some(start) = body_start
+        && alone
+        && !hedge_tried
+    {
+        crate::proxy::record_throughput(received, start.elapsed());
+    }
+    drop(streaming);
+    if let Some(exp) = expect {
+        anyhow::ensure!(received == exp, "short read: {received} of {exp} bytes");
+    } else if kind == FetchKind::SegmentLive {
+        shared.finish_live_block(*cur, Bytes::new());
+        *cur += 1;
+    } else if kind == FetchKind::SegmentTs {
+        let data = ts_buf.freeze();
+        let unpacked = if empty_tail && data.is_empty() { data } else { crate::hls::unpack_audio(&data)? };
+        shared.put(*cur, unpacked);
+        *cur += 1;
+    }
+    Ok(FetchOutcome { hedge_used_second_host })
 }
 
 /// Where a podcast feed's file ends up after its redirects (trackers, mostly), and its
@@ -798,32 +1557,163 @@ impl Drop for StreamReader {
     }
 }
 
+fn note_reader_block(shared: &Shared, id: u64, block: &mut usize, inner: &mut Inner, idx: usize) {
+    inner.want = idx;
+    if idx != *block {
+        *block = idx;
+        if let Some(w) = inner.wants.iter_mut().find(|(rid, _)| *rid == id) {
+            w.1 = idx;
+        }
+        // The workers go by where the reader is.
+        shared.changed.notify_waiters();
+    }
+}
+
 impl StreamReader {
-    /// Block `idx`, once it's here; an error if the download failed or stopped first.
+    /// Block `idx`, once it's completely here; an error if the download failed or stopped first.
+    #[cfg(test)]
     pub fn block_at(&mut self, idx: usize) -> io::Result<Bytes> {
         let mut inner = self.shared.inner.lock().unwrap();
-        inner.want = idx;
-        if idx != self.block {
-            self.block = idx;
-            if let Some(w) = inner.wants.iter_mut().find(|(id, _)| *id == self.id) {
-                w.1 = idx;
-            }
-            if inner.windowed {
-                self.shared.changed.notify_waiters();
-            }
+        note_reader_block(&self.shared, self.id, &mut self.block, &mut inner, idx);
+        if let Some(b) = &inner.blocks[idx] {
+            return Ok(b.clone());
         }
-        loop {
+        // Waited on: fetched before any other, and a request for it that stalls is given
+        // up on sooner (`Shared::look_span`).
+        inner.blocked.push(idx);
+        self.shared.changed.notify_waiters();
+        let got = loop {
             if let Some(b) = &inner.blocks[idx] {
-                return Ok(b.clone());
+                break Ok(b.clone());
             }
             if let Some(e) = &inner.error {
-                return Err(io::Error::other(e.clone()));
+                break Err(io::Error::other(e.clone()));
             }
             if inner.cancelled {
-                return Err(io::Error::other("download cancelled"));
+                break Err(io::Error::other("download cancelled"));
             }
             inner = self.shared.ready.wait(inner).unwrap();
+        };
+        if let Some(at) = inner.blocked.iter().position(|&b| b == idx) {
+            inner.blocked.swap_remove(at);
         }
+        got
+    }
+
+    /// Read at least 1 byte from block `idx` at `off`, returning immediately from live
+    /// streaming chunks as soon as any bytes past `off` arrive (before the block finishes).
+    fn read_from_block(&mut self, idx: usize, off: usize, out: &mut [u8]) -> io::Result<usize> {
+        let mut inner = self.shared.inner.lock().unwrap();
+        note_reader_block(&self.shared, self.id, &mut self.block, &mut inner, idx);
+        if let Some(b) = &inner.blocks[idx] {
+            let n = out.len().min(b.len().saturating_sub(off));
+            out[..n].copy_from_slice(&b[off..off + n]);
+            return Ok(n);
+        }
+        if inner.live[idx].len > off {
+            return Ok(inner.live[idx].copy_at(off, out));
+        }
+        inner.blocked.push(idx);
+        self.shared.changed.notify_waiters();
+        let got = loop {
+            if let Some(b) = &inner.blocks[idx] {
+                let n = out.len().min(b.len().saturating_sub(off));
+                out[..n].copy_from_slice(&b[off..off + n]);
+                break Ok(n);
+            }
+            if inner.live[idx].len > off {
+                break Ok(inner.live[idx].copy_at(off, out));
+            }
+            if let Some(e) = &inner.error {
+                break Err(io::Error::other(e.clone()));
+            }
+            if inner.cancelled {
+                break Err(io::Error::other("download cancelled"));
+            }
+            inner = self.shared.ready.wait(inner).unwrap();
+        };
+        if let Some(at) = inner.blocked.iter().position(|&b| b == idx) {
+            inner.blocked.swap_remove(at);
+        }
+        got
+    }
+
+    /// Peek up to `n` leading bytes from block 0 without advancing `self.pos`, returning as
+    /// soon as `n` bytes (or all of block 0) have arrived.
+    pub fn peek_prefix(&mut self, n: usize) -> io::Result<Bytes> {
+        let need = (n as u64).min(self.shared.total).min(FIRST) as usize;
+        if need == 0 {
+            return Ok(Bytes::new());
+        }
+        let mut inner = self.shared.inner.lock().unwrap();
+        note_reader_block(&self.shared, self.id, &mut self.block, &mut inner, 0);
+        if let Some(b) = &inner.blocks[0] {
+            return Ok(b.slice(..need.min(b.len())));
+        }
+        if inner.live[0].len >= need {
+            let mut buf = vec![0u8; need];
+            let got = inner.live[0].copy_at(0, &mut buf);
+            buf.truncate(got);
+            return Ok(Bytes::from(buf));
+        }
+        inner.blocked.push(0);
+        self.shared.changed.notify_waiters();
+        let got = loop {
+            if let Some(b) = &inner.blocks[0] {
+                break Ok(b.slice(..need.min(b.len())));
+            }
+            if inner.live[0].len >= need {
+                let mut buf = vec![0u8; need];
+                let got = inner.live[0].copy_at(0, &mut buf);
+                buf.truncate(got);
+                break Ok(Bytes::from(buf));
+            }
+            if let Some(e) = &inner.error {
+                break Err(io::Error::other(e.clone()));
+            }
+            if inner.cancelled {
+                break Err(io::Error::other("download cancelled"));
+            }
+            inner = self.shared.ready.wait(inner).unwrap();
+        };
+        if let Some(at) = inner.blocked.iter().position(|&b| b == 0) {
+            inner.blocked.swap_remove(at);
+        }
+        got
+    }
+
+    /// Return a progressive snapshot `(bytes, complete)` of HLS segment `idx` as soon as at
+    /// least `min_len` bytes are available or the segment completes.
+    pub fn segment_snapshot(&mut self, idx: usize, min_len: usize) -> io::Result<(Bytes, bool)> {
+        let mut inner = self.shared.inner.lock().unwrap();
+        note_reader_block(&self.shared, self.id, &mut self.block, &mut inner, idx);
+        if let Some(b) = &inner.blocks[idx] {
+            return Ok((b.clone(), true));
+        }
+        if inner.live[idx].len >= min_len {
+            return Ok((inner.live[idx].snapshot(), false));
+        }
+        inner.blocked.push(idx);
+        self.shared.changed.notify_waiters();
+        let got = loop {
+            if let Some(b) = &inner.blocks[idx] {
+                break Ok((b.clone(), true));
+            }
+            if inner.live[idx].len >= min_len {
+                break Ok((inner.live[idx].snapshot(), false));
+            }
+            if let Some(e) = &inner.error {
+                break Err(io::Error::other(e.clone()));
+            }
+            if inner.cancelled {
+                break Err(io::Error::other("download cancelled"));
+            }
+            inner = self.shared.ready.wait(inner).unwrap();
+        };
+        if let Some(at) = inner.blocked.iter().position(|&b| b == idx) {
+            inner.blocked.swap_remove(at);
+        }
+        got
     }
 }
 
@@ -833,10 +1723,8 @@ impl Read for StreamReader {
             return Ok(0);
         }
         let idx = block_of(self.pos);
-        let block = self.block_at(idx)?;
         let off = (self.pos - block_start(idx)) as usize;
-        let n = out.len().min(block.len() - off);
-        out[..n].copy_from_slice(&block[off..off + n]);
+        let n = self.read_from_block(idx, off, out)?;
         self.pos += n as u64;
         Ok(n)
     }
@@ -879,9 +1767,20 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
     let mut reader = StreamReader::new(shared);
     // Symphonia's ISO-MP4 demuxer ignores the `elst` edit list, leaving ~36 ms of leading
     // AAC priming silence and ~5-20 ms of trailing padding on YouTube's fragmented MP4s
-    // (itag 140/141, including uploads and downloads). Read `elst` from `moov` so `Mp4Trim`
-    // trims both ends to exact sample boundaries.
-    let elst = if feed { None } else { reader.block_at(0).ok().and_then(|b| parse_mp4_elst(&b)) };
+    // (itag 140/141, including uploads and downloads). Read `elst` progressively from the
+    // first few KB (`ftyp` + `moov` is ~1 KB on YouTube) without waiting for all 32 KB.
+    let elst = if feed {
+        None
+    } else {
+        reader.peek_prefix(4096).ok().and_then(|head| {
+            parse_mp4_elst(&head).or_else(|| {
+                // Local/uploaded files may put a larger box before `moov`/`elst`; if the
+                // whole first block is already in memory, scan all of it.
+                let full = reader.shared.inner.lock().unwrap().blocks.first().and_then(Clone::clone);
+                full.and_then(|b| parse_mp4_elst(&b))
+            })
+        })
+    };
     let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed);
     let builder = if feed { builder.with_coarse_seek(true).with_gapless(false) } else { builder.with_mime_type("audio/mp4").with_hint("m4a") };
     let dec = builder.build()?;
@@ -1021,7 +1920,7 @@ fn mp4_children_clipped(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 }
 
 /// Extracts `elst` from block 0's MP4 header, tolerating `moov` cut off after `trak`
-/// (e.g. when embedded cover art in `udta` runs past the first 64 KB), or in `trak`,
+/// (e.g. when embedded cover art in `udta` runs past the first block), or in `trak`,
 /// after its `edts` and `mdhd` (a plain file's sample table runs past it for a long song).
 fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
     let moov = loop {
@@ -1270,6 +2169,215 @@ mod tests {
         assert_eq!(shared.bytes().as_deref(), Some(&b"x"[..]));
     }
 
+    /// The first blocks double from `FIRST` up to `BLOCK`, and each byte is in one block.
+    #[test]
+    fn blocks_double_up_to_full_size() {
+        let sizes: Vec<u64> = (0..6).map(|i| super::block_start(i + 1) - super::block_start(i)).collect();
+        assert_eq!(sizes, [32, 64, 128, 256, 256, 256].map(|k| k * 1024));
+        for i in 0..10 {
+            assert_eq!(super::block_of(super::block_start(i)), i);
+            assert_eq!(super::block_of(super::block_start(i + 1) - 1), i);
+        }
+        assert_eq!(super::block_count(1), 1);
+        assert_eq!(super::block_count(super::RAMP_END + 1), super::RAMP + 1);
+    }
+
+    fn claimed(shared: &super::Shared, line: super::Line) -> Option<std::ops::Range<usize>> {
+        match shared.claim_span_on(shared.segments.is_none(), line) {
+            super::SpanClaim::Span(span) => Some(span),
+            _ => None,
+        }
+    }
+
+    /// A span's request finished: its blocks are in, and it no longer counts as fetching.
+    fn landed(shared: &super::Shared, span: std::ops::Range<usize>) {
+        for i in span.clone() {
+            shared.put(i, bytes::Bytes::new());
+        }
+        shared.release_span(span.end..span.end);
+    }
+
+    /// A song to play fetches one span at a time until enough is in memory ahead of
+    /// where it's read for more to land together before it's needed: on a slow line,
+    /// spans fetched together would each take the time of all of them.
+    #[test]
+    fn a_song_to_play_starts_one_span_at_a_time() {
+        use super::Line::*;
+        // 5 MB in 300 s: about 17 KB a second.
+        let shared = super::Shared::new(5_000_000, 300_000, None, false, false);
+        assert_eq!(claimed(&shared, Fast), Some(0..6), "the first megabyte in one request");
+        assert_eq!(claimed(&shared, Fast), None, "another span with the first");
+        landed(&shared, 0..6);
+        // 992 KB in memory, about 60 s: a slow line takes two at once, a fast one more.
+        assert_eq!(claimed(&shared, Slow), Some(6..10));
+        assert_eq!(claimed(&shared, Slow), Some(10..14));
+        assert_eq!(claimed(&shared, Slow), None);
+
+        // 224 KB in memory, about 13 s: one at a time, whatever the line.
+        let shared = super::Shared::new(5_000_000, 300_000, None, false, false);
+        let first = claimed(&shared, Fast).unwrap();
+        for i in 0..3 {
+            shared.put(i, bytes::Bytes::new());
+        }
+        shared.release_span(3..first.end);
+        assert_eq!(claimed(&shared, Fast), Some(3..7));
+        assert_eq!(claimed(&shared, Fast), None);
+    }
+
+    /// A stream readied to reopen a song partway fetches its first segment, which the
+    /// decoder opens with, then goes on from the segment the song reopens in.
+    #[test]
+    fn a_stream_to_reopen_partway_goes_on_from_there_after_the_first_segment() {
+        let starts = (0..30).map(|i| i as f64 * 10.0).collect();
+        let shared = super::Shared::segmented(starts, 300_000, None, false);
+        shared.fetch_from(95.0);
+        assert_eq!(claimed(&shared, super::Line::Fast), Some(0..1));
+        landed(&shared, 0..1);
+        assert_eq!(claimed(&shared, super::Line::Fast), Some(9..10));
+        // Already past its first segment, it goes there at once.
+        shared.fetch_from(200.0);
+        landed(&shared, 9..10);
+        assert_eq!(claimed(&shared, super::Line::Fast), Some(20..21));
+    }
+
+    /// A song downloaded to be saved takes every worker from the start, and fewer on a
+    /// line too slow to share.
+    #[test]
+    fn a_download_to_save_takes_every_worker_at_once() {
+        let shared = super::Shared::new(5_000_000, 300_000, None, false, false);
+        shared.whole_at_once();
+        let spans: Vec<_> = (0..5).map(|_| claimed(&shared, super::Line::Fast)).collect();
+        assert_eq!(spans, [Some(0..6), Some(6..10), Some(10..14), Some(14..18), None]);
+        let shared = super::Shared::new(5_000_000, 300_000, None, false, false);
+        shared.whole_at_once();
+        let spans: Vec<_> = (0..3).map(|_| claimed(&shared, super::Line::VerySlow)).collect();
+        assert_eq!(spans, [Some(0..6), Some(6..10), None]);
+    }
+
+    /// A reader that jumps ahead (a seek) gets the block it waits on fetched however many
+    /// others are, the requests for those making way until it's on its way, and a stall
+    /// of the request for it is given up on sooner.
+    #[test]
+    fn a_block_a_reader_waits_on_goes_first() {
+        let shared = super::Shared::new(5_000_000, 300_000, None, false, false);
+        shared.whole_at_once();
+        let spans: Vec<_> = (0..5).map(|_| claimed(&shared, super::Line::Fast)).collect();
+        assert_eq!(spans, [Some(0..6), Some(6..10), Some(10..14), Some(14..18), None]);
+        let look = shared.look_span(6, 10, true);
+        assert_eq!((look.stall, look.yields), (super::STALL, false));
+        let mut reader = super::StreamReader::new(shared.clone());
+        let waiting = std::thread::spawn(move || reader.block_at(20).map(|b| b.len()));
+        while !shared.inner.lock().unwrap().awaited(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(shared.look_span(6, 10, true).yields, "the others don't make way");
+        assert_eq!(claimed(&shared, super::Line::Fast).map(|s| s.start), Some(20));
+        assert!(!shared.look_span(6, 10, true).yields, "the others still make way");
+        let look = shared.look_span(20, 21, false);
+        assert_eq!((look.stall, look.yields), (super::WAITED_STALL, false));
+        assert!(look.hedge_after.is_some(), "silence on the awaited block is raced");
+        shared.put(20, bytes::Bytes::from_static(b"twenty"));
+        assert_eq!(waiting.join().unwrap().unwrap(), 6);
+        assert_eq!(shared.look_span(20, 21, true).stall, super::STALL);
+    }
+
+    /// Requests that make way for a block a reader waits on keep what they got, and the
+    /// reader gets its block while they hang.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn requests_make_way_for_a_block_a_reader_waits_on() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio?test=1", listener.local_addr().unwrap());
+        let wanted = super::block_start(8);
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut chunk = [0; 1024];
+                        match socket.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let line = String::from_utf8_lossy(&request).lines().next().unwrap_or_default().to_owned();
+                    let range = line.split("range=").nth(1).and_then(|r| r.split([' ', '&']).next()).unwrap_or_default().to_owned();
+                    let (a, b) = range.split_once('-').map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap())).unwrap();
+                    let _ = socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", b - a + 1).as_bytes()).await;
+                    if a == wanted {
+                        let _ = socket.write_all(&vec![8; (b - a + 1) as usize]).await;
+                    } else {
+                        // A little, then nothing more.
+                        let _ = socket.write_all(&[1; 100]).await;
+                        std::future::pending::<()>().await;
+                    }
+                });
+            }
+        });
+        let shared = super::Shared::new(5_000_000, 300_000, None, false, false);
+        shared.whole_at_once();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let download = tokio::spawn(super::download(client, super::Media::File(url), String::new(), shared.clone(), None));
+        // Every worker on a span that hangs.
+        while shared.inner.lock().unwrap().active_spans < super::WORKERS {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut reader = super::StreamReader::new(shared.clone());
+        let got = tokio::task::spawn_blocking(move || reader.block_at(8).map(|b| b.len()));
+        let got = tokio::time::timeout(Duration::from_secs(5), got).await.expect("the reader waited for the others").unwrap().unwrap();
+        assert_eq!(got as u64, super::BLOCK);
+        let kept = shared.inner.lock().unwrap().live.iter().filter(|l| l.len == 100).count();
+        assert!(kept >= 1, "what was got before making way is lost");
+        shared.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(5), download).await;
+        server.abort();
+    }
+
+    /// A request cut off partway: the next one asks for the rest of the block, not all of
+    /// it again.
+    #[tokio::test]
+    async fn a_block_cut_off_partway_goes_on_from_where_it_stopped() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio?test=1", listener.local_addr().unwrap());
+        let data: Vec<u8> = (0..super::FIRST).map(|i| (i % 251) as u8).collect();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let server = tokio::spawn({
+            let (data, asked) = (data.clone(), asked.clone());
+            async move {
+                for n in 0.. {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut chunk = [0; 1024];
+                        let got = socket.read(&mut chunk).await.unwrap();
+                        assert!(got > 0, "connection closed before the request headers arrived");
+                        request.extend_from_slice(&chunk[..got]);
+                    }
+                    let line = String::from_utf8_lossy(&request).lines().next().unwrap().to_owned();
+                    let range = line.split("range=").nth(1).unwrap().split([' ', '&']).next().unwrap().to_owned();
+                    asked.lock().unwrap().push(range.clone());
+                    let (a, b) = range.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+                    let body = &data[a..=b];
+                    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+                    // The first answer stops halfway: the connection drops.
+                    let sent = if n == 0 { body.len() / 2 } else { body.len() };
+                    socket.write_all(&body[..sent]).await.unwrap();
+                }
+            }
+        });
+        let shared = super::Shared::new(super::FIRST, 0, None, false, false);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let download = super::download(client, super::Media::File(url), String::new(), shared.clone(), None);
+        tokio::time::timeout(Duration::from_secs(10), download).await.expect("the download hung");
+        server.abort();
+        assert_eq!(shared.error(), None);
+        assert_eq!(shared.bytes().as_deref(), Some(&data[..]));
+        let (half, last) = (super::FIRST / 2, super::FIRST - 1);
+        assert_eq!(*asked.lock().unwrap(), [format!("0-{last}"), format!("{half}-{last}")]);
+    }
+
     /// Skipping a song must release its buffer even if the server stops mid-block.
     #[tokio::test]
     async fn dropping_last_reader_stops_a_stalled_download() {
@@ -1357,9 +2465,10 @@ mod tests {
 
     #[tokio::test]
     async fn failure_stops_workers_waiting_on_the_prefetch_limit() {
-        let shared = super::Shared::new(super::FIRST + 2 * super::BLOCK, 0, None, false, true);
-        shared.put(0, bytes::Bytes::from_static(b"head"));
-        shared.put(1, bytes::Bytes::from_static(b"head"));
+        let shared = super::Shared::new(super::RAMP_END + 2 * super::BLOCK, 0, None, false, true);
+        for i in 0..super::HEAD_BLOCKS {
+            shared.put(i, bytes::Bytes::from_static(b"head"));
+        }
         let mut download = tokio::spawn(super::download(
             reqwest::Client::new(), super::Media::File(String::new()), String::new(), shared.clone(), None,
         ));
@@ -1561,6 +2670,133 @@ mod tests {
         assert!(trimmed.iter().all(|&s| s == 1.0));
     }
 
+    /// Progressive streaming delivers bytes from live chunks before block 0 finishes,
+    /// allowing Opus/AAC/HLS decoders to open on the first TCP packet.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn progressive_read_returns_before_block_zero_completes() {
+        use std::io::Read;
+        let shared = super::Shared::new(super::FIRST * 2, 10_000, None, false, false);
+        let mut reader = super::StreamReader::new(shared.clone());
+        let read_task = tokio::task::spawn_blocking(move || {
+            let prefix = reader.peek_prefix(4).unwrap();
+            let mut buf = [0u8; 16];
+            let n = reader.read(&mut buf).unwrap();
+            (prefix, buf[..n].to_vec())
+        });
+        while !shared.inner.lock().unwrap().awaited(0) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // Only 10 bytes arrived out of 32 KB block 0: reader must wake and return immediately.
+        shared.push_live(0, bytes::Bytes::from_static(b"OggS123456"));
+        let (prefix, read_bytes) = tokio::time::timeout(Duration::from_secs(2), read_task).await.expect("reader waited for full block 0").unwrap();
+        assert_eq!(&prefix[..], b"OggS");
+        assert_eq!(&read_bytes[..], b"OggS123456");
+        assert!(shared.inner.lock().unwrap().blocks[0].is_none(), "block 0 was not complete yet");
+    }
+
+    /// Multi-block spans bundle blocks 0..6 (992 KiB < 1 MiB) in one streaming HTTP range,
+    /// clamp prefetches to `HEAD_BLOCKS`, and clamp partway reopens (`fetch_from`) to block 0.
+    #[test]
+    fn multi_block_spans_bundle_first_megabyte_and_respect_limits() {
+        let full = super::Shared::new(4_000_000, 200_000, None, false, false);
+        let span0 = match full.claim_span(true) {
+            super::SpanClaim::Span(s) => s,
+            _ => panic!("expected span 0"),
+        };
+        assert_eq!(span0, 0..6, "blocks 0..6 total 992 KiB (< 1 MiB)");
+        // Prefetch clamps to HEAD_BLOCKS (3 blocks = 224 KiB in a single request).
+        let prefetch = super::Shared::new(4_000_000, 200_000, None, false, true);
+        let pspan = match prefetch.claim_span(true) {
+            super::SpanClaim::Span(s) => s,
+            _ => panic!("expected prefetch span"),
+        };
+        assert_eq!(pspan, 0..super::HEAD_BLOCKS);
+        // Reopen partway (`fetch_from`) only claims block 0 first, then jumps to the target.
+        let reopen = super::Shared::new(4_000_000, 200_000, None, false, false);
+        reopen.fetch_from(120.0);
+        let rspan = match reopen.claim_span(true) {
+            super::SpanClaim::Span(s) => s,
+            _ => panic!("expected reopen span 0"),
+        };
+        assert_eq!(rspan, 0..1);
+    }
+
+    /// Mid-stream silence on an actively played track triggers a proactive hedge to the
+    /// second host and resumes from the exact byte already received without hitting STALL.
+    #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(target_os = "macos", ignore)]
+    async fn hedged_retry_recovers_mid_stream_blackhole() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let blackhole = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = blackhole.local_addr().unwrap().port();
+        let backup = tokio::net::TcpListener::bind(("127.0.0.2", port)).await.unwrap();
+        let total = super::FIRST as usize;
+        let payload: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
+        let bh_task = tokio::spawn({
+            let payload = payload.clone();
+            async move {
+                let mut kept = Vec::new();
+                while let Ok((mut s, _)) = blackhole.accept().await {
+                    let mut req = Vec::new();
+                    while !req.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8; 512];
+                        let Ok(n) = s.read(&mut b).await else { break };
+                        if n == 0 { break; }
+                        req.extend_from_slice(&b[..n]);
+                    }
+                    // Deliver half, then go silently blackholed forever.
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n").as_bytes()).await;
+                    let _ = s.write_all(&payload[..total / 2]).await;
+                    kept.push(s);
+                }
+            }
+        });
+        let backup_ranges = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let bk_task = tokio::spawn({
+            let (payload, backup_ranges) = (payload.clone(), backup_ranges.clone());
+            async move {
+                loop {
+                    let (mut s, _) = backup.accept().await.unwrap();
+                    let mut req = Vec::new();
+                    while !req.ends_with(b"\r\n\r\n") {
+                        let mut b = [0u8; 512];
+                        let n = s.read(&mut b).await.unwrap();
+                        if n == 0 { break; }
+                        req.extend_from_slice(&b[..n]);
+                    }
+                    let line = String::from_utf8_lossy(&req).lines().next().unwrap_or_default().to_owned();
+                    let range = line.split("range=").nth(1).unwrap().split([' ', '&']).next().unwrap().to_owned();
+                    backup_ranges.lock().unwrap().push(range.clone());
+                    let (a, b) = range.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+                    let slice = &payload[a..=b];
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", slice.len()).as_bytes()).await;
+                    let _ = s.write_all(slice).await;
+                }
+            }
+        });
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("rr4---sn-first.googlevideo.com", "127.0.0.1:0".parse().unwrap())
+            .resolve("rr2---sn-second.googlevideo.com", "127.0.0.2:0".parse().unwrap())
+            .build()
+            .unwrap();
+        let url = format!("http://rr4---sn-first.googlevideo.com:{port}/videoplayback?mn=sn-first,sn-second&fvip=2");
+        let shared = super::Shared::new(total as u64, 10_000, None, false, false);
+        let mut reader = super::StreamReader::new(shared.clone());
+        let read_all = tokio::task::spawn_blocking(move || reader.block_at(0));
+        let t0 = Instant::now();
+        let dl = super::download(http, super::Media::File(url), String::new(), shared.clone(), None);
+        tokio::time::timeout(Duration::from_secs(6), dl).await.expect("hedged download stalled");
+        let got = read_all.await.unwrap().unwrap();
+        let elapsed = t0.elapsed();
+        bh_task.abort();
+        bk_task.abort();
+        assert_eq!(&got[..], &payload[..]);
+        // Hedge must beat WAITED_STALL (4 s) AND resume exactly from half!
+        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}, hedge did not fire early");
+        assert_eq!(*backup_ranges.lock().unwrap(), [format!("{}-{}", total / 2, total - 1)]);
+    }
+
     /// A real podcast's newest episode played the way an RSS episode is: found past its
     /// tracking redirects, downloaded in `Range` requests, decoded as MP3, seeked.
     /// `cargo test --release -- --ignored feed_file_live --nocapture`
@@ -1592,5 +2828,146 @@ mod tests {
         println!("  {left:.1} s left");
         // Coarse: an estimate from the bitrate.
         assert!((left - (secs - half.as_secs_f64())).abs() < 5.0, "seek off");
+    }
+
+    /// Signed out: how songs start and keep playing on a phone's mobile data. Each song's
+    /// stream is resolved and downloaded through `YTM_NETSIM`, an HTTP proxy that plays a
+    /// 3G or 4G link (its latency, its rate shared by every connection, TCP's slow start);
+    /// its first sound is timed, and its playback from there is played out against when
+    /// each part arrived. `YTM_BENCH_HLS=1`: the HLS segments instead of the file.
+    /// `YTM_NETSIM=http://127.0.0.1:8899 cargo test -- --ignored mobile_network_live --nocapture`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn mobile_network_live() {
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-netsim-test"));
+        let vd = api.visitor_data(false).await.unwrap();
+        // As the app has them: the API's client and the streams'.
+        let client = |b: reqwest::ClientBuilder| match std::env::var("YTM_NETSIM") {
+            Ok(p) => b.proxy(reqwest::Proxy::all(p).unwrap()).build().unwrap(),
+            Err(_) => b.build().unwrap(),
+        };
+        let http = client(crate::proxy::tune(reqwest::Client::builder()));
+        let media = client(crate::proxy::tune_media(reqwest::Client::builder()));
+        let hls = std::env::var_os("YTM_BENCH_HLS").is_some();
+        if std::env::var_os("YTM_BENCH_WARM").is_some() {
+            let _ = http.head(crate::innertube::WARM_URL).header("User-Agent", crate::innertube::UA).send().await;
+            if hls {
+                let _ = http.head(crate::innertube::MANIFEST_WARM_URL).header("User-Agent", crate::innertube::UA).send().await;
+            }
+        }
+        let seek_to: Option<f64> = std::env::var("YTM_BENCH_SEEK").ok().and_then(|s| s.parse().ok());
+        let ids = std::env::var("YTM_BENCH_IDS").unwrap_or_else(|_| "4RzTAS6njw4,kJQP7kiw5Fk,fJ9rUzIMcZQ".into());
+        for id in ids.split(',') {
+            let t0 = Instant::now();
+            let (shared, source) = if hls {
+                let s = crate::innertube::hls_audio(&http, &media, id, &vd).await.unwrap();
+                let (starts, urls) = s.segments.into_iter().unzip();
+                (super::Shared::segmented(starts, s.duration_ms, s.loudness_db, false), super::Media::Segments(urls))
+            } else {
+                let s = crate::innertube::audio_stream(&http, id, &vd, crate::innertube::Want::Play).await.unwrap();
+                (super::Shared::new(s.size, s.duration_ms, s.loudness_db, s.opus, false), super::Media::File(s.url))
+            };
+            let resolved = t0.elapsed();
+            let t1 = Instant::now();
+            let n = shared.inner.lock().unwrap().blocks.len();
+            let watcher = tokio::spawn({
+                let shared = shared.clone();
+                async move {
+                    let mut at = vec![None; n];
+                    loop {
+                        {
+                            let inner = shared.inner.lock().unwrap();
+                            for (i, a) in at.iter_mut().enumerate() {
+                                if a.is_none() && inner.ever[i] {
+                                    *a = Some(t1.elapsed().as_secs_f64());
+                                }
+                            }
+                        }
+                        if at.iter().all(Option::is_some) || *shared.done.borrow() {
+                            break at;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                }
+            });
+            // `YTM_BENCH_PLAY=<s>`: that much is played out in real time as well, with half a
+            // second's output buffer, each time it runs dry counted as a stall.
+            let play_for: f64 = std::env::var("YTM_BENCH_PLAY").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+            let opener = tokio::task::spawn_blocking({
+                let shared = shared.clone();
+                move || {
+                    let mut d = super::decoder(shared, seek_to.is_some()).unwrap();
+                    d.next();
+                    let first_sound = t1.elapsed().as_secs_f64();
+                    let seek_took = seek_to.map(|secs| {
+                        let ts = Instant::now();
+                        d.try_seek(Duration::from_secs_f64(secs)).unwrap();
+                        d.next();
+                        ts.elapsed().as_secs_f64()
+                    });
+                    let per_sec = (d.channels().get() as usize * d.sample_rate().get() as usize) as f64;
+                    let start = Instant::now();
+                    let (mut n, mut waited, mut stalls) = (0usize, 0.0, 0);
+                    while play_for > 0.0 && d.next().is_some() {
+                        n += 1;
+                        if n % 4800 != 0 {
+                            continue;
+                        }
+                        let heard = n as f64 / per_sec;
+                        let clock = start.elapsed().as_secs_f64() - waited;
+                        if clock > heard {
+                            if clock - heard > 0.05 {
+                                stalls += 1;
+                            }
+                            waited += clock - heard;
+                        } else if heard > clock + 0.5 {
+                            std::thread::sleep(Duration::from_secs_f64(heard - clock - 0.5));
+                        }
+                        if heard >= play_for {
+                            break;
+                        }
+                    }
+                    (first_sound, seek_took, stalls, waited, d)
+                }
+            });
+            super::download(media.clone(), source, crate::innertube::UA.to_owned(), shared.clone(), None).await;
+            let whole = t1.elapsed().as_secs_f64();
+            let (first_sound, seek_took, played_stalls, played_waited, decoder) = opener.await.unwrap();
+            drop(decoder);
+            if let Some(s) = seek_took {
+                println!("{id}: seek to {:.0} s took {s:.2} s", seek_to.unwrap());
+            }
+            if play_for > 0.0 {
+                println!("{id}: played {play_for:.0} s: first sound {first_sound:.2} s, {played_stalls} stalls ({played_waited:.1} s)");
+            }
+            let at = watcher.await.unwrap();
+            assert!(shared.error().is_none(), "{id}: {:?}", shared.error());
+            let bytes: usize = shared.inner.lock().unwrap().blocks.iter().map(|b| b.as_ref().map_or(0, |b| b.len())).sum();
+            let secs = shared.duration_ms as f64 / 1000.0;
+            let starts: Vec<f64> = (0..n)
+                .map(|i| match &shared.segments {
+                    Some(s) => s[i],
+                    None => super::block_start(i) as f64 / bytes as f64 * secs,
+                })
+                .collect();
+            // Played from the first sound on: each part is due when playback reaches it,
+            // later by however long it has waited so far.
+            let (mut waited, mut stalls) = (0.0, 0);
+            for i in 1..n {
+                let due = first_sound + waited + starts[i];
+                let got = at[i].unwrap();
+                if got > due {
+                    waited += got - due;
+                    stalls += 1;
+                }
+            }
+            println!(
+                "{id}: resolve {:.2} s, first part {:.2} s, first sound {first_sound:.2} s, {stalls} stalls ({waited:.1} s), whole {whole:.1} s ({:.0} kbps, {:.0} kbps audio)",
+                resolved.as_secs_f64(),
+                at[0].unwrap(),
+                bytes as f64 * 8.0 / whole / 1000.0,
+                bytes as f64 * 8.0 / secs / 1000.0,
+            );
+        }
     }
 }

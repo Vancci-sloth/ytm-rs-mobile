@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 
 /// Folders in the data folder that are only a cache.
 const DIRS: &[&str] = &[
+    // Recently played audio streams, kept bounded on disk for instant replay without mobile data.
+    "audio-cache",
     // Covers and thumbnails, kept so the next launch shows them at once.
     "thumbs",
     // The phone's media controls' covers, kept as files so they show offline.

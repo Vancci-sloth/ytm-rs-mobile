@@ -114,10 +114,10 @@ pub struct OpusSource {
 
 impl OpusSource {
     /// Reads the WebM header and its seek index (YouTube puts both at the start), so
-    /// it opens after the first block whether or not it'll be seeked. An Ogg file is
-    /// whole already (a download).
+    /// it opens as soon as the first network packet lands rather than waiting for all
+    /// of block 0. An Ogg file is whole already (a download).
     pub fn new(mut reader: StreamReader, len: u64, duration_ms: u64) -> anyhow::Result<Self> {
-        let webm = !reader.block_at(0)?.starts_with(b"OggS");
+        let webm = !reader.peek_prefix(4)?.starts_with(b"OggS");
         let tail = Arc::new(Mutex::new(Tail::new(len)));
         let mss = MediaSourceStream::new(Box::new(Media { reader, len, pos: 0, tail: tail.clone() }), Default::default());
         let format: Box<dyn FormatReader> = match webm {

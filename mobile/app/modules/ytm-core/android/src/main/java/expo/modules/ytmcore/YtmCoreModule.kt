@@ -15,6 +15,10 @@ object CoreNative {
   @JvmStatic
   external fun initAndroidContext(context: android.content.Context)
 
+  /** Notifies the core on Wi-Fi / cellular handovers so dead sockets reset immediately. */
+  @JvmStatic
+  external fun onNetworkChanged(metered: Boolean, cellular: Boolean, downKbps: Int)
+
   /** Draws on `surface` (mobile/rust/src/stage.rs): a handle for the calls below, or 0. */
   @JvmStatic
   external fun stageAttach(surface: android.view.Surface, kind: Int, width: Int, height: Int, density: Float, light: Boolean): Long

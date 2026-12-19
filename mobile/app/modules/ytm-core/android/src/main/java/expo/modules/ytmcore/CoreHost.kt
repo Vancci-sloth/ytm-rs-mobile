@@ -2,6 +2,9 @@ package expo.modules.ytmcore
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import java.io.File
 import android.os.Build
 import android.os.Environment
@@ -25,6 +28,10 @@ object CoreHost {
   private const val TAG = "ytm-core"
   private val main = Handler(Looper.getMainLooper())
   private var started = false
+  private var networkWatcherRegistered = false
+  private var lastNetworkHandle: Long = -1L
+  private var lastCellular: Boolean? = null
+  private var lastMetered: Boolean? = null
   private var controller: ListenableFuture<MediaController>? = null
   private var appContext: Context? = null
 
@@ -80,6 +87,7 @@ object CoreHost {
     appContext = app
     if (!started) {
       CoreNative.initAndroidContext(app)
+      registerNetworkWatcher(app)
       started = true
     }
     // Safe to repeat: the core starts once and takes the listener again.
@@ -97,6 +105,53 @@ object CoreHost {
     if (controller == null) {
       val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
       main.post { controller = MediaController.Builder(app, token).buildAsync() }
+    }
+  }
+
+  /**
+   * Watches Android's active network so Wi-Fi <-> 4G/3G handovers immediately flush dead
+   * sockets in Rust and inform stream adaptation about cellular / metered links.
+   */
+  private fun registerNetworkWatcher(app: Context) {
+    if (networkWatcherRegistered) return
+    networkWatcherRegistered = true
+    try {
+      val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+      fun report(network: Network?, caps: NetworkCapabilities?, force: Boolean) {
+        val handle = network?.networkHandle ?: -1L
+        val cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val metered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+        val downKbps = caps?.linkDownstreamBandwidthKbps?.coerceAtLeast(0) ?: 0
+        if (!force && handle == lastNetworkHandle && cellular == lastCellular && metered == lastMetered) {
+          return
+        }
+        lastNetworkHandle = handle
+        lastCellular = cellular
+        lastMetered = metered
+        CoreNative.onNetworkChanged(metered, cellular, downKbps)
+      }
+      val active = cm.activeNetwork
+      if (active != null) {
+        report(active, cm.getNetworkCapabilities(active), force = true)
+      }
+      cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          report(network, cm.getNetworkCapabilities(network), force = network.networkHandle != lastNetworkHandle)
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+          report(network, caps, force = false)
+        }
+
+        override fun onLost(network: Network) {
+          if (network.networkHandle == lastNetworkHandle) {
+            lastNetworkHandle = -1L
+            CoreNative.onNetworkChanged(lastMetered ?: true, lastCellular ?: false, 0)
+          }
+        }
+      })
+    } catch (e: Exception) {
+      Log.w(TAG, "network watcher unavailable: $e")
     }
   }
 
