@@ -1,0 +1,30 @@
+# What `eas build` uploads from this repository (EAS packs it from the root). While this
+# file exists the .gitignore files are not read, so everything the cloud doesn't need is
+# left out here: only the phone app and the fonts its app.json points to go up.
+#
+# The Rust core is not built in the cloud: build it first (mobile/rust/build.sh, arm64-v8a)
+# so its library and Kotlin bindings, which git ignores, go up with the app.
+/*
+!/mobile
+!/assets
+/mobile/*
+!/mobile/app
+/assets/*
+!/assets/fonts
+
+# Generated or local to this machine.
+node_modules/
+/mobile/app/android/
+/mobile/app/ios/
+/mobile/app/.expo/
+/mobile/app/dist/
+/mobile/app/modules/ytm-core/android/build/
+/mobile/app/modules/ytm-core/android/.cxx/
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+.env*.local
+.DS_Store

@@ -69,6 +69,18 @@
       ],
       "./plugins/withAppIcons",
       "./plugins/withPictureInPicture"
-    ]
+    ],
+    "owner": "van.cci",
+    "extra": {
+      "eas": {
+        "projectId": "92a92896-3c2c-44d2-9efd-a088143df320"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/92a92896-3c2c-44d2-9efd-a088143df320"
+    }
   }
 }
