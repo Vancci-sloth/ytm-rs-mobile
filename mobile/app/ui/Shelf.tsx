@@ -203,6 +203,9 @@ export function CardsShelf({ title, strapline, strapThumb, cards, onEnd, action,
   );
 }
 
+/** A song tapped starts its radio. */
+const openSong = (_: number, track: Track) => act({ type: 'Open', target: { Song: track } });
+
 /** Songs in columns of `rows` (Quick picks, Top songs: `song_grid`), a column a page with
  * the next one's covers at the edge; a row starts its radio, Play all the lot in order. */
 export function SongGrid({ title, strapline, tracks, rows, onEnd, onPlayAll, onPick, more, menu }: { title: string; strapline?: string | null; tracks: Track[]; rows: number; onEnd?(): void; onPlayAll?(): void; onPick?(i: number): void; more?: { label: string; onPress(): void }; menu?: ShelfMenu | null }) {
@@ -227,7 +230,7 @@ export function SongGrid({ title, strapline, tracks, rows, onEnd, onPlayAll, onP
             <View key={c} style={{ width: colW, marginRight: c + 1 < columns.length ? 16 : 0 }}>
               {columns[c].map((track, r) => (
                 <Arrive key={track.id} seq={1 + c * rows + r} rise={10}>
-                  <SongRow big track={track} onPress={() => (onPick ? onPick(c * rows + r) : act({ type: 'Open', target: { Song: track } }))} />
+                  <SongRow big track={track} at={c * rows + r} onPress={onPick ?? openSong} />
                 </Arrive>
               ))}
             </View>

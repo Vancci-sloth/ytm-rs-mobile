@@ -1,7 +1,7 @@
 // A song in a list (`widgets::track_row`, narrow): its cover (or its number on an album),
 // title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
 // a long press opens the menu, as a right click does on the desktop.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Animated, Easing, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
 import { act, tr, usePlayerOf, useRatingsOf, useRowShown, type Track } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
@@ -10,7 +10,7 @@ import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { I, Icon, M, MIcon } from './icon';
 import { openMenu } from './Menu';
-import { DropLine } from './rowDrag';
+import { DropLine, Grip, type GripCalls } from './rowDrag';
 import { Heart, Shape } from './Rating';
 import { fmtTime } from './time';
 
@@ -135,7 +135,11 @@ function Explicit({ size }: { size: number }) {
 
 export type RowProps = {
   track: Track;
-  onPress(): void;
+  /** The page's to do, told which row was tapped (`at`) and its song: a list hands every
+   * row the same function, so a row is drawn again only when something of its own changes. */
+  onPress(at: number, track: Track): void;
+  /** Its place in the list on show, for `onPress` and its grip. */
+  at?: number;
   /** A song card's album, for the menu's Go to album. */
   album?: string | null;
   /** Show the number (albums) instead of the cover. */
@@ -144,8 +148,8 @@ export type RowProps = {
   row?: number;
   /** While selecting, whether it's picked; a tap then picks it (`RowOpts::selected`). */
   picked?: boolean;
-  /** Its grip, where its list's rows can be dragged into another order. */
-  grip?: ReactNode;
+  /** Its list's drag, where its rows can be dragged into another order: it has a grip. */
+  grip?: GripCalls;
   /** Picked up and being carried: dimmed where it was. */
   lifted?: boolean;
   /** A row carried would land above it or below it. */
@@ -188,8 +192,11 @@ export function PickMark({ on }: { on: boolean }) {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line, big, preview }: RowProps) {
+/** Drawn again only when what it's given changes (`memo`): give it the same `onPress` and
+ * the same track each time. */
+export const SongRow = memo(function SongRow({ track, onPress, at = 0, album, numbered, row, picked, grip, lifted, line, big, preview }: RowProps) {
   const t = useTheme();
+  const press = () => onPress(at, track);
   // Whether it's the song in the player, and playing: all a row wants of the player.
   const state = usePlayerOf((p) => (p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id) ? (p.playing ? 2 : 1) : 0));
   const current = state > 0;
@@ -222,7 +229,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
   return (
     <View style={{ height, flexDirection: 'row', alignItems: 'center', opacity: lifted ? 0.35 : 1 }}>
       <Pressable
-        onPress={onPress}
+        onPress={press}
         onLongPress={menu}
         delayLongPress={400}
         unstable_pressDelay={TOUCH_DELAY}
@@ -276,7 +283,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
               {track.dl ? <DownloadMark /> : null}
               {/* As wide as its words, so the row's own press takes the rest of the line. */}
               <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-start' }}>
-                <Linked text={sub} links={track.albumArtists ? [] : track.artists} credit={track.credit} style={t.font('regular', 14)} color={c.textDim} onPress={onPress} onLongPress={menu} />
+                <Linked text={sub} links={track.albumArtists ? [] : track.artists} credit={track.credit} style={t.font('regular', 14)} color={c.textDim} onPress={press} onLongPress={menu} />
               </View>
             </View>
           ) : null}
@@ -301,7 +308,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
           )
         ) : null}
         {/* Its grip, where the rows can be put in another order, before the menu. */}
-        {grip}
+        {grip ? <Grip drag={grip} row={at} height={height} /> : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={track.title}
@@ -316,4 +323,4 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
       {line ? <DropLine edge={line} /> : null}
     </View>
   );
-}
+});

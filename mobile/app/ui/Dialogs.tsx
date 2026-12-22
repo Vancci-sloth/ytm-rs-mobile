@@ -5,8 +5,8 @@
 // the song's credits as they come; Edit playlist and Collaborate, from your own playlist's
 // More menu. Add to playlist's marks apply on its Done, as the desktop's do; Back or a tap
 // outside closes any of them, Add to playlist with its marks left unmade.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BackHandler, Image, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { BackHandler, FlatList, Image, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
 import { act, tr, useDialog, useInsets, type Collaborate as CollabView, type Credit, type PickRow, type Thumb } from '../core';
 import { useTheme } from '../theme';
@@ -109,6 +109,15 @@ function Answers({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
   return <View style={{ flexDirection: 'row', flexWrap: wrap ? 'wrap' : 'nowrap', justifyContent: 'flex-end', marginTop: 24, columnGap: 8, rowGap: 8 }}>{children}</View>;
 }
 
+/** One of your playlists, to mark. */
+const PickLine = memo(function PickLine({ r }: { r: PickRow }) {
+  return <Row thumbs={r.thumbs} label={r.title} sub={r.sub} tick={r.tick} onPress={() => act({ type: 'PickPlaylist', id: r.id })} />;
+});
+const pickKey = (r: PickRow) => r.id;
+const pickLine = ({ item }: { item: PickRow }) => <PickLine r={item} />;
+/** New playlist comes first, as tall as the rest. */
+const pickLayout = (_: unknown, i: number) => ({ length: PICK_ROW, offset: PICK_ROW * (i + 1), index: i });
+
 /** Add to playlist: New playlist, then yours, each with its mark; the glass finds one by
  * name; Done across the foot. */
 function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty: boolean; query: string; setQuery(q: string): void }) {
@@ -151,13 +160,18 @@ function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty
               />
             </View>
           ) : null}
-          <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
-            <Row label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist' })} />
-            {rows.map((r) => (
-              <Row key={r.id} thumbs={r.thumbs} label={r.title} sub={r.sub} tick={r.tick} onPress={() => act({ type: 'PickPlaylist', id: r.id })} />
-            ))}
-            {empty ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginHorizontal: 16, marginVertical: 12 }]}>{tr('nav-no-results')}</Text> : null}
-          </ScrollView>
+          <FlatList
+            data={rows}
+            keyExtractor={pickKey}
+            renderItem={pickLine}
+            getItemLayout={pickLayout}
+            initialNumToRender={12}
+            windowSize={7}
+            style={{ flexShrink: 1 }}
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={<Row label={tr('ui-new-playlist')} onPress={() => act({ type: 'NewPlaylist' })} />}
+            ListFooterComponent={empty ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginHorizontal: 16, marginVertical: 12 }]}>{tr('nav-no-results')}</Text> : undefined}
+          />
           <View style={{ padding: 12 }}>
             <Btn
               label={tr('ui-done')}
@@ -175,6 +189,8 @@ function PickPlaylist({ rows, empty, query, setQuery }: { rows: PickRow[]; empty
   );
 }
 
+const PICK_ROW = 68;
+
 /** A row of the sheet, 68 tall: a cover (a plus for New playlist), its name over what it
  * holds, and its mark: filled where the song is in it. */
 function Row({ thumbs, label, sub, tick, onPress }: { thumbs?: Thumb[]; label: string; sub?: string; tick?: PickRow['tick']; onPress(): void }) {
@@ -186,7 +202,7 @@ function Row({ thumbs, label, sub, tick, onPress }: { thumbs?: Thumb[]; label: s
       accessibilityState={tick ? { checked: on } : undefined}
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => ({ height: 68, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, backgroundColor: pressed ? t.glass(0.08) : 'transparent' })}
+      style={({ pressed }) => ({ height: PICK_ROW, flexDirection: 'row', alignItems: 'center', paddingLeft: 16, backgroundColor: pressed ? t.glass(0.08) : 'transparent' })}
     >
       {thumbs ? (
         <Cover thumbs={thumbs} side={48} radius={2} />

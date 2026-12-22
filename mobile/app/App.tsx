@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Animated, BackHandler, Easing, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { shell, startCore, useCurrent, useInsets, useShell } from './core';
+import { shell, startCore, useInsets, usePlayerOf, useShell } from './core';
 import YtmCore from './modules/ytm-core';
 import { PageView } from './screens/Pages';
 import { ThemeProvider, useTheme } from './theme';
@@ -65,8 +65,10 @@ function Frame() {
   // Where Now playing's content ends, over its panel's tabs: the visualizer stands there.
   useEffect(() => YtmCore.setNpBottom(insets.bottom + TABS_H), [insets.bottom]);
   const frame = useShell();
-  const track = useCurrent();
-  const open = frame.npOpen && !!track;
+  // Whether there's a song in the player: all the frame wants of it, so that a pause or
+  // the next song doesn't draw the page and everything around it again.
+  const track = usePlayerOf((p) => p?.index != null && !!p.queue[p.index]);
+  const open = frame.npOpen && track;
 
   // Now playing's slide: the theme's length, eased out; a springing theme's overshoot
   // isn't for this (it would leave a gap at the bottom), so it stops at the top.

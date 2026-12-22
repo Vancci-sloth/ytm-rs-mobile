@@ -1,10 +1,10 @@
 // Home (`pages::home`), Explore (`pages::explore`) and a Moods & genres page
 // (`pages::mood`): what they show is the core's (mobile/rust/src/content.rs).
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { act, go, tr, useContent, type Card, type Track } from '../core';
 import { useTheme } from '../theme';
-import { Arrive, ArriveGroup } from '../ui/arrive';
+import { Arrive, ArriveGroup, LaterList } from '../ui/arrive';
 import { Chip } from '../ui/controls';
 import { DialShelf, PanelsShelf, TwoRowShelf, WideShelf } from '../ui/HomeShelves';
 import { M, MIcon } from '../ui/icon';
@@ -227,6 +227,25 @@ export function ExploreTiles() {
   );
 }
 
+/** The top songs, all of them: one tapped plays them from there. */
+function TopSongs({ tracks }: { tracks: Track[] }) {
+  const play = useCallback((index: number) => act({ type: 'Play', tracks, index }), [tracks]);
+  return (
+    <LaterList
+      count={tracks.length}
+      per={12}
+      height={(from, to) => (to - from) * 64}
+      block={(from, to) =>
+        tracks.slice(from, to).map((track, n) => (
+          <Arrive key={`${track.id}-${from + n}`} seq={from + n} rise={10}>
+            <SongRow track={track} at={from + n} onPress={play} />
+          </Arrive>
+        ))
+      }
+    />
+  );
+}
+
 export function Explore() {
   const view = useContent<ExploreData>({ kind: 'Explore' });
   const card = useCardWidth();
@@ -245,13 +264,7 @@ export function Explore() {
       ) : only === 'Top' ? (
         <>
           <View style={{ height: 8 }} />
-          <ArriveGroup>
-            {e.top.map((track, i) => (
-              <Arrive key={`${track.id}-${i}`} seq={i} rise={10}>
-                <SongRow track={track} onPress={() => act({ type: 'Play', tracks: e.top, index: i })} />
-              </Arrive>
-            ))}
-          </ArriveGroup>
+          <TopSongs tracks={e.top} />
         </>
       ) : (
         <>

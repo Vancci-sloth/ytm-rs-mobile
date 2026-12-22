@@ -3,7 +3,7 @@
 // is searched for, or the top
 // result, the first songs, the rest by kind; a section's Show all is a page of its own
 // that pages in as it's scrolled, and Back closes it (`nav_back`).
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import {
   act,
@@ -26,7 +26,7 @@ import {
   type TransferPick,
 } from '../core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
-import { Arrive, ArriveGroup } from '../ui/arrive';
+import { Arrive, ArriveGroup, LaterList } from '../ui/arrive';
 import { activeState, playTarget, useActive } from '../ui/Card';
 import { Cover } from '../ui/Cover';
 import { Chip, Pill } from '../ui/controls';
@@ -75,6 +75,12 @@ function searchPlay(t: Track, pick: boolean) {
   else if (activeState(getPlayer(), { Song: t }) != null) act({ type: 'TogglePlay' });
   else act({ type: 'Open', target: { Song: t } });
 }
+
+/** `searchPlay` for a list's rows: the same function till choosing a match starts or ends. */
+const useSearchPlay = (pick: boolean) => useCallback((_: number, t: Track) => searchPlay(t, pick), [pick]);
+
+/** An episode plays by itself. */
+const playEpisode = (_: number, t: Track) => act({ type: 'Play', tracks: [t], index: 0 });
 
 /** While choosing a transfer match (`transfer::pick_banner`): which Spotify song it's for,
  * and the way back. */
@@ -137,15 +143,21 @@ function More({ onPress }: { onPress(): void }) {
   );
 }
 
-function Rows({ tracks, onPress, rise = 10 }: { tracks: Track[]; onPress(i: number): void; rise?: number }) {
+/** Songs found, a section's first few or all of them, which come in by the hundred. */
+function Rows({ tracks, onPress, rise = 10 }: { tracks: Track[]; onPress(at: number, track: Track): void; rise?: number }) {
   return (
-    <ArriveGroup>
-      {tracks.map((tr, i) => (
-        <Arrive key={`${tr.id}-${i}`} seq={i} rise={rise}>
-          <SongRow track={tr} onPress={() => onPress(i)} />
-        </Arrive>
-      ))}
-    </ArriveGroup>
+    <LaterList
+      count={tracks.length}
+      per={12}
+      height={(from, to) => (to - from) * 64}
+      block={(from, to) =>
+        tracks.slice(from, to).map((track, n) => (
+          <Arrive key={`${track.id}-${from + n}`} seq={from + n} rise={rise}>
+            <SongRow track={track} at={from + n} onPress={onPress} />
+          </Arrive>
+        ))
+      }
+    />
   );
 }
 
@@ -196,6 +208,7 @@ function TopResult({ card, pick }: { card: Card; pick: boolean }) {
 function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
   const t = useTheme();
   const room = useRoom();
+  const play = useSearchPlay(!!pick);
   return (
     <PageScroll onNearEnd={() => 'tracks' in a && a.more && !a.loadingMore && act({ type: 'SearchMore', section: a.all })}>
       {pick ? <View style={{ marginHorizontal: -GUTTER }}><PickBanner b={pick} /></View> : null}
@@ -215,7 +228,7 @@ function ShowAll({ a, pick }: { a: All; pick: TransferPick | null }) {
         </>
       ) : (
         <>
-          <Rows tracks={a.tracks} onPress={(i) => searchPlay(a.tracks[i], !!pick)} />
+          <Rows tracks={a.tracks} onPress={play} />
           {a.more ? <SkeletonRows n={2} width={room} /> : null}
         </>
       )}
@@ -470,6 +483,7 @@ export function Search({ query }: { query: string }) {
   const view = useContent<Results | All>({ kind: 'Search', id: query });
   const card = useCardWidth();
   const pick = useTransferPick();
+  const play = useSearchPlay(!!pick);
   const box = useBox(query);
   const data = view.data;
   if (data && 'all' in data) return <ShowAll a={data} pick={pick} />;
@@ -510,7 +524,7 @@ export function Search({ query }: { query: string }) {
                 <>
                   <View style={{ height: 8 }} />
                   <ShelfHeader title={tr('nav-songs')} action={{ label: tr('ui-play-all'), onPress: () => act({ type: 'PlayFound', tracks: r.allSongs, index: 0 }) }} />
-                  <Rows tracks={r.songs} onPress={(i) => searchPlay(r.songs[i], !!pick)} />
+                  <Rows tracks={r.songs} onPress={play} />
                   {r.songsShowAll ? <More onPress={() => act({ type: 'SearchAll', section: 'Songs' })} /> : null}
                 </>
               ) : null}
@@ -521,7 +535,7 @@ export function Search({ query }: { query: string }) {
                   <View style={{ height: 8 }} />
                   <Heading text={tr('nav-videos')} showAll={r.videosShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Videos' })} />
                   {r.videos.map((v) => (
-                    <SongRow key={v.id} track={v} onPress={() => searchPlay(v, !!pick)} />
+                    <SongRow key={v.id} track={v} onPress={play} />
                   ))}
                 </>
               ) : null}
@@ -529,7 +543,7 @@ export function Search({ query }: { query: string }) {
                 <>
                   <View style={{ height: 8 }} />
                   <Heading text={tr('nav-more-songs')} showAll={r.moreSongsShowAll} onShowAll={() => act({ type: 'SearchAll', section: 'Songs' })} />
-                  <Rows tracks={r.moreSongs} onPress={(i) => searchPlay(r.moreSongs[i], !!pick)} />
+                  <Rows tracks={r.moreSongs} onPress={play} />
                 </>
               ) : null}
               <CardsShelf title={tr('nav-playlists')} cards={r.playlists} action={showAll(r.playlistsAll, 'Playlists')} />
@@ -540,7 +554,7 @@ export function Search({ query }: { query: string }) {
                   <View style={{ height: 8 }} />
                   <Heading text={tr('nav-episodes')} />
                   {r.episodes.map((e) => (
-                    <SongRow key={e.id} track={e} onPress={() => act({ type: 'Play', tracks: [e], index: 0 })} />
+                    <SongRow key={e.id} track={e} onPress={playEpisode} />
                   ))}
                 </>
               ) : null}

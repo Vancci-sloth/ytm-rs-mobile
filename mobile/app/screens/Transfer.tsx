@@ -2,10 +2,11 @@
 // in sync, then pick what to copy (one or several), the transfer running with its song
 // list, the review of doubtful songs one at a time, then what was done. What each shows is
 // the core's (mobile/rust/src/transfer_view.rs).
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { tr, transferAct, useTransfer, type MenuItem, type Thumb } from '../core';
 import { colorOf, css, onFill, useTheme, withAlpha } from '../theme';
+import { LaterList, PageScrollProvider, ScrollPart, usePageScroll } from '../ui/arrive';
 import { CookieSheet, type CookieSpec } from '../ui/CookieSheet';
 import { Cover } from '../ui/Cover';
 import { Chip, IconButton, Pill } from '../ui/controls';
@@ -217,7 +218,7 @@ type Entry = { key: string; name: string; meta: string; thumbs: Thumb[]; liked: 
 
 /** A playlist to copy: the library's are ticked, one or several (`multiple`); the pasted
  * link's is the one choice in their place. */
-function SourceRow({ e, multiple }: { e: Entry; multiple?: boolean }) {
+const SourceRow = memo(function SourceRow({ e, multiple }: { e: Entry; multiple?: boolean }) {
   const t = useTheme();
   return (
     <Pressable
@@ -254,6 +255,23 @@ function SourceRow({ e, multiple }: { e: Entry; multiple?: boolean }) {
         </View>
       )}
     </Pressable>
+  );
+});
+
+/** How far apart two of the playlists to copy are. */
+const SOURCE_ROW = 68;
+
+/** The playlists to copy: five rows show at a time; the rest scroll, so a big library
+ * doesn't stretch the page. While they scroll, rows stop short of the scroll bar, so it
+ * doesn't lie over their ticks. */
+function Sources({ entries }: { entries: Entry[] }) {
+  const { scroll, onScroll, onLayout } = usePageScroll();
+  return (
+    <ScrollView nestedScrollEnabled onLayout={onLayout} onScroll={onScroll} scrollEventThrottle={32} style={{ maxHeight: SOURCE_ROW * 5 - 4 }} contentContainerStyle={{ paddingRight: entries.length > 5 ? 8 : 0 }}>
+      <PageScrollProvider scroll={scroll}>
+        <LaterList count={entries.length} per={8} height={(from, to) => (to - from) * SOURCE_ROW} block={(from, to) => entries.slice(from, to).map((e) => <SourceRow key={e.key} e={e} multiple />)} />
+      </PageScrollProvider>
+    </ScrollView>
   );
 }
 
@@ -378,14 +396,7 @@ function Setup({ v }: { v: any }) {
           <Card>
             <Caps text={v.what.heading} />
             {v.what.state === 'list' ? (
-              // Five rows show at a time; the rest scroll, so a big library doesn't stretch
-              // the page. While they scroll, rows stop short of the scroll bar, so it doesn't
-              // lie over their ticks.
-              <ScrollView nestedScrollEnabled style={{ maxHeight: 68 * 5 - 4 }} contentContainerStyle={{ paddingRight: v.what.entries.length > 5 ? 8 : 0 }}>
-                {v.what.entries.map((e: Entry) => (
-                  <SourceRow key={e.key} e={e} multiple />
-                ))}
-              </ScrollView>
+              <Sources entries={v.what.entries} />
             ) : v.what.state === 'loading' ? (
               <Busy text={v.what.text} />
             ) : (
@@ -465,7 +476,7 @@ type SongRowData = {
 };
 
 /** A song of the list (`song_row`): the Spotify song, then what it matched on YouTube Music. */
-function SongLine({ r }: { r: SongRowData }) {
+const SongLine = memo(function SongLine({ r }: { r: SongRowData }) {
   const t = useTheme();
   const dot = r.tone === 'pending' ? t.glass(0.2) : r.tone === 'found' ? t.color.text : r.tone === 'unsure' ? t.color.accent : t.color.textFaint;
   const fg = r.tone === 'found' ? t.color.text : r.tone === 'unsure' ? t.color.accent : t.color.textDim;
@@ -509,10 +520,14 @@ function SongLine({ r }: { r: SongRowData }) {
       ) : null}
     </View>
   );
-}
+});
+
+/** How tall a song's line is (`SongLine`): its cover, and what it matched under it. */
+const lineH = (r: SongRowData) => 54 + (r.match ? 44 : r.noResult ? 23 : 0);
 
 function Running({ v }: { v: any }) {
   const t = useTheme();
+  const rows: SongRowData[] = v.rows;
   return (
     <PageScroll onNearEnd={() => v.more && transferAct({ type: 'More' })}>
       <View style={{ height: 8 }} />
@@ -563,15 +578,24 @@ function Running({ v }: { v: any }) {
             ))}
           </ScrollView>
           <View style={{ height: 10 }} />
-          <View style={{ backgroundColor: t.glassPanel(0.04), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 10, paddingVertical: 8 }}>
+          <ScrollPart style={{ backgroundColor: t.glassPanel(0.04), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 10, paddingVertical: 8 }}>
             <View style={{ flexDirection: 'row', paddingVertical: 6 }}>
               <Text style={[t.font('bold', 11), { color: t.color.textFaint, width: 36 }]}>#</Text>
               <Text style={[t.font('bold', 11), { color: t.color.textFaint, flex: 1 }]}>{`${v.header[0]}  ›  ${v.header[1]}`}</Text>
               <Text style={[t.font('bold', 11), { color: t.color.textFaint }]}>{v.header[2]}</Text>
             </View>
-            {v.rows.length ? v.rows.map((r: SongRowData) => <SongLine key={r.i} r={r} />) : <Text style={[t.font('regular', 13), { color: t.color.textDim, paddingVertical: 10 }]}>{v.empty}</Text>}
+            {rows.length ? (
+              <LaterList
+                count={rows.length}
+                per={12}
+                height={(from, to) => rows.slice(from, to).reduce((h, r) => h + lineH(r), 0)}
+                block={(from, to) => rows.slice(from, to).map((r) => <SongLine key={r.i} r={r} />)}
+              />
+            ) : (
+              <Text style={[t.font('regular', 13), { color: t.color.textDim, paddingVertical: 10 }]}>{v.empty}</Text>
+            )}
             {v.more ? <ActivityIndicator color={t.color.textDim} style={{ marginVertical: 10 }} /> : null}
-          </View>
+          </ScrollPart>
         </>
       ) : null}
     </PageScroll>
@@ -695,34 +719,44 @@ function Links({ links }: { links: DoneLink[] }) {
   );
 }
 
+/** About how tall one of those songs is: its three lines and the room around them. */
+const MISSED_ROW = 70;
+
 /** A result's songs not added (`done_missed`), with Copy list and a Search for each. */
 function Missed({ heading, rows, copy, search }: { heading: string; rows: MissedRow[]; copy: string; search: string }) {
   const t = useTheme();
   if (!rows.length) return null;
   return (
-    <View style={{ marginTop: 20, backgroundColor: t.glassPanel(0.04), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 16, paddingVertical: 12 }}>
+    <ScrollPart style={{ marginTop: 20, backgroundColor: t.glassPanel(0.04), borderRadius: Math.min(32, Math.max(0, t.tokens.radius.panel)), paddingHorizontal: 16, paddingVertical: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
         <Text style={[t.font('bold', 11.5), { color: t.color.textFaint, flex: 1 }]}>{heading}</Text>
         <Pill label={copy} onPress={() => transferAct({ type: 'CopyList', r: rows[0].r })} />
       </View>
-      {rows.map((m) => (
-        <View key={m.k} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
-          <Cover thumbs={m.thumbs} side={36} radius={t.corner(4)} />
-          <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
-            <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: t.color.text }]}>
-              {m.name}
-            </Text>
-            <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
-              {m.artist}
-            </Text>
-            <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
-              {m.why}
-            </Text>
-          </View>
-          <Pill label={search} glyph={I.SEARCH} onPress={() => transferAct({ type: 'SearchMissed', r: m.r, k: m.k })} />
-        </View>
-      ))}
-    </View>
+      <LaterList
+        count={rows.length}
+        per={12}
+        height={(from, to) => (to - from) * MISSED_ROW}
+        block={(from, to) =>
+          rows.slice(from, to).map((m) => (
+            <View key={m.k} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }}>
+              <Cover thumbs={m.thumbs} side={36} radius={t.corner(4)} />
+              <View style={{ flex: 1, marginLeft: 12, marginRight: 8 }}>
+                <Text numberOfLines={1} style={[t.font('semibold', 13.5), { color: t.color.text }]}>
+                  {m.name}
+                </Text>
+                <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
+                  {m.artist}
+                </Text>
+                <Text numberOfLines={1} style={[t.font('regular', 12), { color: t.color.textDim, marginTop: 2 }]}>
+                  {m.why}
+                </Text>
+              </View>
+              <Pill label={search} glyph={I.SEARCH} onPress={() => transferAct({ type: 'SearchMissed', r: m.r, k: m.k })} />
+            </View>
+          ))
+        }
+      />
+    </ScrollPart>
   );
 }
 
@@ -760,7 +794,7 @@ function BatchDone({ v }: { v: any }) {
         <Pill label={v.another} onPress={() => transferAct({ type: 'Another' })} />
       </View>
       {v.results.map((r: { name: string; counts: string; links: DoneLink[]; missedHeading: string; missed: MissedRow[] }, i: number) => (
-        <View key={i} style={{ marginTop: 22 }}>
+        <ScrollPart key={i} style={{ marginTop: 22 }}>
           <Text style={[t.font('bold', 20), { color: t.color.text }]}>{r.name}</Text>
           <View style={{ height: 2 }} />
           <Dim text={r.counts} />
@@ -768,7 +802,7 @@ function BatchDone({ v }: { v: any }) {
             <Links links={r.links} />
           </View>
           <Missed heading={r.missedHeading} rows={r.missed} copy={v.copy} search={v.search} />
-        </View>
+        </ScrollPart>
       ))}
     </PageScroll>
   );

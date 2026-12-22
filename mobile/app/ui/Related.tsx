@@ -1,14 +1,17 @@
 // Now playing's Related panel (the desktop's `ui/related.rs`): the song playing's similar
 // songs as rows, and its playlists and artists as cards scrolling sideways, as the core
 // has them (mobile/rust/src/content/related.rs). A song tapped plays.
+import { memo } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { act, relatedRetry, useRelated } from '../core';
+import { act, relatedRetry, useRelated, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Chip } from './controls';
 import { CardsShelf, ShelfHeader } from './Shelf';
 import { SongRow } from './SongRow';
 
-export function RelatedPanel({ onScroll }: { onScroll(): void }) {
+const openSong = (_: number, track: Track) => act({ type: 'Open', target: { Song: track } });
+
+export const RelatedPanel = memo(function RelatedPanel({ onScroll }: { onScroll(): void }) {
   const t = useTheme();
   const r = useRelated();
   if (!r) return null;
@@ -35,11 +38,11 @@ export function RelatedPanel({ onScroll }: { onScroll(): void }) {
           <View key={s.key} style={{ marginBottom: 16 }}>
             <ShelfHeader title={s.title} strapline={s.strapline} />
             {s.tracks.map((track) => (
-              <SongRow key={track.id} track={track} onPress={() => act({ type: 'Open', target: { Song: track } })} />
+              <SongRow key={track.id} track={track} onPress={openSong} />
             ))}
           </View>
         ) : null,
       )}
     </ScrollView>
   );
-}
+});

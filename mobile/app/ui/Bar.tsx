@@ -3,9 +3,9 @@
 // play/pause. Now playing slides up behind it as the bar fades away: the transport is Now
 // playing's own there. Swiping it sideways is next and previous; a long press anywhere
 // but its buttons is the desktop's right click there, the song's menu.
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, PixelRatio, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
-import { go, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
+import { getPlayer, go, onPlayerEvent, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
 import { colorOf, css, useTheme, withAlpha, type Theme } from '../theme';
 import { Cover } from './Cover';
 import { M, MIcon } from './icon';
@@ -37,11 +37,29 @@ export function useHeldSeek(pos: number) {
   return [held ? held.to : pos, (to: number) => setHeld({ to, at: Date.now() })] as const;
 }
 
+/** How long after a seek the place is still asked for with the song paused: the sound gets
+ * there once it has loaded that far. */
+const AFTER_SEEK_MS = 10_000;
+
+/** Where the song is (`usePosition`), for a line the screen's width: asked for while `on`,
+ * and for a while after a seek with the song paused, so the line goes where it's sent. */
+export function useLinePosition(on: boolean) {
+  const { width } = useWindowDimensions();
+  const [sought, setSought] = useState(0);
+  useEffect(() => onPlayerEvent((e) => e.type === 'Seeked' && !getPlayer()?.playing && setSought(Date.now())), []);
+  useEffect(() => {
+    if (!sought) return;
+    const id = setTimeout(() => setSought(0), AFTER_SEEK_MS);
+    return () => clearTimeout(id);
+  }, [sought]);
+  return usePosition(on || sought > 0, width * PixelRatio.get());
+}
+
 /** How far the song is: a line the bar's width, read while it plays. */
 function Progress({ on }: { on: boolean }) {
   const t = useTheme();
   const chrome = t.tokens.preset.chrome;
-  const p = usePosition(on, useWindowDimensions().width * PixelRatio.get());
+  const p = useLinePosition(on);
   const px = chrome.progress_px ?? 3;
   const frac = p.total > 0 ? Math.min(1, Math.max(0, p.pos / p.total)) : 0;
   return (
@@ -51,7 +69,7 @@ function Progress({ on }: { on: boolean }) {
   );
 }
 
-export function Bar({ swipe }: { swipe: Swipe }) {
+export const Bar = memo(function Bar({ swipe }: { swipe: Swipe }) {
   const t = useTheme();
   const state = usePlayer();
   const frame = useShell();
@@ -116,4 +134,4 @@ export function Bar({ swipe }: { swipe: Swipe }) {
       <Progress on={!!state?.playing && !open} />
     </View>
   );
-}
+});

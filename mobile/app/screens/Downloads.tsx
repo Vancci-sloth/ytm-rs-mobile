@@ -3,8 +3,8 @@
 // play offline (`offline_playlists::draw`), and the albums and playlists downloading with
 // their progress and a cancel. One open shows its songs, and Back closes it. What's
 // listed is the core's (mobile/rust/src/content/downloads.rs).
-import { useEffect, type ReactNode } from 'react';
-import { BackHandler, Pressable, ScrollView, Text, View } from 'react-native';
+import { memo, useEffect, useMemo, type ReactNode } from 'react';
+import { BackHandler, FlatList, Pressable, Text, View } from 'react-native';
 import { act, go, tr, type Thumb, type Track } from '../core';
 import { useTheme } from '../theme';
 import { Cover } from '../ui/Cover';
@@ -18,13 +18,16 @@ import { Note } from './common';
 /** The Downloads playlist's card (`downloads_entry`): the covers of its first albums. */
 export type AutoPlaylist = { title: string; line: string; covers: Thumb[][] };
 
+type KeptList = { id: string; title: string; author: string; thumbs: Thumb[] };
+type KeptTrack = Track & { available: boolean };
+
 export type DownloadsData = SongsData & {
   auto: AutoPlaylist | null;
   /** The Downloads playlist is open: its songs show. */
   songsOpen: boolean;
   runs: { key: string; title: string; selection: boolean; thumbs: Thumb[]; line: string; frac: number; cancelled: boolean }[];
-  kept: { id: string; title: string; author: string; thumbs: Thumb[] }[];
-  open: { id: string; title: string; checking: boolean; tracks: (Track & { available: boolean })[] } | null;
+  kept: KeptList[];
+  open: { id: string; title: string; checking: boolean; tracks: KeptTrack[] } | null;
   note: string;
   empty: string;
 };
@@ -99,18 +102,42 @@ function ListRow({ cover, title, line, onPress }: { cover: ReactNode; title: str
   );
 }
 
-/** The Downloads playlist and the kept ones, to pick from. */
-function Lists({ d }: { d: DownloadsData }) {
+/** A kept playlist, to open. */
+const KeptRow = memo(function KeptRow({ p }: { p: KeptList }) {
   const t = useTheme();
-  const radius = t.tokens.radius.thumb;
+  return <ListRow cover={<Cover thumbs={p.thumbs} side={56} radius={t.tokens.radius.thumb} />} title={p.title} line={p.author} onPress={() => act({ type: 'OpenKept', id: p.id })} />;
+});
+const keptKey = (p: KeptList) => p.id;
+const keptRow = ({ item }: { item: KeptList }) => <KeptRow p={item} />;
+
+/** The Downloads playlist and the kept ones, to pick from, then what's downloading. */
+function Lists({ d, head }: { d: DownloadsData; head: ReactNode }) {
+  const t = useTheme();
   return (
-    <View style={{ marginBottom: 12 }}>
-      {d.auto ? <ListRow cover={<Mosaic covers={d.auto.covers} side={56} radius={radius} />} title={d.auto.title} line={d.auto.line} onPress={() => act({ type: 'OpenKept', id: DOWNLOADS })} /> : null}
-      {d.kept.length ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 16, marginBottom: 4 }]}>{tr('nav-kept-playlists')}</Text> : null}
-      {d.kept.map((p) => (
-        <ListRow key={p.id} cover={<Cover thumbs={p.thumbs} side={56} radius={radius} />} title={p.title} line={p.author} onPress={() => act({ type: 'OpenKept', id: p.id })} />
-      ))}
-    </View>
+    <FlatList
+      data={d.kept}
+      keyExtractor={keptKey}
+      renderItem={keptRow}
+      initialNumToRender={12}
+      windowSize={11}
+      contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}
+      ListHeaderComponent={
+        <>
+          {head}
+          {d.auto ? <ListRow cover={<Mosaic covers={d.auto.covers} side={56} radius={t.tokens.radius.thumb} />} title={d.auto.title} line={d.auto.line} onPress={() => act({ type: 'OpenKept', id: DOWNLOADS })} /> : null}
+          {d.kept.length ? <Text style={[t.font('regular', 14), { color: t.color.textDim, marginTop: 16, marginBottom: 4 }]}>{tr('nav-kept-playlists')}</Text> : null}
+        </>
+      }
+      ListFooterComponent={
+        <>
+          <View style={{ height: 12 }} />
+          {d.runs.map((r) => (
+            <Run key={r.key} r={r} />
+          ))}
+          <Note text={d.note} top={4} />
+        </>
+      }
+    />
   );
 }
 
@@ -129,28 +156,46 @@ function OpenHead({ title }: { title: string }) {
   );
 }
 
+const playKept = (index: number) => act({ type: 'PlayKept', index });
+const nothing = () => {};
+
+/** A kept playlist's song; one whose file is gone is faded, says so and can't be tapped. */
+function KeptSong({ s, at }: { s: KeptTrack; at: number }) {
+  // Made once, for the row to stay as it is while the song does.
+  const gone = useMemo(() => (s.available ? null : { ...s, playsText: tr('nav-offline-track-missing') }), [s]);
+  if (!gone) return <SongRow track={s} at={at} onPress={playKept} />;
+  return (
+    <View style={{ opacity: 0.45 }} pointerEvents="none">
+      <SongRow track={gone} onPress={nothing} />
+    </View>
+  );
+}
+const songKey = (s: KeptTrack, i: number) => `${s.id}-${i}`;
+const songRow = ({ item, index }: { item: KeptTrack; index: number }) => <KeptSong s={item} at={index} />;
+
 /** A kept playlist open: its Play and its songs, those whose file is gone faded. */
 function OpenKept({ d, head }: { d: DownloadsData; head: ReactNode }) {
   const o = d.open!;
   const can = !o.checking && o.tracks.some((s) => s.available);
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}>
-      {head}
-      <OpenHead title={o.title} />
-      <View style={{ flexDirection: 'row', marginBottom: 12 }}>
-        <Pill label={tr(o.checking ? 'ui-loading' : 'ui-play')} glyph={I.PLAY} primary disabled={!can} onPress={() => act({ type: 'PlayKept', index: null })} />
-      </View>
-      {o.tracks.length ? null : <Note text={tr('nav-empty')} top={0} />}
-      {o.tracks.map((s, i) =>
-        s.available ? (
-          <SongRow key={`${s.id}-${i}`} track={s} onPress={() => act({ type: 'PlayKept', index: i })} />
-        ) : (
-          <View key={`${s.id}-${i}`} style={{ opacity: 0.45 }} pointerEvents="none">
-            <SongRow track={{ ...s, playsText: tr('nav-offline-track-missing') }} onPress={() => {}} />
+    <FlatList
+      data={o.tracks}
+      keyExtractor={songKey}
+      renderItem={songRow}
+      initialNumToRender={14}
+      windowSize={11}
+      contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}
+      ListHeaderComponent={
+        <>
+          {head}
+          <OpenHead title={o.title} />
+          <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+            <Pill label={tr(o.checking ? 'ui-loading' : 'ui-play')} glyph={I.PLAY} primary disabled={!can} onPress={() => act({ type: 'PlayKept', index: null })} />
           </View>
-        ),
-      )}
-    </ScrollView>
+          {o.tracks.length ? null : <Note text={tr('nav-empty')} top={0} />}
+        </>
+      }
+    />
   );
 }
 
@@ -221,14 +266,5 @@ export function Downloads({ d, head }: { d: DownloadsData; head: ReactNode }) {
   if (d.open) return <OpenKept d={d} head={head} />;
   if (d.songsOpen) return <AllSongs d={d} head={head} />;
   if (!d.auto && !d.runs.length && !d.kept.length) return <Empty d={d} head={head} />;
-  return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: GUTTER, paddingBottom: 40 }}>
-      {head}
-      <Lists d={d} />
-      {d.runs.map((r) => (
-        <Run key={r.key} r={r} />
-      ))}
-      <Note text={d.note} top={4} />
-    </ScrollView>
-  );
+  return <Lists d={d} head={head} />;
 }

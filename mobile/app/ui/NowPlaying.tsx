@@ -7,15 +7,15 @@
 // the comments come up from below as a panel while the artwork grows to the screen's
 // width behind the title; a swipe down takes the panel back down, then closes Now playing.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core.
-import { memo, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, BackHandler, Easing, FlatList, PixelRatio, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, Animated, BackHandler, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { act, go, menuOf, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayingFrom, usePosition, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
+import { act, go, menuOf, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayerOf, usePlayingFrom, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
 import { colorOf, css, ForceDark, lerpColor, useTheme, withAlpha } from '../theme';
 import { Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
-import { useHeldSeek } from './Bar';
+import { useHeldSeek, useLinePosition } from './Bar';
 import { CommentsPanel } from './Comments';
 import { Fullbleed } from './Fullbleed';
 import { IconButton } from './controls';
@@ -25,7 +25,7 @@ import { LyricsOptionsButton } from './Lyrics';
 import { openItems, openMenu } from './Menu';
 import { openPlayOn } from './PlayOn';
 import { RelatedPanel } from './Related';
-import { Carried, DropLine, Grip, lineAt, useRowDrag } from './rowDrag';
+import { Carried, dragWindow, DropLine, Grip, lineAt, useRowDrag, type GripCalls } from './rowDrag';
 import { Equalizer, PickMark } from './SongRow';
 import { ROOMY, SeekLine } from './SeekLine';
 import { SkeletonRows } from './skeleton';
@@ -191,6 +191,9 @@ function SongVideoSwitch({ picked }: { picked: boolean }) {
   );
 }
 
+const pick = (tab: NpTab) => shell({ type: 'PickNpTab', tab });
+const close = () => shell({ type: 'OpenNowPlaying', open: false });
+
 /** What the song's actions row shows of its menu, in this order (the rest is under ⋮),
  * and the icon each has there. */
 const ACTIONS: [string, string][] = [
@@ -266,7 +269,7 @@ function Thumbs({ track }: { track: Track }) {
 /** The song's actions under its title, as YouTube Music's row of them: its rating, the
  * panels (lyrics, comments, related) and what its menu would do, a tap away. They
  * scroll sideways. */
-function Actions({ track, lyrics, comments, pick, onScroll }: { track: Track; lyrics: boolean; comments: boolean; pick(tab: NpTab): void; onScroll(): void }) {
+const Actions = memo(function Actions({ track, lyrics, comments, onScroll }: { track: Track; lyrics: boolean; comments: boolean; onScroll(): void }) {
   const items = useMenu({ track }, track.id);
   const byType = new Map<string, MenuItem & { act: { type?: string } }>();
   for (const it of items) if (!it.divider) byType.set((it.act as { type?: string }).type ?? '', it as MenuItem & { act: { type?: string } });
@@ -283,11 +286,11 @@ function Actions({ track, lyrics, comments, pick, onScroll }: { track: Track; ly
       <ActionPill glyph={M.QUEUE_MUSIC} label={tr('player-related')} onPress={() => pick('Related')} />
     </ScrollView>
   );
-}
+});
 
 /** A button of the transport's: a Material icon in a 56-point square; `dot`: the
  * accent's dot under one that's on. */
-function Transport({ glyph, size, label, dot, onPress }: { glyph: string; size: number; label: string; dot?: boolean; onPress(): void }) {
+const Transport = memo(function Transport({ glyph, size, label, dot, onPress }: { glyph: string; size: number; label: string; dot?: boolean; onPress(): void }) {
   const t = useTheme();
   return (
     <Pressable
@@ -301,15 +304,24 @@ function Transport({ glyph, size, label, dot, onPress }: { glyph: string; size: 
       {dot ? <View style={{ position: 'absolute', bottom: 6, width: 4, height: 4, borderRadius: 2, backgroundColor: t.color.accent }} /> : null}
     </Pressable>
   );
-}
+});
 
-/** The seek line with the time each side under it, and the transport: shuffle, previous,
- * play, next, repeat, across the sheet. */
-function Controls({ onTake }: { onTake(): void }) {
+const toggleLeft = () => shell({ type: 'ToggleTimeLeft' });
+const toggleShuffle = () => player({ type: 'ToggleShuffle' });
+const previous = () => player({ type: 'Prev' });
+const toggle = () => player({ type: 'Toggle' });
+const next = () => player({ type: 'Next' });
+const repeatNext = () => player({ type: 'Repeat' });
+
+/** The seek line with the time each side under it. On its own: it's drawn several times a
+ * second as the song goes, and the transport under it isn't. */
+function Seek({ onTake }: { onTake(): void }) {
   const t = useTheme();
   const state = usePlayer();
-  const frame = useShell();
-  const p = usePosition(!!state?.playing || frame.npOpen, useWindowDimensions().width * PixelRatio.get());
+  const { timeLeft } = useShell();
+  const guest = !!state?.jam?.guest;
+  // Still while paused, but for a jam's guest: the host can move the song then, untold.
+  const p = useLinePosition(!!state?.playing || guest);
   const [shownPos, hold] = useHeldSeek(p.pos);
   const chrome = t.tokens.preset.chrome ?? {};
   const seek = (secs: number) => {
@@ -317,7 +329,6 @@ function Controls({ onTake }: { onTake(): void }) {
     player({ type: 'Seek', ms: Math.round(secs * 1000) });
   };
   const timeStyle = [t.font(chrome.time_weight ?? 'regular', 12), { color: t.color.textDim, opacity: chrome.time_alpha ?? 1 }];
-  const toggleLeft = () => shell({ type: 'ToggleTimeLeft' });
   // Not for a jam's guest: what plays is the host's.
   const holdAt = (secs: number, x: number, y: number) => {
     const rows = menuOf({ player: 'loop', secs });
@@ -326,38 +337,57 @@ function Controls({ onTake }: { onTake(): void }) {
   return (
     <View>
       {/* Held, it offers an A-B loop from or to there (`ab_loop::loop_menu`). */}
-      <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} loop={state?.abLoop} onHold={state?.jam?.guest ? undefined : holdAt} />
+      <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} loop={state?.abLoop} onHold={guest ? undefined : holdAt} />
       <View style={{ height: TIMES_H, marginTop: -4, flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={timeStyle} onPress={toggleLeft}>
           {fmtTime(shownPos)}
         </Text>
         <Text style={timeStyle} onPress={toggleLeft}>
-          {fmtEnd(shownPos, p.total, frame.timeLeft)}
+          {fmtEnd(shownPos, p.total, timeLeft)}
         </Text>
-      </View>
-      {/* As YouTube Music places them: shuffle and repeat at the edges, previous and next
-          nearer the play disc than to them. */}
-      <View style={{ height: TRANSPORT_H, marginHorizontal: 4 - PADX, flexDirection: 'row', alignItems: 'center' }}>
-        <Transport glyph={M.SHUFFLE} size={30} label={tr('ui-shuffle')} dot={!!state?.shuffled} onPress={() => player({ type: 'ToggleShuffle' })} />
-        <View style={{ flex: 26 }} />
-        <Transport glyph={M.PREVIOUS} size={48} label={tr('ui-previous')} onPress={() => player({ type: 'Prev' })} />
-        <View style={{ flex: 38 }} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={tr(state?.playing ? 'ui-pause' : 'ui-play')}
-          onPress={() => player({ type: 'Toggle' })}
-          style={({ pressed }) => ({ width: TRANSPORT_H, height: TRANSPORT_H, borderRadius: TRANSPORT_H / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff', transform: [{ scale: pressed ? 0.94 : 1 }] })}
-        >
-          {state?.buffering ? <ActivityIndicator size={30} color="#0f0f0f" /> : <MIcon glyph={state?.playing ? M.PAUSE : M.PLAY} size={state?.playing ? 44 : 52} color="#0f0f0f" filled />}
-        </Pressable>
-        <View style={{ flex: 38 }} />
-        <Transport glyph={M.NEXT} size={48} label={tr('ui-next')} onPress={() => player({ type: 'Next' })} />
-        <View style={{ flex: 26 }} />
-        <Transport glyph={state?.repeat === 'one' ? M.REPEAT_ONE : M.REPEAT} size={28} label={tr('ui-repeat')} dot={!!state && state.repeat !== 'off'} onPress={() => player({ type: 'Repeat' })} />
       </View>
     </View>
   );
 }
+
+/** The transport: shuffle, previous, play, next, repeat, across the sheet. As YouTube Music
+ * places them: shuffle and repeat at the edges, previous and next nearer the play disc
+ * than to them. */
+function TransportRow() {
+  const shuffled = usePlayerOf((p) => !!p?.shuffled);
+  const playing = usePlayerOf((p) => !!p?.playing);
+  const buffering = usePlayerOf((p) => !!p?.buffering);
+  const repeat = usePlayerOf((p) => p?.repeat ?? 'off');
+  return (
+    <View style={{ height: TRANSPORT_H, marginHorizontal: 4 - PADX, flexDirection: 'row', alignItems: 'center' }}>
+      <Transport glyph={M.SHUFFLE} size={30} label={tr('ui-shuffle')} dot={shuffled} onPress={toggleShuffle} />
+      <View style={{ flex: 26 }} />
+      <Transport glyph={M.PREVIOUS} size={48} label={tr('ui-previous')} onPress={previous} />
+      <View style={{ flex: 38 }} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')}
+        onPress={toggle}
+        style={({ pressed }) => ({ width: TRANSPORT_H, height: TRANSPORT_H, borderRadius: TRANSPORT_H / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: '#ffffff', transform: [{ scale: pressed ? 0.94 : 1 }] })}
+      >
+        {buffering ? <ActivityIndicator size={30} color="#0f0f0f" /> : <MIcon glyph={playing ? M.PAUSE : M.PLAY} size={playing ? 44 : 52} color="#0f0f0f" filled />}
+      </Pressable>
+      <View style={{ flex: 38 }} />
+      <Transport glyph={M.NEXT} size={48} label={tr('ui-next')} onPress={next} />
+      <View style={{ flex: 26 }} />
+      <Transport glyph={repeat === 'one' ? M.REPEAT_ONE : M.REPEAT} size={28} label={tr('ui-repeat')} dot={repeat !== 'off'} onPress={repeatNext} />
+    </View>
+  );
+}
+
+const Controls = memo(function Controls({ onTake }: { onTake(): void }) {
+  return (
+    <View>
+      <Seek onTake={onTake} />
+      <TransportRow />
+    </View>
+  );
+});
 
 const Row = memo(function Row({
   track,
@@ -375,8 +405,8 @@ const Row = memo(function Row({
   current: boolean;
   playing: boolean;
   added?: string | null;
-  /** Its grip, to drag it to another place in the queue (not the song playing). */
-  grip?: ReactNode;
+  /** The queue's drag, where its rows can be moved: each has a grip, but the song playing. */
+  grip?: GripCalls;
   lifted?: boolean;
   line?: 'top' | 'bottom' | null;
   /** Picking songs out of the queue: whether this one is (undefined: not picking). */
@@ -421,14 +451,21 @@ const Row = memo(function Row({
           {[added, artists, track.duration ? fmtTime(track.duration) : null].filter(Boolean).join(' • ')}
         </Text>
       </View>
-      {grip}
+      {!grip ? null : current ? <View style={{ width: 56 }} /> : <Grip drag={grip} row={index} height={QUEUE_ROW} wide />}
     </Pressable>
     {line ? <DropLine edge={line} /> : null}
     </View>
   );
 });
 
-function UpNext({ onScroll }: { onScroll(): void }) {
+const NO_QUEUE: Track[] = [];
+const queueKey = (track: Track, i: number) => `${i}:${track.id}`;
+const queueLayout = (_: unknown, i: number) => ({ length: QUEUE_ROW, offset: QUEUE_ROW * i, index: i });
+/** How many screens of the queue are kept drawn, the one on show in the middle: the rows of
+ * a long queue, each with its cover, are most of what Now playing draws. */
+const QUEUE_WINDOW = 7;
+
+const UpNext = memo(function UpNext({ onScroll }: { onScroll(): void }) {
   const t = useTheme();
   const state = usePlayer();
   const account = useAccount();
@@ -437,7 +474,7 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   const index = state?.index ?? null;
   // Its songs dragged into another order by their grips, those played too, as in YouTube
   // Music's queue; not in someone else's jam (`queue_list`, `movable`).
-  const queue = state?.queue ?? [];
+  const queue = state?.queue ?? NO_QUEUE;
   const drag = useRowDrag(
     { list, box },
     queue.length,
@@ -451,7 +488,26 @@ function UpNext({ onScroll }: { onScroll(): void }) {
   const picks = state?.picks ?? null;
   const picked = useMemo(() => (picks ? new Set(picks.rows) : null), [picks]);
   const movable = !state?.jam?.guest && !picks;
-  const extra = useMemo(() => [drag.at, picks], [drag.at, picks]);
+  const { at, grip } = drag;
+  const added = state?.added;
+  const playing = !!state?.playing;
+  const row = useCallback(
+    ({ item, index: i }: { item: Track; index: number }) => (
+      <Row
+        track={item}
+        index={i}
+        current={i === index}
+        // Only the song playing shows it: the others aren't drawn again as it pauses.
+        playing={i === index && playing}
+        added={added?.[i]}
+        grip={movable ? grip : undefined}
+        lifted={at?.from === i}
+        line={lineAt(at, i, queue.length)}
+        picked={picked ? picked.has(i) : undefined}
+      />
+    ),
+    [index, playing, added, movable, grip, at, queue.length, picked],
+  );
   const { width } = useWindowDimensions();
   // Scrolled by hand to its end, more songs like its last one are asked for (`Player::more`);
   // not when it gets there by itself, following the song playing.
@@ -486,10 +542,10 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       <FlatList
       ref={list}
       data={state.queue}
-      extraData={extra}
-      keyExtractor={(tr, i) => `${i}:${tr.id}`}
-      getItemLayout={(_, i) => ({ length: QUEUE_ROW, offset: QUEUE_ROW * i, index: i })}
+      keyExtractor={queueKey}
+      getItemLayout={queueLayout}
       initialScrollIndex={index ?? 0}
+      windowSize={dragWindow(at, QUEUE_WINDOW)}
       onScrollBeginDrag={() => {
         dragged.current = true;
         onScroll();
@@ -507,26 +563,14 @@ function UpNext({ onScroll }: { onScroll(): void }) {
       ListFooterComponent={state.moreComing ? <SkeletonRows n={2} width={width} /> : undefined}
       // Room under the last song for the pick bar, so it scrolls clear of the bar.
       contentContainerStyle={picks ? { paddingBottom: 72 } : undefined}
-      renderItem={({ item, index: i }) => (
-        <Row
-          track={item}
-          index={i}
-          current={i === index}
-          playing={state.playing}
-          added={state.added?.[i]}
-          grip={movable && i !== index ? <Grip drag={drag} row={i} height={QUEUE_ROW} wide /> : movable ? <View style={{ width: 56 }} /> : undefined}
-          lifted={drag.at?.from === i}
-          line={lineAt(drag.at, i, state.queue.length)}
-          picked={picked ? picked.has(i) : undefined}
-        />
-      )}
+      renderItem={row}
       />
       <Carried drag={drag} track={drag.at ? state.queue[drag.at.from] : undefined} height={QUEUE_ROW} />
       {picks ? <PickBar picks={picks} all={picks.rows.length === state.queue.length} /> : null}
       </View>
     </View>
   );
-}
+});
 
 /** While picking songs out of the queue: what to do with the picks, afloat over the foot
  * of the list as a list's selection bar is (`shell::pick_bar`). Back ends the picking. */
@@ -644,7 +688,7 @@ function JamOrder({ order }: { order: 'added' | 'listener' }) {
 
 /** The lyrics (`nowplaying::lyrics_panel`), drawn and scrolled by the core with the
  * desktop's karaoke renderer; a long press on a line pops its menu up where it was. */
-function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
+const LyricsPanel = memo(function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
   const at = useRef({ x: 0, y: 0 });
   useEffect(() => onLyricMenu((items) => openItems(items, at.current.x, at.current.y)), []);
   return (
@@ -663,7 +707,7 @@ function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
       <LyricsOptionsButton />
     </View>
   );
-}
+});
 
 /** A round button over a corner of the video (`corner_button`). */
 function CornerButton({ glyph, label, style, onPress }: { glyph: string; label: string; style: { top?: number; bottom?: number; right: number }; onPress(): void }) {
@@ -778,8 +822,6 @@ function Sheet() {
     };
   }, [glide, pl]);
 
-  const pick = (chip: NpTab) => shell({ type: 'PickNpTab', tab: chip });
-  const close = () => shell({ type: 'OpenNowPlaying', open: false });
   // A swipe up brings the queue up; one down takes the panel down, then Now playing.
   const swipe = useSwipe((up) => {
     if (up) {
@@ -882,7 +924,7 @@ function Sheet() {
       </Animated.View>
 
       <Animated.View pointerEvents={want ? 'none' : 'auto'} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: ACTIONS_H, opacity: g.leaving, transform: [{ translateY: g.actionsY }] }}>
-        <Actions track={track} lyrics={!videoMode && !noLyrics} comments={!!frame.showComments} pick={pick} onScroll={swipe.take} />
+        <Actions track={track} lyrics={!videoMode && !noLyrics} comments={!!frame.showComments} onScroll={swipe.take} />
       </Animated.View>
 
       <Animated.View style={{ position: 'absolute', left: PADX, right: PADX, top: 0, transform: [{ translateY: g.controlsY }] }}>
@@ -937,19 +979,19 @@ function usePlayingFromName(): string | null {
  * it as YouTube Music does: the cover's colour, dark, down the whole sheet. */
 function Tint() {
   const t = useTheme();
-  const accent = usePlayer()?.cover?.accent;
+  const accent = usePlayerOf((p) => p?.cover?.accent);
   const mode = t.tokens.preset.background?.mode;
   if (mode !== 'accent_gradient' && mode !== 'solid') return null;
   return <LinearGradient pointerEvents="none" colors={tintOf(accent)} style={{ position: 'absolute', inset: 0 }} />;
 }
 
 /** The sheet, `t` (eased) of the way up. It takes touches once it's all the way up. */
-export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<number>; open: boolean }) {
+export const NowPlaying = memo(function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<number>; open: boolean }) {
   const { height } = useWindowDimensions();
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(open);
   // A theme's cover filling the screen goes between the core's background and its scrim.
-  const fullbleed = usePlayer()?.fullbleed != null;
+  const fullbleed = usePlayerOf((p) => p?.fullbleed != null);
 
   // Opening shows it at once; it hides once it's all the way down.
   if (open && !shown) setShown(true);
@@ -983,4 +1025,4 @@ export function NowPlaying({ t: up, open }: { t: Animated.AnimatedInterpolation<
       ) : null}
     </Animated.View>
   );
-}
+});

@@ -26,7 +26,8 @@ export function Fullbleed() {
     }
     k.setValue(0);
     const a = Animated.timing(k, { toValue: 1, delay: delay * 1000, duration: Math.max(0.05, secs) * 1000, easing: Easing.inOut(Easing.cubic), useNativeDriver: true });
-    a.start();
+    // Covered by now: it isn't kept in memory the whole song.
+    a.start(({ finished }) => finished && setShown((s) => (s && s.old === old ? { ...s, old: null } : s)));
     return () => a.stop();
   }, [k, old, delay, secs]);
 
@@ -34,7 +35,7 @@ export function Fullbleed() {
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {shown.old ? <Fill thumbs={shown.old} w={width} h={height} /> : null}
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: shown.old ? k : 1 }]}>
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: k }]}>
         <Fill thumbs={shown.thumbs} w={width} h={height} />
       </Animated.View>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: 1 - fb.light }]} />

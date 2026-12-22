@@ -2,6 +2,7 @@
 // full Recap (the year's minutes, its cards) for its own app, so the page has two parts:
 // what this app has counted itself this year (mobile/rust/src/listening.rs), and what
 // YouTube Music does give, its Recap playlists and what's been on repeat (`ytm::recap`).
+import { useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { act, tr, useContent, type Card, type Track } from '../core';
 import { useTheme } from '../theme';
@@ -96,6 +97,8 @@ function ArtistRow({ place, name, id, detail }: { place: number; name: string; i
 /** What this app has counted this year, or how it starts counting. */
 function Counted({ own }: { own: Own | null }) {
   const t = useTheme();
+  const songs = own?.songs;
+  const play = useCallback((index: number) => songs && act({ type: 'Play', tracks: songs, index }), [songs]);
   if (!own) return <Note text={tr('recap-nothing-yet')} top={16} />;
   return (
     <>
@@ -104,7 +107,7 @@ function Counted({ own }: { own: Own | null }) {
         <>
           <ShelfHeader title={tr('recap-top-songs')} />
           {own.songs.map((track, i) => (
-            <SongRow key={track.id} track={track} onPress={() => act({ type: 'Play', tracks: own.songs, index: i })} />
+            <SongRow key={track.id} track={track} at={i} onPress={play} />
           ))}
         </>
       ) : null}

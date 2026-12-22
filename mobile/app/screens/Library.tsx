@@ -3,11 +3,11 @@
 // Signed in: Liked songs and Songs are lists like a playlist, History and Uploads their
 // songs, the rest the account's cards. Downloads lists what's on the phone (Downloads.tsx).
 // Uploading is still to come (a phone picks files where the desktop drops them).
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { getDocumentAsync } from 'expo-document-picker';
 import { act, go, shell, tr, useContent, type Card as CardData, type LibTab, type Page } from '../core';
-import { Arrive, ArriveGroup } from '../ui/arrive';
+import { Arrive, ArriveGroup, LaterList, ScrollPart } from '../ui/arrive';
 import { Card } from '../ui/Card';
 import { Chip, Pill, TOUCH_DELAY } from '../ui/controls';
 import { Cover } from '../ui/Cover';
@@ -131,67 +131,112 @@ function Head({ tab }: { tab: LibTab }) {
   );
 }
 
+/** The gap between two cards of the grid, how tall a card's text is under its picture (a
+ * line of title, and room for two of what it is), and how many lines of cards, or rows of
+ * the list, are drawn together: about a screenful. */
+const GRID_GAP = 16;
+const GRID_TEXT = 4 + 20 + 2 + 38;
+const GRID_LINES = 3;
+const LIST_ROW = 72;
+const LIST_ROWS = 12;
+
 /** The cards, side by side as many to a line as fit, 16 apart as YouTube Music's grid
- * (two of 192 on a phone). */
+ * (two of 192 on a phone). A library's hundreds are drawn as they come near showing. */
 export function Grid({ cards, lead }: { cards: CardData[]; lead?(width: number): ReactNode }) {
   const { width } = useWindowDimensions();
   const card = useCardWidth();
   const room = width - 2 * GUTTER;
-  const cols = Math.max(2, Math.floor((room + 16) / (card + 16)));
-  const w = Math.floor((room - 16 * (cols - 1)) / cols);
+  const cols = Math.max(2, Math.floor((room + GRID_GAP) / (card + GRID_GAP)));
+  const w = Math.floor((room - GRID_GAP * (cols - 1)) / cols);
+  // The lead takes the first card's place.
+  const led = lead ? 1 : 0;
+  const count = cards.length + led;
+  // Under a block, the gap to the next one's first line.
+  const under = (to: number) => (to < count ? GRID_GAP : 0);
   return (
-    <ArriveGroup style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 16 }}>
-      {lead ? lead(w) : null}
-      {cards.map((c, k) => (
-        <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={16}>
-          <Card card={c} width={w} even />
-        </Arrive>
-      ))}
-    </ArriveGroup>
+    <LaterList
+      count={count}
+      per={GRID_LINES * cols}
+      height={(from, to) => {
+        const lines = Math.ceil((to - from) / cols);
+        return lines * (w + GRID_TEXT) + (lines - 1) * GRID_GAP + under(to);
+      }}
+      block={(from, to) => (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: GRID_GAP, rowGap: GRID_GAP, paddingBottom: under(to) }}>
+          {lead && from === 0 ? lead(w) : null}
+          {cards.slice(Math.max(0, from - led), to - led).map((c, n) => {
+            const k = Math.max(0, from - led) + n;
+            return (
+              <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={16}>
+                <Card card={c} width={w} even />
+              </Arrive>
+            );
+          })}
+        </View>
+      )}
+    />
   );
 }
 
-/** The cards as YouTube Music lists them: rows 72 apart, a 56-point cover (round for an
- * artist), the name and what it is, ⋮ at the edge. */
-function Rows({ cards, lead }: { cards: CardData[]; lead?: ReactNode }) {
+/** A card as YouTube Music lists it: 72 tall, a 56-point cover (round for an artist), the
+ * name and what it is, ⋮ at the edge. */
+const CardRow = memo(function CardRow({ c }: { c: CardData }) {
   const t = useTheme();
   return (
-    <ArriveGroup>
-      {lead}
-      {cards.map((c, k) => (
-        <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={10}>
-          <Pressable
-            accessibilityLabel={c.title}
-            onPress={() => act({ type: 'Open', target: c.target })}
-            onLongPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
-            delayLongPress={400}
-            unstable_pressDelay={TOUCH_DELAY}
-            android_ripple={{ color: t.glass(0.1) }}
-            style={{ height: 72, flexDirection: 'row', alignItems: 'center' }}
-          >
-            <Cover thumbs={c.thumbs} side={56} radius={c.round ? 28 : t.tokens.radius.thumb} />
-            <View style={{ flex: 1, marginLeft: 16 }}>
-              <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
-                {c.title}
-              </Text>
-              {c.subtitle ? (
-                <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
-                  {c.subtitle}
-                </Text>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={tr('ui-more-options')}
-              onPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
-              style={({ pressed }) => ({ width: 50, height: 40, marginRight: -GUTTER, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
-            >
-              <MIcon glyph={M.MORE_VERT} size={24} filled />
-            </Pressable>
-          </Pressable>
-        </Arrive>
-      ))}
-    </ArriveGroup>
+    <Pressable
+      accessibilityLabel={c.title}
+      onPress={() => act({ type: 'Open', target: c.target })}
+      onLongPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      delayLongPress={400}
+      unstable_pressDelay={TOUCH_DELAY}
+      android_ripple={{ color: t.glass(0.1) }}
+      style={{ height: LIST_ROW, flexDirection: 'row', alignItems: 'center' }}
+    >
+      <Cover thumbs={c.thumbs} side={56} radius={c.round ? 28 : t.tokens.radius.thumb} />
+      <View style={{ flex: 1, marginLeft: 16 }}>
+        <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.text }]}>
+          {c.title}
+        </Text>
+        {c.subtitle ? (
+          <Text numberOfLines={1} style={[t.font('regular', 14), { color: t.color.textDim }]}>
+            {c.subtitle}
+          </Text>
+        ) : null}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={tr('ui-more-options')}
+        onPress={(e) => openMenu({ card: c }, e.nativeEvent.pageX, e.nativeEvent.pageY)}
+        style={({ pressed }) => ({ width: 50, height: 40, marginRight: -GUTTER, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+      >
+        <MIcon glyph={M.MORE_VERT} size={24} filled />
+      </Pressable>
+    </Pressable>
+  );
+});
+
+/** The cards as rows, `lead` (a row as tall as theirs) before them. */
+function Rows({ cards, lead }: { cards: CardData[]; lead?: ReactNode }) {
+  const led = lead ? 1 : 0;
+  return (
+    <LaterList
+      count={cards.length + led}
+      per={LIST_ROWS}
+      height={(from, to) => (to - from) * LIST_ROW}
+      block={(from, to) => (
+        <>
+          {from === 0 ? lead : null}
+          {cards.slice(Math.max(0, from - led), to - led).map((c, n) => {
+            const k = Math.max(0, from - led) + n;
+            return (
+              <Arrive key={`${k}-${JSON.stringify(c.target)}`} seq={k} rise={10}>
+                <CardRow c={c} />
+              </Arrive>
+            );
+          })}
+        </>
+      )}
+    />
   );
 }
 
@@ -201,7 +246,7 @@ function Hidden({ hidden, grid }: { hidden: NonNullable<CardsData['hidden']>; gr
   const t = useTheme();
   const [open, setOpen] = useState(false);
   return (
-    <View style={{ marginTop: 8 }}>
+    <ScrollPart style={{ marginTop: 8 }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={hidden.label}
@@ -215,7 +260,7 @@ function Hidden({ hidden, grid }: { hidden: NonNullable<CardsData['hidden']>; gr
         <MIcon glyph={open ? M.UP : M.DOWN} size={24} color={t.color.textDim} />
       </Pressable>
       {open ? grid ? <Grid cards={hidden.cards} /> : <Rows cards={hidden.cards} /> : null}
-    </View>
+    </ScrollPart>
   );
 }
 
