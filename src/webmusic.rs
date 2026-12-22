@@ -244,6 +244,13 @@ impl Session {
         Ok(req)
     }
 
+    /// Whether the sign-in itself was renewed since `old`: any cookie but the `SIDCC` ones,
+    /// which nearly every answer replaces, and which go on being taken for a while.
+    pub fn renewed(&self, old: &Self) -> bool {
+        let kept = |s: &Self| s.cookie.split(';').map(str::trim).filter(|kv| !kv.split('=').next().is_some_and(|k| k.ends_with("SIDCC"))).map(str::to_owned).collect::<Vec<_>>();
+        kept(self) != kept(old)
+    }
+
     /// Google keeps a signed-in session alive by replacing its cookies as it's used
     /// (`__Secure-1PSIDTS`, `SIDCC`, …), and treats a copy that never takes the new
     /// ones as stolen. The session with these `Set-Cookie` headers applied, when they
@@ -861,6 +868,9 @@ mod tests {
         assert_eq!(next.cookie, "SID=a; __Secure-1PSIDTS=new; SAPISID=k; SIDCC=c");
         assert!(next.updated(["SID=a; Domain=.youtube.com"]).is_none());
         assert!(next.same_login(&s));
+        // Only what the sign-in lives on is worth saving at once.
+        assert!(next.renewed(&s));
+        assert!(!next.updated(["SIDCC=d; Domain=.youtube.com"]).unwrap().renewed(&next));
     }
 
     #[test]

@@ -20,6 +20,8 @@ const REFRESH: Duration = Duration::from_secs(24 * 3600);
 /// How long a stale visitor ID may still be served immediately while a background task
 /// refreshes it, avoiding a multi-second cold-start stall on the first song of the day.
 const STALE_GRACE: Duration = Duration::from_secs(7 * 24 * 3600);
+/// How often the session is saved for the cookies nearly every answer replaces (`Api::keep`).
+const SAVE_EVERY_MS: u64 = 10_000;
 /// Accepts YouTube's cookie consent, so anonymous requests get content, not a consent page.
 const CONSENT: &str = "SOCS=CAISAiAD";
 
@@ -60,6 +62,8 @@ pub struct Api {
     refusals: std::sync::atomic::AtomicU64,
     /// When the session cookies were last rotated (unix ms).
     rotated_at: std::sync::atomic::AtomicU64,
+    /// When the session was last saved with its new cookies (unix ms; `keep`).
+    saved_at: std::sync::atomic::AtomicU64,
     /// YouTube's Restricted Mode, asked for in every request.
     restricted: std::sync::atomic::AtomicBool,
     /// The language and country titles and names come in (Settings › Song info).
@@ -97,6 +101,7 @@ impl Api {
             paused_until: Default::default(),
             refusals: Default::default(),
             rotated_at: Default::default(),
+            saved_at: Default::default(),
             restricted: Default::default(),
             locale: Default::default(),
         }
@@ -259,10 +264,21 @@ impl Api {
     pub fn keep<'a>(&self, used: &Session, set_cookies: impl IntoIterator<Item = &'a str>) {
         let mut slot = self.account.write().unwrap();
         // Onto the current session: another request may have updated it meanwhile.
-        let Some(new) = slot.as_ref().filter(|s| s.same_login(used)).and_then(|s| s.updated(set_cookies)) else { return };
-        // Saved before the lock goes, so saves land in the order the session changed.
-        if let Some(dir) = self.file.parent() {
-            new.save(dir);
+        let Some((new, renewed)) = slot.as_ref().filter(|s| s.same_login(used)).and_then(|s| {
+            let new = s.updated(set_cookies)?;
+            let renewed = new.renewed(s);
+            Some((new, renewed))
+        }) else {
+            return;
+        };
+        // Saved before the lock goes, so saves land in the order the session changed. The
+        // cookies every answer replaces are saved now and then: each save waits for the disk.
+        let now = crate::unix_ms();
+        if renewed || now.saturating_sub(self.saved_at.load(Relaxed)) >= SAVE_EVERY_MS {
+            self.saved_at.store(now, Relaxed);
+            if let Some(dir) = self.file.parent() {
+                new.save(dir);
+            }
         }
         *slot = Some(Arc::new(new));
     }

@@ -4578,7 +4578,7 @@ fn audio_cache_path(data_dir: &Path, video_id: &str) -> PathBuf {
 
 fn audio_cache_read(data_dir: &Path, video_id: &str) -> Option<CachedAudio> {
     let path = audio_cache_path(data_dir, video_id);
-    let raw = std::fs::read(&path).ok()?;
+    let mut raw = std::fs::read(&path).ok()?;
     if raw.len() <= AUDIO_CACHE_HEADER || &raw[..4] != AUDIO_CACHE_MAGIC {
         return None;
     }
@@ -4589,7 +4589,9 @@ fn audio_cache_read(data_dir: &Path, video_id: &str) -> Option<CachedAudio> {
     let duration_ms = u64::from_le_bytes(raw[8..16].try_into().ok()?);
     let loudness_db = has_loudness.then(|| f32::from_le_bytes(raw[16..20].try_into().ok().unwrap_or([0; 4])));
     let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-    Some(CachedAudio { data: raw[AUDIO_CACHE_HEADER..].to_vec(), duration_ms, loudness_db, opus, hq })
+    // The song in the buffer it was read into, not a second copy of it.
+    raw.drain(..AUDIO_CACHE_HEADER);
+    Some(CachedAudio { data: raw, duration_ms, loudness_db, opus, hq })
 }
 
 fn audio_cache_write(data_dir: &Path, video_id: &str, data: &[u8], duration_ms: u64, loudness_db: Option<f32>, opus: bool, hq: bool) {
@@ -4602,7 +4604,7 @@ fn audio_cache_write(data_dir: &Path, video_id: &str, data: &[u8], duration_ms: 
     }
     let path = audio_cache_path(data_dir, video_id);
     let part = path.with_extension("part");
-    let mut buf = Vec::with_capacity(AUDIO_CACHE_HEADER + data.len());
+    let mut buf = Vec::with_capacity(AUDIO_CACHE_HEADER);
     buf.extend_from_slice(AUDIO_CACHE_MAGIC);
     let flags = (u8::from(opus)) | (u8::from(hq) << 1);
     buf.push(flags);
@@ -4610,8 +4612,12 @@ fn audio_cache_write(data_dir: &Path, video_id: &str, data: &[u8], duration_ms: 
     buf.extend_from_slice(&[0, 0]);
     buf.extend_from_slice(&duration_ms.to_le_bytes());
     buf.extend_from_slice(&loudness_db.unwrap_or(0.0).to_bits().to_le_bytes());
-    buf.extend_from_slice(data);
-    if std::fs::write(&part, &buf).is_ok() && std::fs::rename(&part, &path).is_ok() {
+    let written = std::fs::File::create(&part).and_then(|mut f| {
+        use std::io::Write;
+        f.write_all(&buf)?;
+        f.write_all(data)
+    });
+    if written.is_ok() && std::fs::rename(&part, &path).is_ok() {
         static LAST_TRIM: AtomicU64 = AtomicU64::new(0);
         let now = crate::unix_secs();
         let prev = LAST_TRIM.load(Ordering::Relaxed);
