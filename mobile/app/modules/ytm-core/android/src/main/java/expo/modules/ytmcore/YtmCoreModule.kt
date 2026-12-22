@@ -19,6 +19,10 @@ object CoreNative {
   @JvmStatic
   external fun onNetworkChanged(metered: Boolean, cellular: Boolean, downKbps: Int)
 
+  /** Gives back to the phone the memory already freed that the allocator keeps at hand. */
+  @JvmStatic
+  external fun giveBack()
+
   /** Draws on `surface` (mobile/rust/src/stage.rs): a handle for the calls below, or 0. */
   @JvmStatic
   external fun stageAttach(surface: android.view.Surface, kind: Int, width: Int, height: Int, density: Float, light: Boolean): Long
@@ -145,6 +149,14 @@ class YtmCoreModule : Module() {
 
     OnDestroy {
       CoreHost.js = null
+    }
+
+    OnActivityEntersBackground {
+      CoreHost.away(true)
+    }
+
+    OnActivityEntersForeground {
+      CoreHost.away(false)
     }
 
     Function("start") { language: String ->
