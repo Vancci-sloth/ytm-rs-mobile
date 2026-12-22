@@ -30,7 +30,9 @@ mod export;
 mod link;
 pub(crate) mod player_menu;
 mod playlists;
+mod previews;
 mod queue;
+mod ratings;
 mod related;
 mod select;
 mod suggest;
@@ -283,7 +285,7 @@ pub(crate) struct Content {
     queue_pending: Vec<(Target, bool)>,
     /// The first songs of the playlists Home shows as panels (`ShelfLook::Panels`), the
     /// ones still to ask for, and how many are on their way.
-    previews: HashMap<String, Vec<Track>>,
+    previews: previews::Previews,
     previews_wanted: VecDeque<String>,
     previews_asked: HashSet<String>,
     previews_out: usize,
@@ -296,6 +298,7 @@ pub(crate) struct Content {
     /// Song ratings for the rows on show and the song playing (`App::ratings`), and the
     /// rows' songs the app last said were on show.
     song_ratings: crate::song_ratings::Ratings,
+    ratings_kept: ratings::Kept,
     rows_shown: Vec<String>,
     /// When the ratings may next ask for one: the event loop looks then.
     ratings_wake: Option<Instant>,
@@ -528,7 +531,7 @@ impl Content {
             find: ListFind::default(),
             play_pending: None,
             play_pending_from: None,
-            previews: HashMap::new(),
+            previews: previews::Previews::new(),
             previews_wanted: VecDeque::new(),
             previews_asked: HashSet::new(),
             previews_out: 0,
@@ -538,10 +541,12 @@ impl Content {
             channels_asked: None,
             switching_to: None,
             song_ratings: Default::default(),
+            ratings_kept: ratings::Kept::new(),
             rows_shown: Vec::new(),
             ratings_wake: None,
         };
-        // Its panels' first songs aren't kept: asked for again.
+        content.ratings_kept.recall(content.backend.playlist_cache_scope(), &mut content.song_ratings);
+        content.previews.recall(content.backend.playlist_cache_scope());
         content.want_previews();
         content
     }
@@ -1016,6 +1021,7 @@ impl Content {
             self.dialog = None;
         }
         self.song_ratings.reset();
+        self.ratings_kept.recall(self.backend.playlist_cache_scope(), &mut self.song_ratings);
         self.channels = None;
         self.channels_asked = None;
         crate::ui::saved::reset(v);
@@ -1052,7 +1058,7 @@ impl Content {
         play.set_source(None);
         self.play_pending = None;
         self.queue_pending.clear();
-        self.previews.clear();
+        self.previews.recall(self.backend.playlist_cache_scope());
         self.previews_wanted.clear();
         self.previews_asked.clear();
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
@@ -1522,6 +1528,7 @@ impl Content {
     /// Looked after between answers (the desktop does it each frame): offline, the page is
     /// asked for again now and then; a request for more of Home that went quiet is let go.
     pub(crate) fn tick(&mut self) {
+        self.ratings_kept.tick(&self.song_ratings);
         let now = Instant::now();
         if self.load_failed && self.offline {
             let next = *self.online_check.get_or_insert(now + self.online_wait);
@@ -1558,6 +1565,9 @@ impl Content {
                 self.previews_out = self.previews_out.saturating_sub(1);
                 self.previews.insert(id, tracks);
                 self.ask_previews();
+                if self.previews_out == 0 {
+                    self.previews.save();
+                }
             }
             Resp::QuickPicksMore { seed, tracks } => {
                 let hl = self.hl;
@@ -1647,11 +1657,13 @@ impl Content {
             // A music video an unlike of both versions left as it was: as it was read.
             Resp::RatingRead { video_id, rating } => {
                 self.song_ratings.read_back(&video_id, rating);
+                self.ratings_kept.changed();
                 emit(Event::Player { json: json!({ "type": "Ratings" }).to_string() });
                 return;
             }
             Resp::SongRating { video_id, round, rating } => {
                 self.song_ratings.finish(video_id, round, rating, self.clock());
+                self.ratings_kept.changed();
                 // Only the ratings changed, and a page's rows ask for hundreds: the app reads
                 // those again (`ratings`), not every page it shows.
                 emit(Event::Player { json: json!({ "type": "Ratings" }).to_string() });
@@ -1712,6 +1724,7 @@ impl Content {
                 self.other_half_unliked(other);
             }
             Resp::Disliked { video_id, skip_generation, ok } => {
+                self.ratings_kept.changed();
                 let id = std::slice::from_ref(&video_id);
                 if ok {
                     self.lists.edits.confirm_likes(id, &[]);
@@ -1738,6 +1751,7 @@ impl Content {
                 }
             }
             Resp::RatingRemoved { video_id, was_disliked, ok } => {
+                self.ratings_kept.changed();
                 if ok {
                     self.song_ratings.confirm(&video_id, crate::ytm::SongRating::Indifferent);
                     if was_disliked {
@@ -1976,6 +1990,7 @@ impl Content {
             let ShelfKind::Cards(cards) = &s.kind else { continue };
             for c in cards {
                 if let Target::Playlist(id) = &c.target
+                    && self.previews.get(id).is_none()
                     && self.previews_asked.insert(id.clone())
                 {
                     self.previews_wanted.push_back(id.clone());
