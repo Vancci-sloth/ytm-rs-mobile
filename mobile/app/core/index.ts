@@ -167,6 +167,14 @@ export function share<T>(prev: unknown, next: T): T {
   return (same ? prev : next) as T;
 }
 
+/** Something the core says, as last read: at which revision of the pages, and its JSON. */
+type Reading<T> = { revision: number; json: string; view: T };
+/** Read again at `revision`: the same JSON as before, as it mostly is, isn't even parsed. */
+function reread<T>(was: Reading<T> | null | undefined, revision: number, json: string): Reading<T> {
+  if (was && was.json === json) return { ...was, revision };
+  return { revision, json, view: share(was?.view, JSON.parse(json) as T) };
+}
+
 /** One value React can watch: told only when it changes. */
 class Store<T> {
   private subs = new Set<() => void>();
@@ -270,6 +278,36 @@ export function useRatingsOf<T extends string | number | boolean | null | undefi
 const settingsChanges = new Store(0);
 const responses = new Set<(r: any) => void>();
 
+/** The pages' new revision waiting to be read (`tellRevision`), and when the next may be. */
+let revisionSoon: ReturnType<typeof setTimeout> | null = null;
+let revisionNext = 0;
+let revisionLatest = 0;
+/** The pages changed: they're read again at once, but several answers coming together (a
+ * list's pages, ratings, covers) are read as one. Reading takes as long as the page is big,
+ * so the next waits twice what this one took, for the taps and the scroll in between. */
+function tellRevision(revision: number) {
+  revisionLatest = revision;
+  if (revisionSoon) return;
+  const read = () => {
+    revisionSoon = null;
+    const start = performance.now();
+    revisions.set(revisionLatest);
+    const end = performance.now();
+    revisionNext = end + Math.min(400, (end - start) * 2);
+  };
+  const wait = revisionNext - performance.now();
+  if (wait <= 0) read();
+  else revisionSoon = setTimeout(read, wait);
+}
+/** What was just tapped shows at once, however lately the pages were read. */
+function readNow() {
+  revisionNext = 0;
+  if (!revisionSoon) return;
+  clearTimeout(revisionSoon);
+  revisionSoon = null;
+  tellRevision(revisionLatest);
+}
+
 /** Starts the core and listens to it: before anything draws (the look comes from it). */
 export function startCore() {
   YtmCore.start('');
@@ -280,6 +318,14 @@ export function startCore() {
       playerEvents.forEach((f) => f(p));
       if (p.type === 'State' || p.type === 'Settings' || p.type === 'Ratings') readRatingsSoon();
       if (p.type === 'State') {
+        // The queue comes only when it changed (`Play::with_room`): it's the one it was.
+        if (!p.queue) {
+          const was = players.get();
+          // Started again with nothing kept: the whole state asked for below is on its way.
+          if (!was) return;
+          p.queue = was.queue;
+          p.added = was.added;
+        }
         // Settings › Playback › Keep screen on, while playing.
         if (!!p.keepScreenOn !== !!players.get()?.keepScreenOn) YtmCore.keepScreenOn(!!p.keepScreenOn);
         players.set(share(players.get(), p));
@@ -305,7 +351,7 @@ export function startCore() {
       // A link the core opens (Last.fm's page to allow ytm-rs): the browser has it.
       Linking.openURL(e.url).catch(() => {});
     } else if (e.kind === 'content') {
-      revisions.set(e.revision);
+      tellRevision(e.revision);
       readRatingsSoon();
     } else if (e.kind === 'response') {
       const r = JSON.parse(e.json);
@@ -368,10 +414,26 @@ export const openSettings = (tab: string | null) => shell({ type: 'SettingsTab',
 
 /** Something tapped on a page, as the desktop's `ui::Action` (mobile/rust/src/content.rs). */
 export function act(a: object) {
-  const out = JSON.parse(YtmCore.contentAct(JSON.stringify(a)));
+  const out = byList(a) ?? JSON.parse(YtmCore.contentAct(JSON.stringify(a)));
+  readNow();
   if (out.copy) YtmCore.copy(out.copy);
   // It may have gone to a page.
   shells.set(readShell());
+}
+
+/** The songs of the lists shown (`readContent`), by the name the core keeps each list under. */
+const wholeLists = new WeakMap<object, string>();
+
+/** A whole list played or shuffled, told by its name: the core has its songs, and a long
+ * playlist's take a while to write out and read back. Null when it isn't one, or the core's
+ * isn't the same one any more. */
+function byList(a: { type?: string; tracks?: { id: string }[]; index?: number }) {
+  if (a.type !== 'Play' && a.type !== 'Shuffle') return null;
+  const list = a.tracks?.length ? wholeLists.get(a.tracks) : undefined;
+  if (list === undefined) return null;
+  const { tracks, ...rest } = a;
+  const out = JSON.parse(YtmCore.contentAct(JSON.stringify({ ...rest, list, count: tracks!.length, song: tracks![a.index ?? 0]?.id })));
+  return out.stale ? null : out;
 }
 
 const lyricMenus = new Set<(items: MenuItem[]) => void>();
@@ -521,10 +583,10 @@ export type PlayOn = {
 export const readPlayOn = (opened: boolean): PlayOn => JSON.parse(YtmCore.playOn(opened));
 
 /** The Spotify transfer's page (mobile/rust/src/transfer_view.rs), read again as the pages change. */
-let transferView: { revision: number; view: any } | null = null;
+let transferView: Reading<any> | null = null;
 function readTransfer(): any {
   const revision = revisions.get();
-  if (transferView?.revision !== revision) transferView = { revision, view: share(transferView?.view, JSON.parse(YtmCore.transfer())) };
+  if (transferView?.revision !== revision) transferView = reread(transferView, revision, YtmCore.transfer());
   return transferView.view;
 }
 export const useTransfer = () => useSyncExternalStore(revisions.subscribe, readTransfer);
@@ -537,19 +599,19 @@ export function transferAct(a: object) {
 }
 /** The card that follows the transfer above the player (`transfer::sidebar_card`), or null. */
 export type TransferCard = { title: string; status: string; frac: number; review: boolean; /** With no transfer: a synced playlist that needs a look (`synced_card`). */ synced?: boolean };
-let cardView: { revision: number; view: TransferCard | null } | null = null;
+let cardView: Reading<TransferCard | null> | null = null;
 function readCard(): TransferCard | null {
   const revision = revisions.get();
-  if (cardView?.revision !== revision) cardView = { revision, view: share(cardView?.view, JSON.parse(YtmCore.transferCard())) };
+  if (cardView?.revision !== revision) cardView = reread(cardView, revision, YtmCore.transferCard());
   return cardView.view;
 }
 export const useTransferCard = () => useSyncExternalStore(revisions.subscribe, readCard);
 /** The banner over the search page while a transfer's match is chosen there, or null. */
 export type TransferPick = { heading: string; song: string; thumbs: Thumb[]; hint: string; back: string };
-let pickView: { revision: number; view: TransferPick | null } | null = null;
+let pickView: Reading<TransferPick | null> | null = null;
 function readPick(): TransferPick | null {
   const revision = revisions.get();
-  if (pickView?.revision !== revision) pickView = { revision, view: share(pickView?.view, JSON.parse(YtmCore.transferPick())) };
+  if (pickView?.revision !== revision) pickView = reread(pickView, revision, YtmCore.transferPick());
   return pickView.view;
 }
 export const useTransferPick = () => useSyncExternalStore(revisions.subscribe, readPick);
@@ -667,7 +729,7 @@ export type PageState = {
   scope?: SearchScope | null;
 };
 export type SearchScope = 'Everywhere' | 'Library' | 'Uploads';
-export type Content<T> = { state: PageState; data: T | null; revision: number };
+export type Content<T> = { state: PageState; data: T | null };
 
 /** What `page` shows now, read again whenever the core says the pages changed. */
 export function useContent<T = any>(page: Page): Content<T> {
@@ -675,24 +737,16 @@ export function useContent<T = any>(page: Page): Content<T> {
   return useSyncExternalStore(revisions.subscribe, () => readContent(key));
 }
 
-/** `next`, or `prev` when all that differs is the pages' revision it was read at. */
-function keep<T extends { revision?: number }>(prev: T | undefined, next: T): T {
-  if (!prev) return next;
-  const at = next.revision;
-  next.revision = prev.revision;
-  const kept = share(prev, next);
-  if (kept !== prev) next.revision = at;
-  return kept;
-}
-
 /** Each page's view, read once per revision of the pages: the same one again when the
  * page isn't what changed, and what did change of it keeping the rest (`share`). */
-const views = new Map<string, { revision: number; view: Content<any> }>();
+const views = new Map<string, Reading<Content<any>>>();
 function readContent(key: string): Content<any> {
   const revision = revisions.get();
   let v = views.get(key);
   if (!v || v.revision !== revision) {
-    v = { revision, view: keep(v?.view, JSON.parse(YtmCore.content(key))) };
+    v = reread(v, revision, YtmCore.content(key));
+    const data = v.view.data;
+    if (data?.list && data.tracks) wholeLists.set(data.tracks, data.list);
     views.delete(key);
     views.set(key, v);
     // The pages shown lately, no more.
@@ -705,10 +759,10 @@ function readContent(key: string): Content<any> {
  * its name and picture. */
 export type Account = { signedIn: boolean; signingIn: boolean; name: string | null; avatar: string | null };
 
-let accountView: { revision: number; view: Account } | null = null;
+let accountView: Reading<Account> | null = null;
 function readAccount(): Account {
   const revision = revisions.get();
-  if (!accountView || accountView.revision !== revision) accountView = { revision, view: keep(accountView?.view, JSON.parse(YtmCore.account())) };
+  if (!accountView || accountView.revision !== revision) accountView = reread(accountView, revision, YtmCore.account());
   return accountView.view;
 }
 export const useAccount = () => useSyncExternalStore(revisions.subscribe, readAccount);
@@ -735,10 +789,10 @@ export type Collaborate =
 /** A credited role on Song info, and who it credits. */
 export type Credit = { role: string; names: string[] };
 
-let dialogView: { revision: number; query: string; view: Dialog } | null = null;
+let dialogView: (Reading<Dialog> & { query: string }) | null = null;
 function readDialog(query: string): Dialog {
   const revision = revisions.get();
-  if (!dialogView || dialogView.revision !== revision || dialogView.query !== query) dialogView = { revision, query, view: share(dialogView?.view, JSON.parse(YtmCore.dialog(query))) };
+  if (!dialogView || dialogView.revision !== revision || dialogView.query !== query) dialogView = { ...reread(dialogView, revision, YtmCore.dialog(query)), query };
   return dialogView.view;
 }
 /** The dialog open, its playlists the ones `query` finds. */

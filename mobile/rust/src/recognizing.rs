@@ -53,6 +53,11 @@ impl Recognizing {
         Self { recognize: Recognizer::new(), local: Mutex::default() }
     }
 
+    /// It's listening, asking or answering, or a song of ours waits for it to be over.
+    pub(crate) fn under_way(&self) -> bool {
+        self.recognize.phase().is_some() || self.local.lock().unwrap().paused.is_some()
+    }
+
     /// The headphones button: starts listening, or stops what's under way.
     pub(crate) fn toggle(&self, play: &Play, backend: &crate::backend::Backend, audio: &AudioHandle) {
         if self.recognize.busy() {

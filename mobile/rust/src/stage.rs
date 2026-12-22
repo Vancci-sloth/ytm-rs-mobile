@@ -5,13 +5,14 @@
 //! renderer, with touch), the music video on show and the cover's animated clip
 //! (`crate::video`, decoded in `play::videos`). Each surface
 //! gets a thread with its own OpenGL ES context, egui and `egui_glow` as the desktop
-//! window has them. It draws at the screen's rate while something moves (music playing,
-//! a crossfade, the lyrics, a finger) and otherwise only when what it shows changes.
+//! window has them. It draws only when what it shows changes: the lyrics at the screen's
+//! rate while they move, a video or a clip once per picture, and the backgrounds, which
+//! drift slowly, 30 times a second as the desktop does.
 
 use std::num::NonZeroU32;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
@@ -61,6 +62,22 @@ enum Kind {
 impl Kind {
     fn video(self) -> bool {
         matches!(self, Kind::Video | Kind::VideoFull)
+    }
+
+    /// Shows pictures decoded from a stream.
+    fn pictures(self) -> bool {
+        self.video() || self == Kind::CoverClip
+    }
+
+    /// Draws the cover's moving background, which needs its shader.
+    fn background(self) -> bool {
+        matches!(self, Kind::Page | Kind::NowPlaying)
+    }
+
+    /// The least time between two frames that only move the scene on. The lyrics follow a
+    /// finger and the song's words, so they get every refresh.
+    fn pace(self) -> Duration {
+        if matches!(self, Kind::Page | Kind::NowPlaying | Kind::NpOver) { DRIFT } else { Duration::ZERO }
     }
 }
 
@@ -144,6 +161,28 @@ struct Stage {
 
 /// While nothing moves, how often it looks whether what it shows changed.
 const IDLE: Duration = Duration::from_millis(100);
+/// Between a moving background's frames: a little under a 30th of a second, as the swap
+/// then waits for the next refresh.
+const DRIFT: Duration = Duration::from_millis(30);
+/// How often it looks for a video's next picture: they come 24 to 60 times a second.
+const PICTURE: Duration = Duration::from_millis(5);
+/// Between the pages' background's frames under an open Now playing, which covers it but
+/// for the moments it slides or is dragged down.
+const COVERED: Duration = Duration::from_millis(250);
+/// Out of sight this long, a video or a clip stops decoding and lets go of its pictures.
+const HIDDEN: Duration = Duration::from_secs(2);
+
+/// One surface fewer shows `kind`'s pictures: with none left they stop being decoded, and
+/// are picked up from the music's place when they show again.
+fn let_go(kind: Kind) {
+    let last = kind.video() && VIDEO_SURFACES.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1;
+    let Some(play) = crate::api::play() else { return };
+    match kind {
+        Kind::Video | Kind::VideoFull if last => play.drop_video(),
+        Kind::CoverClip => play.drop_cover_clip(),
+        _ => {}
+    }
+}
 
 /// Starts drawing on `surface` (an `android.view.Surface`), `width`×`height` pixels with
 /// `density` to a point; `kind` 0 for the pages' background, 1 for Now playing's, 2 for
@@ -397,7 +436,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     let mut wanted = shared.0.lock().unwrap().wanted;
     let gl = Gl::new(window, wanted.size)?;
     let mut painter = egui_glow::Painter::new(gl.gl.clone(), "", None, false).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let bg = Background::new(&gl.gl)?;
+    let bg = if kind.background() { Some(Background::new(&gl.gl)?) } else { None };
     let ctx = egui::Context::default();
     let mut clock = Clock::default();
     let mut lyric = LyricView::default();
@@ -405,6 +444,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     let mut art = None;
     let mut chrome = None;
     let mut moving = true;
+    // A video or clip is playing: its next picture is looked for.
+    let mut playing_pictures = false;
+    // When the last frame was started, for `Kind::pace`.
+    let mut framed = Instant::now();
     let mut size = wanted.size;
     // Frames still to draw after the window's size changed: the first one after goes
     // into the buffer of the old size (Android swaps in the new one after it), so a
@@ -430,9 +473,34 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             let (m, cv) = &**shared;
             let mut a = m.lock().unwrap();
             if a.wanted.alive && !a.wanted.shown {
-                a = cv.wait_while(a, |a| a.wanted.alive && !a.wanted.shown).unwrap();
-            } else if !moving && a.wanted.alive && a.input.is_empty() && Some(a.wanted) == drawn.map(|d| d.wanted) {
-                a = cv.wait_timeout(a, IDLE).unwrap().0;
+                let hidden = |a: &mut Asked| a.wanted.alive && !a.wanted.shown;
+                if kind.pictures() {
+                    let (back, out) = cv.wait_timeout_while(a, HIDDEN, hidden).unwrap();
+                    a = back;
+                    if out.timed_out() && hidden(&mut a) {
+                        drop(a);
+                        picture = None;
+                        let_go(kind);
+                        a = cv.wait_while(m.lock().unwrap(), hidden).unwrap();
+                        if kind.video() {
+                            VIDEO_SURFACES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    }
+                } else {
+                    a = cv.wait_while(a, hidden).unwrap();
+                }
+            } else if a.wanted.alive && a.input.is_empty() && Some(a.wanted) == drawn.map(|d| d.wanted) {
+                let wait = if moving {
+                    let covered = kind == Kind::Page && crate::api::play().is_some_and(crate::play::Play::np_open);
+                    (if covered { COVERED } else { kind.pace() }).saturating_sub(framed.elapsed())
+                } else if playing_pictures {
+                    PICTURE
+                } else {
+                    IDLE
+                };
+                if !wait.is_zero() {
+                    a = cv.wait_timeout(a, wait).unwrap().0;
+                }
             }
             wanted = a.wanted;
             (std::mem::take(&mut a.input), a.touching)
@@ -477,7 +545,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                 content = Some(content.map_or(seen, |c| c.union(seen)));
             }
         }
-        if matches!(kind, Kind::Video | Kind::CoverClip | Kind::VideoFull) {
+        if kind.pictures() {
             match (&due, &mut picture) {
                 (None, _) => picture = None,
                 (Some((n, _)), Some((m, _))) if n == m => {}
@@ -500,7 +568,9 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             None => live = Some(seen.as_ref().map(|(n, _)| *n)),
             Some(was) if *was != seen.as_ref().map(|(n, _)| *n) => {
                 if let Some((n, art)) = seen {
-                    bg.set_live(art);
+                    if let Some(bg) = &bg {
+                        bg.set_live(art);
+                    }
                     live = Some(Some(n));
                 }
             }
@@ -521,7 +591,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             continue;
         }
         drawn = Some(this);
-        if art != Some(state.revision) {
+        framed = Instant::now();
+        if let Some(bg) = &bg
+            && art != Some(state.revision)
+        {
             bg.set_art(state.art.clone());
             art = Some(state.revision);
         }
@@ -547,7 +620,12 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         let out = crate::look::drawing(light, |choices, look| {
             let s = crate::look::scene(choices, look, &state);
             clock.tick(&s, now);
-            animated = kind != Kind::NpOver && s.anim_bg && scene::animated(look) && s.playing;
+            animated = s.playing
+                && match kind {
+                    Kind::Page => scene::page_moves(&s),
+                    Kind::NowPlaying => scene::np_moves(&s),
+                    _ => false,
+                };
             if matches!(kind, Kind::Lyrics | Kind::Video) && chrome != Some(this.look) {
                 // The theme's fonts (and the lyrics look's) and widgets, as the desktop's `apply_chrome`.
                 let style = play.lyric_prefs(|p| p.style(look));
@@ -563,7 +641,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                     let p = ui.painter().clone();
                     let screen = ui.max_rect();
                     fading = match kind {
-                        Kind::Page => scene::page(&p, screen, now, &s, &clock, Some(&bg)),
+                        Kind::Page => scene::page(&p, screen, now, &s, &clock, bg.as_ref()),
                         Kind::NowPlaying | Kind::NpOver => {
                             // Never full screen. A theme's cover filling the screen goes
                             // between the background and the scrim: the app draws it,
@@ -574,7 +652,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                             let mut moves = false;
                             if under {
                                 let d = NpDim::new(&s, false, play.on_video());
-                                moves = scene::np_under(&p, screen, now, &s, &clock, Some(&bg), d);
+                                moves = scene::np_under(&p, screen, now, &s, &clock, bg.as_ref(), d);
                             }
                             if over {
                                 scene::np_over(&p, screen, &s);
@@ -635,9 +713,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             out
         });
         moving = fading || animated;
-        if matches!(kind, Kind::Video | Kind::CoverClip | Kind::VideoFull) {
-            // Every refresh while it moves (or fades in); paused, the picture holds.
-            moving = (state.playing && due.is_some()) || fade < 1.0;
+        if kind.pictures() {
+            // Drawn once per picture, and every refresh as it fades in; paused, it holds.
+            moving = fade < 1.0;
+            playing_pictures = state.playing && due.is_some();
         }
         if kind == Kind::Lyrics {
             // The view asks for frames while it moves (the song, a scroll, the resume pill).
@@ -669,17 +748,12 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     }
     // Nothing shows the video or the clip now: they stop decoding (picked up from the
     // music's place when they show again).
-    let last_video = kind.video() && VIDEO_SURFACES.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1;
-    if let Some(play) = crate::api::play() {
-        match kind {
-            Kind::Video | Kind::VideoFull if last_video => play.drop_video(),
-            Kind::CoverClip => play.drop_cover_clip(),
-            _ => {}
-        }
-    }
+    let_go(kind);
     drop(picture);
     drop(glow);
-    bg.destroy(&gl.gl);
+    if let Some(bg) = &bg {
+        bg.destroy(&gl.gl);
+    }
     painter.destroy();
     // Done with the surface before the app lets it go.
     unsafe { gl.gl.finish() };

@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Something the core tells the app.
 #[derive(uniffi::Enum, Clone, Debug)]
@@ -86,6 +87,30 @@ struct Core {
 
 static CORE: OnceLock<Core> = OnceLock::new();
 
+/// Wakes the events loop (`start`).
+static WAKE: OnceLock<crossbeam_channel::Sender<()>> = OnceLock::new();
+
+/// The app asked for something: the events loop looks after everything now, and often for
+/// a while, instead of when it next would have with nothing going on.
+fn stir() {
+    if let Some(wake) = WAKE.get() {
+        let _ = wake.try_send(());
+    }
+}
+
+/// How long the events loop waits with nothing playing, loading or under way (`rest`).
+const RESTING: Duration = Duration::from_secs(1);
+/// How long after the last thing that happened it starts to: what was asked for settles.
+const SETTLED: Duration = Duration::from_secs(3);
+
+/// How long the events loop may wait for something to happen, `stirred` being when
+/// something last did.
+fn rest(core: &Core, stirred: Instant) -> Duration {
+    let resting = stirred.elapsed() >= SETTLED && core.play.quiet() && !core.recognizing.under_way() && !crate::transfer_view::running() && *core.shell.lock().unwrap().page() != crate::nav::Page::Transfer;
+    // A tick, or sooner for an A-B loop's end.
+    if resting { RESTING } else { core.play.wait() }
+}
+
 /// Start the core: `data_dir` is the app's private files folder, `language` the
 /// interface language (`es-ES`…), or empty for the system's.
 #[uniffi::export]
@@ -125,6 +150,7 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
     let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
     // What wakes the desktop's window (a Listen together room's message) wakes the loop below.
     let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
+    let _ = WAKE.set(wake_tx.clone());
     let backend = crate::backend::Backend::new(data_dir.clone(), resp_tx, audio.clone(), Arc::new(move || {
         let _ = wake_tx.try_send(());
     }))?;
@@ -154,7 +180,9 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
         .name("events".into())
         .spawn(move || {
             let Ok(core) = core() else { return };
+            let mut stirred = Instant::now();
             loop {
+                let mut happened = true;
                 crossbeam_channel::select! {
                     recv(resp_rx) -> r => match r {
                         Ok(resp) => {
@@ -187,8 +215,10 @@ pub fn start(data_dir: String, music_dir: String, language: String, listener: Ar
                         Err(_) => break,
                     },
                     recv(wake_rx) -> _ => {}
-                    // A tick, or sooner for an A-B loop's end (`Play::wait`).
-                    default(core.play.wait()) => {}
+                    default(rest(core, stirred)) => happened = false,
+                }
+                if happened {
+                    stirred = Instant::now();
                 }
                 core.play.tick();
                 // Playback speed holds at normal while in a Listen together room.
@@ -231,6 +261,7 @@ fn core() -> Result<&'static Core, CoreError> {
 /// `player`, which decides what plays, as the desktop's does.
 #[uniffi::export]
 pub fn request(json: String) -> Result<(), CoreError> {
+    stir();
     let req = crate::wire::req(&json)?;
     log::info!("request: {}", json.split(',').next().unwrap_or_default());
     core()?.backend.request(req);
@@ -241,6 +272,7 @@ pub fn request(json: String) -> Result<(), CoreError> {
 /// `{"type": "Next"}`…; see `play.rs`).
 #[uniffi::export]
 pub fn player(json: String) -> Result<(), CoreError> {
+    stir();
     log::info!("player: {}", &json[..json.floor_char_boundary(80)]);
     core()?.play.command(&json)?;
     Ok(())
@@ -251,6 +283,7 @@ pub fn player(json: String) -> Result<(), CoreError> {
 /// microphone allowed). The card comes as the player's `{"type": "Recognize", "card"}`.
 #[uniffi::export]
 pub fn recognize(json: String) -> Result<(), CoreError> {
+    stir();
     let core = core()?;
     let v: serde_json::Value = serde_json::from_str(&json).map_err(anyhow::Error::from)?;
     let kind = v.get("type").and_then(serde_json::Value::as_str).unwrap_or_default();
@@ -285,6 +318,7 @@ pub fn recognize_bars() -> Vec<f32> {
 /// What the system's media controls asked for.
 #[uniffi::export]
 pub fn media_command(cmd: crate::play::MediaCommand) {
+    stir();
     log::info!("media: {cmd:?}");
     if let Ok(core) = core() {
         core.play.media_command(cmd);
@@ -303,6 +337,7 @@ pub fn save_player() {
 /// Send an audio engine command, as JSON shaped like `audio::AudioCmd`.
 #[uniffi::export]
 pub fn audio(json: String) -> Result<(), CoreError> {
+    stir();
     let cmd = crate::wire::audio_cmd(&json)?;
     core()?.audio.send(cmd);
     Ok(())
@@ -440,6 +475,7 @@ pub fn shell() -> Result<String, CoreError> {
 /// "UpNext"}`). Whether it did something: Back with nowhere to go doesn't.
 #[uniffi::export]
 pub fn shell_command(json: String) -> Result<bool, CoreError> {
+    stir();
     let core = core()?;
     let current = core.play.has_current();
     // Back closes a search's Show all before it leaves the page (`nav_back`), once Now
@@ -469,7 +505,7 @@ fn navigate<R>(core: &Core, f: impl FnOnce(&mut crate::shell::Shell) -> anyhow::
     Ok(r)
 }
 
-/// What a page shows now, as JSON (`content::Content::view`): `{state, data, revision}`.
+/// What a page shows now, as JSON (`content::Content::view`): `{state, data}`.
 /// `page` is a page as the frame gives it (`{"kind": "Album", "id": …}`).
 #[uniffi::export]
 pub fn content(page: String) -> Result<String, CoreError> {
@@ -483,6 +519,7 @@ pub fn content(page: String) -> Result<String, CoreError> {
 /// `content.rs`). What's left for the app comes back: `{"copy": …}` to put on the clipboard.
 #[uniffi::export]
 pub fn content_act(json: String) -> Result<String, CoreError> {
+    stir();
     let core = core()?;
     log::info!("act: {}", &json[..json.floor_char_boundary(80)]);
     let out = core.content.lock().unwrap().act(&json, &core.play)?;
@@ -492,10 +529,10 @@ pub fn content_act(json: String) -> Result<String, CoreError> {
             Ok(())
         })?;
     }
-    Ok(serde_json::json!({ "copy": out.copy }).to_string())
+    Ok(serde_json::json!({ "copy": out.copy, "stale": out.stale }).to_string())
 }
 
-/// The account, as JSON: `{signedIn, signingIn, name, avatar, revision}` (read again on
+/// The account, as JSON: `{signedIn, signingIn, name, avatar}` (read again on
 /// `Event::Content`).
 #[uniffi::export]
 pub fn account() -> Result<String, CoreError> {
@@ -525,6 +562,7 @@ pub fn settings_view(tab: Option<String>, query: String) -> Result<String, CoreE
 /// or a pill's act). What's left for the app comes back: `{copy, toast, restart}`.
 #[uniffi::export]
 pub fn settings_set(key: String, value: String) -> Result<String, CoreError> {
+    stir();
     let core = core()?;
     log::info!("setting: {key} = {}", &value[..value.floor_char_boundary(40)]);
     let value: serde_json::Value = serde_json::from_str(&value).map_err(anyhow::Error::from)?;
@@ -582,7 +620,7 @@ pub fn play_on(opened: bool) -> Result<String, CoreError> {
 #[uniffi::export]
 pub fn comments() -> Result<String, CoreError> {
     let core = core()?;
-    let Some(video) = core.play.with(|p| p.playing_id().map(str::to_owned)) else { return Ok("null".into()) };
+    let Some(video) = core.play.read(|p| p.playing_id().map(str::to_owned)) else { return Ok("null".into()) };
     let signed_in = core.backend.is_logged_in();
     Ok(crate::comments_view::view(&video, &core.backend, signed_in).to_string())
 }
@@ -592,7 +630,7 @@ pub fn comments() -> Result<String, CoreError> {
 #[uniffi::export]
 pub fn related() -> Result<String, CoreError> {
     let core = core()?;
-    let Some(video) = core.play.with(|p| p.playing_id().map(str::to_owned)) else { return Ok("null".into()) };
+    let Some(video) = core.play.read(|p| p.playing_id().map(str::to_owned)) else { return Ok("null".into()) };
     let hide = core.play.hide_explicit();
     Ok(core.content.lock().unwrap().related(&video, hide).to_string())
 }
@@ -626,6 +664,7 @@ pub fn suggestions(text: String) -> Result<String, CoreError> {
 /// The Related panel's Try again.
 #[uniffi::export]
 pub fn related_retry() -> Result<(), CoreError> {
+    stir();
     core()?.content.lock().unwrap().related_retry();
     Ok(())
 }
@@ -633,6 +672,7 @@ pub fn related_retry() -> Result<(), CoreError> {
 /// Something tapped or typed on the Comments panel, as JSON (`comments_view::act`).
 #[uniffi::export]
 pub fn comments_act(json: String) -> Result<(), CoreError> {
+    stir();
     let core = core()?;
     let sign_in = crate::comments_view::act(&json, &core.backend, core.backend.is_logged_in())?;
     if sign_in {
@@ -654,6 +694,7 @@ pub fn lyrics_view() -> Result<String, CoreError> {
 /// (`{"type": "Source", "key": …}`…; see `play::lyrics`'s `lyrics_act`).
 #[uniffi::export]
 pub fn lyrics_act(json: String) -> Result<(), CoreError> {
+    stir();
     let v: serde_json::Value = serde_json::from_str(&json).map_err(anyhow::Error::from)?;
     core()?.play.lyrics_act(&v)?;
     Ok(())
@@ -671,6 +712,7 @@ pub fn transfer() -> Result<String, CoreError> {
 /// What's left for the app comes back: `{"copy": …}` to put on the clipboard.
 #[uniffi::export]
 pub fn transfer_act(json: String) -> Result<String, CoreError> {
+    stir();
     let core = core()?;
     log::info!("transfer: {}", &json[..json.floor_char_boundary(80)]);
     let out = crate::transfer_view::act(&json, &core.backend)?;
@@ -710,6 +752,7 @@ pub fn transfer_pick() -> String {
 /// it becomes the match, and the transfer's page opens again.
 #[uniffi::export]
 pub fn transfer_use_pick(track: String) -> Result<(), CoreError> {
+    stir();
     let core = core()?;
     let t: crate::model::Track = serde_json::from_str(&track).map_err(anyhow::Error::from)?;
     if let Some(page) = crate::transfer_view::use_pick(t) {

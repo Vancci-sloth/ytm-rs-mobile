@@ -44,7 +44,7 @@ fn sleep_left(sleep: Option<Sleep>) -> String {
 impl Content {
     pub(crate) fn player_menu(&self, play: &Play) -> Value {
         let pending = self.pending_unlikes();
-        let (heard, index, liked, video, jam, guest, sleep, looping) = play.with(|p| {
+        let (heard, index, liked, video, jam, guest, sleep, looping) = play.read(|p| {
             let liked = [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.song_ratings.is_liked(&t.id, &self.liked) && !pending.contains(&t.id));
             (p.playing_as().or_else(|| p.current()).cloned(), p.queue.index, liked, p.shown_video().is_some(), p.jam.active(), p.jam.guest(), p.sleep, p.ab_loop().is_some())
         });
@@ -101,7 +101,7 @@ fn quality_menu() -> Value {
 /// point `secs` held, and stopping one that's set. Nothing for a jam's guests, whose
 /// playback is the host's.
 pub(crate) fn loop_menu(play: &Play, secs: f64) -> Value {
-    let (guest, looping) = play.with(|p| (p.jam.guest(), p.ab_loop().is_some()));
+    let (guest, looping) = play.read(|p| (p.jam.guest(), p.ab_loop().is_some()));
     if guest {
         return Value::Array(Vec::new());
     }

@@ -50,9 +50,11 @@ object CoreHost {
     override fun onEvent(event: Event) {
       if (event is Event.Media) {
         main.post {
-          media = event.state
+          // The queue comes only when it changed: it's the one last told.
+          val state = if (event.state.queue == null) event.state.copy(queue = media?.queue) else event.state
+          media = state
           mediaAt = SystemClock.elapsedRealtime()
-          mediaListeners.toList().forEach { it(event.state) }
+          mediaListeners.toList().forEach { it(state) }
         }
         return
       }

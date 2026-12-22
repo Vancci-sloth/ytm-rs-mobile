@@ -83,6 +83,20 @@ pub fn animated(look: &Preset) -> bool {
     matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0
 }
 
+/// The pages' background moves of itself while music plays. The pages' own: a theme may
+/// give them a still one under a Now playing that moves.
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub fn page_moves(s: &Scene) -> bool {
+    !s.flat_bg && s.anim_bg && s.look.background.speed > 0.0 && matches!(page_mode(s.look), BgMode::Kawarp | BgMode::CoverFullbleed)
+}
+
+/// Now playing's background moves of itself while music plays. Behind a cover that fills
+/// the screen there's only a flat colour.
+#[cfg_attr(not(ytm_mobile), allow(dead_code))]
+pub fn np_moves(s: &Scene) -> bool {
+    !s.flat_bg && s.anim_bg && s.look.background.speed > 0.0 && s.look.background.mode == BgMode::Kawarp
+}
+
 /// The background's flat colour, under its art and gradients.
 pub fn base_color(s: &Scene) -> Color32 {
     // The listener's colour, else a theme file's background, else the theme's own.
