@@ -1113,15 +1113,49 @@ pub mod icon {
     pub const ROTATE_CW: char = '\u{ee11}';
 }
 
+/// A bundled text font's file, `assets/fonts/<name>.ttf`, as `file` opens it: packed in the
+/// phone's core (build/generated.rs), where they'd be a tenth of the app.
+#[cfg(not(ytm_mobile))]
+macro_rules! font_file {
+    ($name:literal) => {
+        include_bytes!(concat!("../assets/fonts/", $name, ".ttf"))
+    };
+}
+#[cfg(ytm_mobile)]
+macro_rules! font_file {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/font-", $name, ".z"))
+    };
+}
+
+/// A bundled font's bytes.
+#[cfg(not(ytm_mobile))]
+const fn file(font: &'static [u8]) -> &'static [u8] {
+    font
+}
+
+/// A bundled font's bytes, unpacked the first time it's asked for and kept from then on.
+#[cfg(ytm_mobile)]
+fn file(font: &'static [u8]) -> &'static [u8] {
+    static OPEN: std::sync::Mutex<Vec<(usize, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
+    let mut open = OPEN.lock().unwrap();
+    if let Some((_, bytes)) = open.iter().find(|(p, _)| *p == font.as_ptr() as usize) {
+        return bytes;
+    }
+    let bytes: &'static [u8] = crate::packed::bytes(font).leak();
+    open.push((font.as_ptr() as usize, bytes));
+    bytes
+}
+
 /// Inter (SIL OFL 1.1), the default face: regular / semibold / extra bold, subset to
 /// Latin (with Vietnamese), Greek and Cyrillic, so those scripts never fall back to
 /// another font letter by letter.
 const INTER: [&[u8]; 5] = [
-    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-ExtraBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
-    include_bytes!("../assets/fonts/Inter-Light.ttf"),
+    font_file!("Inter-Regular"),
+    font_file!("Inter-SemiBold"),
+    font_file!("Inter-ExtraBold"),
+    font_file!("Inter-Medium"),
+    font_file!("Inter-Light"),
 ];
 const ONII_ICONS: &[u8] = include_bytes!("../assets/fonts/OniiIcons.ttf");
 
@@ -1132,32 +1166,32 @@ const ONII_ICONS: &[u8] = include_bytes!("../assets/fonts/OniiIcons.ttf");
 /// that instead of shipping a weight nothing draws.
 const LYRIC_FONTS: &[(&str, [&[u8]; 5])] = &[
     ("dmsans", [
-        include_bytes!("../assets/fonts/DMSans-Regular.ttf"),
-        include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/DMSans-Bold.ttf"),
-        include_bytes!("../assets/fonts/DMSans-Medium.ttf"),
-        include_bytes!("../assets/fonts/DMSans-Regular.ttf"),
+        font_file!("DMSans-Regular"),
+        font_file!("DMSans-SemiBold"),
+        font_file!("DMSans-Bold"),
+        font_file!("DMSans-Medium"),
+        font_file!("DMSans-Regular"),
     ]),
     ("googlesansflex", [
-        include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-Bold.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-Medium.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"),
+        font_file!("GoogleSansFlex-Regular"),
+        font_file!("GoogleSansFlex-SemiBold"),
+        font_file!("GoogleSansFlex-Bold"),
+        font_file!("GoogleSansFlex-Medium"),
+        font_file!("GoogleSansFlex-Regular"),
     ]),
     ("figtree", [
-        include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
-        include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/Figtree-ExtraBold.ttf"),
-        include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
-        include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+        font_file!("Figtree-Regular"),
+        font_file!("Figtree-SemiBold"),
+        font_file!("Figtree-ExtraBold"),
+        font_file!("Figtree-Medium"),
+        font_file!("Figtree-Regular"),
     ]),
     ("instrumentsans", [
-        include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
+        font_file!("InstrumentSans-Regular"),
+        font_file!("InstrumentSans-SemiBold"),
+        font_file!("InstrumentSans-SemiBold"),
+        font_file!("InstrumentSans-Medium"),
+        font_file!("InstrumentSans-Regular"),
     ]),
 ];
 
@@ -1202,7 +1236,7 @@ pub fn bundled_face(name: &str) -> (&'static str, [&'static str; 6], f32) {
     let key = lyric_key(&name).unwrap_or("inter");
     let files = FACE_FILES.iter().find(|(k, _)| *k == key).map_or(FACE_FILES[0].1, |(_, f)| *f);
     let regular = if key == "inter" { INTER[0] } else { LYRIC_FONTS.iter().find(|(k, _)| *k == key).map_or(INTER[0], |(_, w)| w[0]) };
-    let line = em_metrics(regular, 0).map_or(1.21, |(_, h)| h);
+    let line = em_metrics(file(regular), 0).map_or(1.21, |(_, h)| h);
     (key, [files[0], files[1], files[2], files[3], files[4], files[2]], line)
 }
 
@@ -1221,7 +1255,7 @@ fn face_files_are_the_bundled_faces() {
     for ((key, faces), (file_key, files)) in bundled.zip(FACE_FILES) {
         assert_eq!(key, *file_key);
         for (face, file) in faces.iter().zip(files) {
-            assert!(std::fs::read(dir.join(format!("{file}.ttf"))).unwrap() == *face, "{key}: {file}");
+            assert!(std::fs::read(dir.join(format!("{file}.ttf"))).unwrap() == self::file(face), "{key}: {file}");
         }
     }
     assert_eq!(FACE_FILES.len(), LYRIC_FONTS.len() + 1);
@@ -1278,8 +1312,9 @@ struct Face {
 }
 
 impl Face {
-    const fn of(bytes: &'static [u8]) -> Self {
-        Self { bytes, index: 0, wght: None, opsz: None }
+    /// A bundled one.
+    fn of(font: &'static [u8]) -> Self {
+        Self { bytes: file(font), index: 0, wght: None, opsz: None }
     }
 }
 
@@ -1437,7 +1472,7 @@ fn letters_check(key: &str, text: &str, check: fn(&str, Charmap, Charmap) -> boo
             None => return false,
         },
     };
-    let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(INTER[0])) else { return false };
+    let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(file(INTER[0]))) else { return false };
     let (has, inter) = (font.charmap(), inter.charmap());
     check(text, &|c| has.map(c).is_some(), &|c| inter.map(c).is_some())
 }

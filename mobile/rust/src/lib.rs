@@ -46,6 +46,7 @@ mod shared {
     pub mod model;
     pub mod nav;
     pub mod opus;
+    pub mod packed;
     // A playlist's Export: its file picker is the desktop's, the phone saves the text
     // through Android's own (content/export.rs).
     pub mod playlist_export;

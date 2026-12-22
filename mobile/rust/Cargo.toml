@@ -23,6 +23,8 @@ crossbeam-channel = "0.5.17"
 directories = "6.0.0"
 eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
+# egui's symbols and emoji without its text fonts: the text is set in the app's own (theme.rs).
+epaint = { version = "0.37.0", default-features = false, features = ["no_text_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
 env_logger = { version = "0.11.11", default-features = false, features = ["humantime"] }
@@ -109,6 +111,10 @@ raw-window-handle = "0.6"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[build-dependencies]
+# Packs the languages into the binary (build/generated.rs).
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+
 [profile.release]
 opt-level = 3
 lto = "fat"
@@ -117,6 +123,27 @@ codegen-units = 1
 # the Kotlin bindings from.
 strip = "debuginfo"
 panic = "unwind"
+
+# Small rather than fast, where fast is never noticed: what finds speakers, reads and writes
+# a file's tags or a settings file now and then, and what waits for the network anyway
+# (its encryption is ring's, and what's played and drawn stays at 3).
+[profile.release.package]
+mdns-sd = { opt-level = "s" }
+mp4ameta = { opt-level = "s" }
+lofty = { opt-level = "s" }
+ron = { opt-level = "s" }
+plist = { opt-level = "s" }
+roxmltree = { opt-level = "s" }
+zip = { opt-level = "s" }
+tar = { opt-level = "s" }
+rustls = { opt-level = "s" }
+reqwest = { opt-level = "s" }
+hyper = { opt-level = "s" }
+hyper-util = { opt-level = "s" }
+h2 = { opt-level = "s" }
+http = { opt-level = "s" }
+tungstenite = { opt-level = "s" }
+url = { opt-level = "s" }
 
 # No debug info in debug builds: with it the library is over half a gigabyte, too big to
 # install quickly on a phone. Panics still name the file and line.

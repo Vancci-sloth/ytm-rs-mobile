@@ -10,6 +10,7 @@ fn main() {
     generated::theme_covers(&root);
     generated::theme_presets(&root);
     generated::locales(&root);
+    generated::solver(&root);
     generated::lastfm_key();
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
     // older macOS, which it checks before tapping.

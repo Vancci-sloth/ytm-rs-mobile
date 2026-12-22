@@ -6868,6 +6868,7 @@ dependencies = [
  "egui",
  "egui_extras",
  "env_logger",
+ "epaint",
  "flate2",
  "fluent-templates",
  "futures-util",

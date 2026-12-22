@@ -63,6 +63,9 @@ color_fonts = [
 default = []
 default_fonts = ["epaint_default_fonts"]
 mint = ["emath/mint"]
+# ytm-rs: leaves Hack and Ubuntu-Light out of `default_fonts`, for an app that brings its
+# own text fonts and only wants the symbols and emoji.
+no_text_fonts = []
 monochrome_emoji_fonts = [
     "default_fonts",
     "epaint_default_fonts/monochrome_emoji_fonts",

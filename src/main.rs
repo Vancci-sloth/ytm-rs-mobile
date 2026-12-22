@@ -57,6 +57,7 @@ mod node;
 mod notify;
 mod open;
 mod opus;
+mod packed;
 mod player;
 mod playlist_export;
 mod preset;

@@ -20,8 +20,8 @@ use tokio::sync::oneshot;
 
 /// yt-dlp/ejs 0.9.0 (Unlicense; bundles meriyah, ISC, and astring, MIT), the one yt-dlp
 /// 2026.12.06 runs: it solves the `tcl` builds the TV client needs.
-const LIB: &str = include_str!("../assets/ejs/yt.solver.lib.min.js");
-const CORE: &str = include_str!("../assets/ejs/yt.solver.core.min.js");
+const LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/solver-lib.z"));
+const CORE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/solver-core.z"));
 /// What ejs 0.9.0's core expects around it, as yt-dlp sets it up (`ejs.py`): its
 /// libraries through `require`, and `structuredClone`, which a runtime may lack.
 const SETUP: &str = r#"
@@ -285,7 +285,8 @@ fn preprocess(base: &str) -> anyhow::Result<String> {
     let ctx = Context::full(&rt)?;
     ctx.with(|ctx| {
         let input = serde_json::json!({"type": "player", "player": base, "output_preprocessed": true, "requests": []});
-        let src = format!("{LIB}\n{SETUP}\n{CORE}\nJSON.stringify(jsc.default({input}))");
+        let (lib, core) = (crate::packed::text(LIB), crate::packed::text(CORE));
+        let src = format!("{lib}\n{SETUP}\n{core}\nJSON.stringify(jsc.default({input}))");
         let out: String = ctx.eval(src).map_err(|e| js_err(&ctx, e))?;
         let v: serde_json::Value = serde_json::from_str(&out)?;
         v["preprocessed_player"].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("solver returned no player: {out:.200}"))
