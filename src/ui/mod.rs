@@ -40,8 +40,10 @@ mod row_drag;
 mod saved;
 mod settings_file;
 mod seek_wheel;
+mod session;
 mod shell;
 mod titlebar;
+mod tracks;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
@@ -511,7 +513,7 @@ pub struct App {
     search_all: Option<(String, Scope, crate::backend::SearchSection)>,
     /// Albums and playlists opened lately, so going back to one shows it at once (and
     /// refreshes it quietly), and their loads under way.
-    lists: Lists,
+    lists: tracks::Versioned<Lists>,
     /// Playlists a sort was asked of, until they load in that order (or it fails).
     sorting: HashMap<String, lists::SortWait>,
     artist: Option<ArtistPage>,
@@ -523,10 +525,10 @@ pub struct App {
     made_playlists: Vec<(Card, std::time::Instant)>,
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
-    history: Option<Vec<Track>>,
-    uploads: Option<Vec<Track>>,
+    history: tracks::Versioned<Option<Vec<Track>>>,
+    uploads: tracks::Versioned<Option<Vec<Track>>>,
     /// Library › Downloads, read from the download index when the tab opens.
-    downloads: Option<Vec<Track>>,
+    downloads: tracks::Versioned<Option<Vec<Track>>>,
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
     offline_playlists: offline_playlists::Snapshots,
@@ -542,7 +544,7 @@ pub struct App {
     /// said once, not each time it tries them again.
     kept_failed: HashSet<String>,
     /// Whether a collection's songs are all downloaded, by its id, as its page last
-    /// found (with how many songs it had then); cleared when a download finishes.
+    /// found (with what that was true of); cleared when a download finishes.
     all_downloaded: HashMap<String, (u64, bool)>,
     /// Files chosen in the upload dialog, handed over from its thread.
     picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
@@ -590,6 +592,9 @@ pub struct App {
     player: Player,
     /// The song each playlist was played up to, for its Resume.
     left_lists: crate::player::resume::Lists,
+    /// The queue, and where long tracks and playlists were left, kept for the next launch
+    /// apart from the settings.
+    session_files: session::Files,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -942,10 +947,10 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
 
 impl App {
     /// The pages' background moves while music plays: the theme's drifting cover, or its
-    /// beat with the music (`scene::page`).
+    /// beat with the music (`scene::page`). Not under a flat colour or Windows' material,
+    /// nor without the shader that draws the art.
     fn page_background_moves(&self) -> bool {
-        let b = &self.look().background;
-        matches!(b.mode, crate::preset::BgMode::Kawarp | crate::preset::BgMode::CoverFullbleed) && ((self.anim_bg && b.speed > 0.0) || (self.reactive_bg && b.reactive > 0.0))
+        !self.flat_bg && !crate::backdrop::shows() && self.bg.is_some() && page_art_moves(self.look(), self.anim_bg, self.reactive_bg)
     }
 
     /// How long until the player bar shows a change, while a song plays: its progress line
@@ -998,9 +1003,6 @@ impl App {
         language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
-        // Dev hook: YTM_FONT=<font name> tries a font without saving it.
-        theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
-        theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
@@ -1073,8 +1075,8 @@ impl App {
             Some("one") => Repeat::One,
             _ => Repeat::Off,
         };
-        let resume = get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-        let player = Player::new(backend.clone(), audio.clone(), settings, repeat, resume);
+        let (session_files, last) = session::Files::load(backend.data_dir(), &get);
+        let player = Player::new(backend.clone(), audio.clone(), settings, repeat, last.resume);
         let mut app = Self {
             player,
             backend,
@@ -1145,16 +1147,16 @@ impl App {
             search_scope: Default::default(),
             scoped: Vec::new(),
             search_all: None,
-            lists: Lists::default(),
+            lists: Default::default(),
             sorting: HashMap::new(),
             artist: None,
             subscriptions: actions::Subscriptions::default(),
             library: None,
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
-            history: None,
-            uploads: None,
-            downloads: None,
+            history: Default::default(),
+            uploads: Default::default(),
+            downloads: Default::default(),
             downloads_seen: 0,
             offline_playlists,
             offline_playlist_scope,
@@ -1187,7 +1189,8 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            left_lists: last.left_lists,
+            session_files,
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
@@ -1287,7 +1290,7 @@ impl App {
             accent: theme::RED,
             // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
             // The old "Classic theme" switch is the Classic theme now.
-            theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
+            theme_id: saved_theme(&get),
             chrome_applied: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
@@ -1415,7 +1418,7 @@ impl App {
         // Dev hooks: YTM_SMOKE="query" searches and plays the first song ("id:<videoId>[,<videoId>…]"
         // plays that video; with YTM_VIDEO, shown as a video); YTM_SEARCH
         // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
-        if let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
+        if let Some(s) = last.session.filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
             app.restore_session(&s);
             app.resume_on_open_pending = app.resume_on_open && app.player.resume_at.is_some();
         }
@@ -2273,8 +2276,10 @@ impl eframe::App for App {
         // moving draws when it has a pixel to move or a second to show; a page showing the
         // playing row's bars runs at 60, and the synced lyrics ask for 60 while they
         // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
-        // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
-        // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // the screen's refresh rate" on. Pages behind another window don't ask for more than
+        // 30 (`frame_pace` holds the rest to it). Paused draws nothing; buffering and the
+        // tray poll at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main
+        // CPU cost.
         let playing = self.player.playing();
         let np_progress = theme::anim_bool_timed(
             ctx,
@@ -2292,8 +2297,9 @@ impl eframe::App for App {
         } else if np_transition {
             pace::repaint_after(ctx, Duration::from_millis(33));
         } else if playing && !self.np_open && !self.mini.busy() && widgets::equalizer_shown(ctx) {
-            // The playing row's bars need a steady, full rate to read as smooth.
-            pace::repaint_after(ctx, Duration::from_millis(16));
+            // The playing row's bars need a steady, full rate to read as smooth. Half of
+            // it while the listener is in another window.
+            pace::repaint_after(ctx, frame_gap(focused));
         } else if playing && (self.np_open || self.mini.busy() || self.player.shown_video().is_some() || self.page_background_moves()) {
             // Something moves of itself: the now-playing view, the mini player, a video,
             // a background that drifts or beats with the music.
@@ -2737,7 +2743,10 @@ impl eframe::App for App {
             self.wheel.stop();
         }
         self.autoscroll.tell(ctx);
-        frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
+        // Now playing and the mini player are made to be watched from another window: their
+        // lyrics stay smooth.
+        let watched = raw.focused || self.np_open || self.mini.busy();
+        frame_pace(raw, watched, std::mem::take(&mut self.full_rate_frame));
     }
 
     /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
@@ -2911,13 +2920,11 @@ impl eframe::App for App {
         // Background test runs leave the user's real "last song" alone unless asked, and
         // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
-        if let Some(s) = self.session_json().filter(|_| !test_run) {
-            storage.set_string(SESSION_KEY, s);
-        }
         if !test_run {
+            self.session_files.moved_out(storage);
+            let session = self.session_json();
             self.note_where_left();
-            storage.set_string("resume_points", serde_json::to_string(&self.player.resume).unwrap_or_default());
-            storage.set_string("playlist_left_at", serde_json::to_string(&self.left_lists).unwrap_or_default());
+            self.session_files.save(session, &self.player.resume, &self.left_lists);
         }
         for (k, v) in self.imported.iter().flatten() {
             storage.set_string(k, v.clone());
@@ -2926,6 +2933,9 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        // `save` has just been called: what it writes is on the disk before the app is gone,
+        // or another copy starts.
+        self.session_files.finish();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
@@ -2944,17 +2954,51 @@ impl eframe::App for App {
     }
 }
 
-const SESSION_KEY: &str = "session";
+/// The theme picked last. Dev hook: YTM_THEME=<id> opens with another.
+fn saved_theme(get: &dyn Fn(&str) -> Option<String>) -> String {
+    std::env::var("YTM_THEME")
+        .ok()
+        .or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned()))
+        .or_else(|| get("theme"))
+        .unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned())
+}
+
+/// Before [`App::new`], as the window is still coming up: the fonts picked in Settings, and
+/// a look through this PC's if one of them or of the theme's is to be found there.
+pub fn load_fonts(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) {
+    let get = |k: &str| storage.and_then(|s| s.get_string(k));
+    // Dev hook: YTM_FONT=<font name> tries a font without saving it.
+    theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
+    theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
+    let look = crate::preset::get(&saved_theme(&get));
+    let lyrics = lyric_prefs::Prefs::load(&get).style(look);
+    theme::warm_fonts(ctx, &look.app.font, &[&look.lyrics.font, &lyrics.font]);
+}
 
 /// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
 /// about three times as much.
 const VIDEO_QUALITIES: [u32; 4] = crate::video::QUALITIES;
 
+/// Whether the pages' background moves of itself while music plays: only art drifts or
+/// beats, and the pages may show none under a Now playing that does.
+fn page_art_moves(look: &crate::preset::Preset, anim_bg: bool, reactive_bg: bool) -> bool {
+    use crate::preset::BgMode;
+    let b = &look.background;
+    matches!(crate::scene::page_mode(look), BgMode::Kawarp | BgMode::CoverFullbleed) && ((anim_bg && b.speed > 0.0) || (reactive_bg && b.reactive > 0.0))
+}
+
+/// The shortest time between frames of its own accord: 60 fps, 30 for pages while the
+/// listener is in another window. A test window never has the focus; one timed with
+/// `YTM_FPS` keeps the full rate.
+fn frame_gap(watched: bool) -> Duration {
+    Duration::from_millis(if watched || dev_var("YTM_FPS").is_some() { 16 } else { 33 })
+}
+
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
-/// asks for more: frames wait for 60 fps unless the listener is doing something that wants
-/// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
-/// run at the screen's rate.
-fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
+/// asks for more: frames wait for 60 fps (30 when not `watched`) unless the listener is
+/// doing something that wants every frame (clicking, typing, scrolling, moving or resizing
+/// the window), or the lyrics run at the screen's rate.
+fn frame_pace(raw: &egui::RawInput, watched: bool, full_rate: bool) {
     use egui::Event as E;
     struct State {
         last: Option<std::time::Instant>,
@@ -2968,7 +3012,7 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
         || geometry_changed
         || mini::moving()
         || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
-    if !acting && let Some(wait) = state.last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
+    if !acting && let Some(wait) = state.last.and_then(|l| frame_gap(watched).checked_sub(l.elapsed())) {
         std::thread::sleep(wait);
     }
     state.last = Some(std::time::Instant::now());
@@ -3263,6 +3307,36 @@ mod time_tests {
         assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
         // No length: the time so far, as before.
         assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
+    }
+}
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::{frame_gap, page_art_moves};
+    use crate::preset::{PageBg, all};
+
+    /// The pages' own background sets their pace, not the one behind Now playing.
+    #[test]
+    fn a_still_page_isnt_paced_as_a_moving_one() {
+        let mut seen = [0; 2];
+        for look in all() {
+            let moves = page_art_moves(look, true, true);
+            if !matches!(look.app.page_bg, PageBg::Same) {
+                assert!(!moves, "{}", look.id);
+            }
+            seen[usize::from(moves)] += 1;
+            assert!(!page_art_moves(look, false, false), "{}", look.id);
+        }
+        // There are themes of both kinds, or this proves nothing.
+        assert!(seen.iter().all(|&n| n > 0), "{seen:?}");
+        // One that drifts without beating with the music stops with the drift.
+        let drifts = crate::preset::get("dynamic-background");
+        assert!(page_art_moves(drifts, true, false) && !page_art_moves(drifts, false, true));
+    }
+
+    #[test]
+    fn pages_come_half_as_often_behind_another_window() {
+        assert_eq!((frame_gap(true).as_millis(), frame_gap(false).as_millis()), (16, 33));
     }
 }
 

@@ -233,7 +233,7 @@ fn main() -> eframe::Result {
             let ctx = cc.egui_ctx.clone();
             theme::install_style(&ctx);
             theme::install_fonts(&ctx, "inter", &[]);
-            theme::warm_fonts(&ctx);
+            ui::load_fonts(&ctx, cc.storage);
 
             // Background threads wake the UI through this; set once the context exists.
             static CTX: OnceLock<egui::Context> = OnceLock::new();

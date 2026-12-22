@@ -92,11 +92,12 @@ impl App {
     pub(super) fn request_lyric_extras(&mut self) {
         let Some((id, set)) = &self.lyrics else { return };
         let Some(l) = self.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-        // Numbered, so an answer about lyrics picked anew (or reset) meanwhile is dropped.
-        let Some((want, req)) = lyric_prefs::extras_request(self.show_roman, self.show_trans, &self.lyric_prefs.target, id, l, self.lyrics_extras_gen) else { return };
-        if self.extras_asked.as_ref() == Some(&want) {
+        // Looked at every frame, and asked once: before the request, which copies every line.
+        if self.extras_asked.as_ref().is_some_and(|(song, source, target)| song == id && source == l.provider.key() && *target == self.lyric_prefs.target) {
             return;
         }
+        // Numbered, so an answer about lyrics picked anew (or reset) meanwhile is dropped.
+        let Some((want, req)) = lyric_prefs::extras_request(self.show_roman, self.show_trans, &self.lyric_prefs.target, id, l, self.lyrics_extras_gen) else { return };
         self.extras_asked = Some(want);
         if let Some(r) = req {
             self.backend.request(r);

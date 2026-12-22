@@ -341,7 +341,7 @@ impl App {
             }
             // The days it's filed under head the phone's list; here it's one list.
             Resp::History(h, _) => {
-                self.history = Some(h);
+                *self.history = Some(h);
                 self.loading = false;
             }
             Resp::UploadDeleted(t) => {
@@ -823,7 +823,7 @@ impl App {
         if self.selection.page == Some(Page::Library(LibTab::Uploads)) && self.uploads.as_deref().map(ids) != Some(ids(&t)) {
             self.selection.clear();
         }
-        self.uploads = Some(t);
+        *self.uploads = Some(t);
     }
 
     fn on_offline(&mut self, load: Option<u64>) {
@@ -902,7 +902,7 @@ impl App {
 
     /// A deleted song's row goes from Library › Downloads.
     fn drop_download_row(&mut self, id: &str) {
-        let Some(list) = &mut self.downloads else { return };
+        let Some(list) = self.downloads.as_mut() else { return };
         let Some(i) = list.iter().position(|t| t.id == id) else { return };
         list.remove(i);
         if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
@@ -922,7 +922,7 @@ impl App {
     pub(super) fn read_downloads(&mut self) {
         // Counted first: a song saved meanwhile is taken on again next time, not missed.
         self.downloads_seen = crate::downloads::saves();
-        self.downloads = Some(crate::downloads::all());
+        *self.downloads = Some(crate::downloads::all());
     }
 
     /// Library › Downloads takes on the songs saved since it was read, at the top, from
@@ -933,7 +933,7 @@ impl App {
         let (seen, mut new) = crate::downloads::saved_since(self.downloads_seen);
         self.downloads_seen = seen;
         if new.is_empty() {
-            self.downloads = Some(old);
+            *self.downloads = Some(old);
             return;
         }
         let fresh: HashSet<String> = new.iter().map(|t| t.id.clone()).collect();
@@ -945,7 +945,7 @@ impl App {
             self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
             self.selection.anchor = self.selection.anchor.and_then(id).and_then(at);
         }
-        self.downloads = Some(new);
+        *self.downloads = Some(new);
     }
 
     /// Downloads of albums, playlists and selections moved on. One toast as each starts
@@ -1096,8 +1096,8 @@ impl App {
         self.account_avatar = None;
         self.sidebar_cache = None;
         self.library = None;
-        self.history = None;
-        self.uploads = None;
+        *self.history = None;
+        *self.uploads = None;
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;

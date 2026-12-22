@@ -18,8 +18,14 @@ use openh264::formats::YUVSource;
 use crate::audio::AudioStatus;
 use crate::innertube::VideoStream;
 
-/// Frames kept ready: under half a second, about 30 MB at 720p.
-const READY: usize = 12;
+/// The most memory the frames kept ready take, whatever the video's size.
+const READY_BYTES: usize = 32 << 20;
+/// With less than half of a fragment still to come, the next one is asked for: its first
+/// bytes are there by the time they're decoded, with fewer frames ready to cover the wait.
+const AHEAD: usize = 2;
+/// An answer left unread longer than this (the video paused) is asked for again: its
+/// request gives up at 30 s, reading included.
+const EARLY_KEPT: Duration = Duration::from_secs(20);
 /// Decoded this far behind the clock, a frame isn't worth converting: it would never show.
 const LATE: f64 = 0.05;
 /// The clock this far before what's waiting to show is a seek back.
@@ -581,13 +587,29 @@ fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorI
     egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
 }
 
+/// How many frames of a `w`×`h` video are kept ready: under half a second of a small one,
+/// as many as [`READY_BYTES`] holds of a big one, and always enough to go on smoothly.
+fn ready_frames(w: u32, h: u32) -> usize {
+    (READY_BYTES / (w as usize * h as usize * 4).max(1)).clamp(4, 12)
+}
+
+/// The next fragment, asked for before it's needed.
+struct Early {
+    fragment: usize,
+    asked: std::time::Instant,
+    answer: tokio::task::JoinHandle<reqwest::Result<reqwest::Response>>,
+}
+
 fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let ready = ready_frames(stream.width, stream.height);
+    // Not the thread's own sleep: the next fragment's request moves on meanwhile.
+    let wait = |ms: u64| rt.block_on(async { tokio::time::sleep(Duration::from_millis(ms)).await });
     // One for all of the video's requests: once on the second host, each goes there.
     let url = RefCell::new(stream.url.clone());
-    let download = |from: u64, to: u64| Download { rt: &rt, http, url: &url, from, to, resp: None, tries: 0 };
+    let download = |from: u64, to: u64, resp: Option<reqwest::Response>| Download { rt: &rt, http, url: &url, from, to, resp, tries: 0 };
     // The header and the index after it, in one request.
-    let start = download(0, stream.index.1).all()?;
+    let start = download(0, stream.index.1, None).all()?;
     let head = start.get(..=stream.init_end as usize).ok_or_else(|| anyhow::anyhow!("short header"))?;
     let index = start.get(stream.index.0 as usize..).ok_or_else(|| anyhow::anyhow!("short index"))?;
     let track = parse_track(find(head, &["moov"]).ok_or_else(|| anyhow::anyhow!("no moov"))?).ok_or_else(|| anyhow::anyhow!("not H.264 in MP4"))?;
@@ -601,6 +623,7 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
     let mut last_out = fragments[next].start;
     // Where to start over, from deeper in.
     let mut restart = None;
+    let mut early: Option<Early> = None;
     // Since starting or starting over, until there's a picture: for the log.
     let mut waiting_since = Some((std::time::Instant::now(), fragments[next].start));
     // The earliest frame still to show.
@@ -615,17 +638,33 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
             pending.clear();
             shared.frames.lock().unwrap().clear();
         }
-        if shared.frames.lock().unwrap().len() >= READY || next >= fragments.len() {
-            std::thread::sleep(Duration::from_millis(15));
+        if shared.frames.lock().unwrap().len() >= ready || next >= fragments.len() {
+            wait(15);
             continue;
         }
         let f = fragments[next];
+        // Asked for already, unless the clock jumped. One that failed is asked for as usual.
+        let asked = early.take().and_then(|e| {
+            if e.fragment == next && e.asked.elapsed() < EARLY_KEPT {
+                rt.block_on(e.answer).ok()?.ok()
+            } else {
+                e.answer.abort();
+                None
+            }
+        });
         next += 1;
         // Decoded as it arrives: each picture once its bytes are in, not after all of them.
-        let mut dl = download(f.offset, f.offset + f.size as u64 - 1);
+        let mut dl = download(f.offset, f.offset + f.size as u64 - 1, asked);
         let (mut bytes, mut done) = (Vec::with_capacity(f.size as usize), 0);
         loop {
             let more = dl.more(&mut bytes)?;
+            if early.is_none()
+                && bytes.len() * AHEAD >= f.size as usize
+                && let Some(n) = fragments.get(next)
+            {
+                let request = range(http, &url.borrow(), n.offset, n.offset + n.size as u64 - 1);
+                early = Some(Early { fragment: next, asked: std::time::Instant::now(), answer: rt.spawn(async { request.send().await?.error_for_status() }) });
+            }
             let samples = parse_fragment(&bytes, &track);
             while let Some(sample) = samples.get(done).filter(|s| s.at + s.size <= bytes.len()) {
                 done += 1;
@@ -659,10 +698,10 @@ fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, share
                         restart = Some(at);
                         continue 'play;
                     }
-                    if shared.frames.lock().unwrap().len() < READY {
+                    if shared.frames.lock().unwrap().len() < ready {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(10));
+                    wait(10);
                 }
                 shared.frames.lock().unwrap().push_back(frame);
                 if let Some((since, from)) = waiting_since.take() {
@@ -705,6 +744,11 @@ fn disposable(sample: &[u8], nal_len: usize) -> bool {
     slices > 0
 }
 
+/// The request for the bytes `from..=to` of the video.
+fn range(http: &reqwest::Client, url: &str, from: u64, to: u64) -> reqwest::RequestBuilder {
+    http.get(format!("{url}&range={from}-{to}")).header("User-Agent", crate::innertube::UA).timeout(Duration::from_secs(30))
+}
+
 /// A range of the video, read as it arrives. One that breaks off goes on from where it got
 /// to, three times. A host that can't be reached or answers nothing passes it to the
 /// second host the URL names, as the audio does (#372).
@@ -728,8 +772,8 @@ impl Download<'_> {
             }
             let got = self.rt.block_on(async {
                 if self.resp.is_none() {
-                    let url = format!("{}&range={at}-{}", self.url.borrow(), self.to);
-                    self.resp = Some(self.http.get(&url).header("User-Agent", crate::innertube::UA).timeout(Duration::from_secs(30)).send().await?.error_for_status()?);
+                    let request = range(self.http, &self.url.borrow(), at, self.to);
+                    self.resp = Some(request.send().await?.error_for_status()?);
                 }
                 anyhow::Ok(self.resp.as_mut().expect("just set").chunk().await?)
             });
@@ -1175,6 +1219,19 @@ mod tests {
         let full = Colors { full_range: true, bt601: true }.to_rgb();
         assert_eq!(full.rgb(0, 128, 128), egui::Color32::BLACK);
         assert_eq!(full.rgb(255, 128, 128), egui::Color32::WHITE);
+    }
+
+    #[test]
+    fn a_big_videos_frames_take_no_more_memory_than_a_small_ones() {
+        assert_eq!(ready_frames(640, 360), 12);
+        assert_eq!(ready_frames(1280, 720), 9);
+        assert_eq!(ready_frames(1920, 1080), 4);
+        // Enough to go on smoothly, however big; and a stream that doesn't say its size.
+        assert_eq!(ready_frames(3840, 2160), 4);
+        assert_eq!(ready_frames(0, 0), 12);
+        for (w, h) in [(640, 360), (854, 480), (1280, 720), (1920, 1080)] {
+            assert!(ready_frames(w, h) * (w * h * 4) as usize <= READY_BYTES, "{w}x{h}");
+        }
     }
 
     #[test]

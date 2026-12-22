@@ -554,11 +554,14 @@ impl<S: rodio::Source> Iterator for Meter<S> {
             return None;
         }
         let target_norm = f32::from_bits(self.norm.load(Ordering::Relaxed));
-        if self.cur_norm != target_norm {
+        let gliding = self.cur_norm != target_norm;
+        if gliding {
             let diff = target_norm - self.cur_norm;
             self.cur_norm = if diff.abs() < 1e-5 { target_norm } else { self.cur_norm + diff * self.norm_alpha };
         }
-        if self.seen_out == 0 {
+        // As it moves, and at the start of each level block (the first sample's included):
+        // it stays put for nearly all of a song.
+        if self.seen_out == 0 && (gliding || self.n == 0) {
             self.status.active_norm.store(self.cur_norm.to_bits(), Ordering::Relaxed);
         }
         let mut s = self.raw()? * self.cur_norm;
@@ -616,7 +619,11 @@ impl<S: rodio::Source> Iterator for Meter<S> {
             self.acc = 0.0;
             self.n = 0;
         }
-        self.phase = (self.phase + 1) % self.inner.channels().get() as usize;
+        // Compared, not divided: this runs for every sample.
+        self.phase += 1;
+        if self.phase >= self.inner.channels().get() as usize {
+            self.phase = 0;
+        }
         Some(s)
     }
 }
@@ -1839,7 +1846,10 @@ impl Iterator for Bridge {
     type Item = rodio::Sample;
     fn next(&mut self) -> Option<Self::Item> {
         let channel = self.at;
-        self.at = (self.at + 1) % self.frame.len();
+        self.at += 1;
+        if self.at == self.frame.len() {
+            self.at = 0;
+        }
         if channel == 0 {
             for (c, s) in self.frame.iter_mut().enumerate() {
                 *s = self.eq.process(self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0), c);
