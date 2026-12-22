@@ -92,13 +92,14 @@ static WAKE: OnceLock<crossbeam_channel::Sender<()>> = OnceLock::new();
 
 /// The app asked for something: the events loop looks after everything now, and often for
 /// a while, instead of when it next would have with nothing going on.
-fn stir() {
+pub(crate) fn stir() {
     if let Some(wake) = WAKE.get() {
         let _ = wake.try_send(());
     }
 }
 
-/// How long the events loop waits with nothing playing, loading or under way (`rest`).
+/// How long the events loop waits with nothing loading or under way (`rest`): a song playing
+/// says itself when it ends, and what's to be on time is waited for.
 const RESTING: Duration = Duration::from_secs(1);
 /// How long after the last thing that happened it starts to: what was asked for settles.
 const SETTLED: Duration = Duration::from_secs(3);
@@ -107,8 +108,7 @@ const SETTLED: Duration = Duration::from_secs(3);
 /// something last did.
 fn rest(core: &Core, stirred: Instant) -> Duration {
     let resting = stirred.elapsed() >= SETTLED && core.play.quiet() && !core.recognizing.under_way() && !crate::transfer_view::running() && *core.shell.lock().unwrap().page() != crate::nav::Page::Transfer;
-    // A tick, or sooner for an A-B loop's end.
-    if resting { RESTING } else { core.play.wait() }
+    core.play.wait(if resting { RESTING } else { crate::play::TICK })
 }
 
 /// Start the core: `data_dir` is the app's private files folder, `language` the

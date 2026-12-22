@@ -398,10 +398,13 @@ impl Eq {
     /// One sample for `channel` (samples come interleaved, channel 0 first).
     pub fn process(&mut self, s: f32, channel: usize) -> f32 {
         if channel == 0 {
-            if self.frame.is_multiple_of(self.block) {
+            if self.frame == 0 {
                 self.update();
             }
-            self.frame = self.frame.wrapping_add(1);
+            self.frame += 1;
+            if self.frame == self.block {
+                self.frame = 0;
+            }
             self.pre_gain += self.pre_ramp;
         }
         if !self.active {

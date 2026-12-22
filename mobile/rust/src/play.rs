@@ -301,6 +301,12 @@ impl Play {
 
     /// `with`, the Listen together room too: the player plays as the room has it.
     pub(crate) fn with_room<R>(&self, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
+        self.with_queue(true, f)
+    }
+
+    /// `with_room`; `touched` is false for what leaves the queue's songs as they are (the
+    /// tick), which spares going through all of them to see whether one changed.
+    fn with_queue<R>(&self, touched: bool, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
         let np = NpState { no_lyrics: self.no_lyrics(), fullbleed: self.fullbleed() };
         let (r, effects, state, key, queue, media) = {
             let mut p = self.player.lock().unwrap();
@@ -341,13 +347,14 @@ impl Play {
                 }
             }
             let source = self.source.lock().unwrap().clone().filter(|_| !p.queue.plays_elsewhere());
-            let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects);
+            let last = self.told.lock().unwrap().queue;
+            let key = last.filter(|_| !touched).unwrap_or_else(|| queue_key(&p));
+            let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects, key);
             let clip = p.current_id().and_then(|id| self.clip_colours(id));
             let cover = self.cover.lock().unwrap().json(clip.as_ref());
             let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
             let state = state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam, np);
-            let key = queue_key(&p);
-            let queue = (self.told.lock().unwrap().queue != Some(key)).then(|| queue_json(&p));
+            let queue = (last != Some(key)).then(|| queue_json(&p));
             (r, effects, state, key, queue, media)
         };
         if let Some(state) = media {
@@ -923,31 +930,49 @@ impl Play {
     /// length, else the song's listed one; the position as the audio clock smooths it.
     pub(crate) fn position_json(&self) -> String {
         let p = self.player.lock().unwrap();
+        let (pos, total) = self.place_of(&p);
+        json!({ "pos": pos, "total": total, "playing": p.playing(), "buffering": p.buffering }).to_string()
+    }
+
+    /// Where the song is and how long it is, in seconds.
+    #[cfg(target_os = "android")]
+    pub(crate) fn place(&self) -> (f32, f32) {
+        self.place_of(&self.player.lock().unwrap())
+    }
+
+    fn place_of(&self, p: &Player) -> (f32, f32) {
         let status = &self.audio.status;
         let total = status.duration().map(|d| d.as_secs_f32()).or(p.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
-        let pos = status.position_smooth().as_secs_f32().min(total.max(0.0));
-        json!({ "pos": pos, "total": total, "playing": p.playing(), "buffering": p.buffering }).to_string()
+        (status.position_smooth().as_secs_f32().min(total.max(0.0)), total)
     }
 
     pub(crate) fn on_audio(&self, ev: AudioEvent) {
         self.with(|p| p.on_audio(ev));
     }
 
-    /// How long the events loop may wait before looking after the player again: a tick,
-    /// or less for an A-B loop's end coming sooner, which goes back on time.
-    pub(crate) fn wait(&self) -> Duration {
+    /// How long the events loop may wait before looking after the player again: `most`, or
+    /// less for what comes sooner and is to be on time (an A-B loop's end, the sleep timer,
+    /// a stretch SponsorBlock skips).
+    pub(crate) fn wait(&self, most: Duration) -> Duration {
+        let now = Instant::now();
         let due = *self.loop_due.lock().unwrap();
-        due.map_or(TICK, |at| at.saturating_duration_since(Instant::now()).min(TICK))
+        let sleep = match self.player.lock().unwrap().sleep {
+            Some(Sleep::At(at)) => Some(at),
+            _ => None,
+        };
+        let wait = [due, sleep].into_iter().flatten().map(|at| at.saturating_duration_since(now)).fold(most, Duration::min);
+        self.next_segment().map_or(wait, |s| wait.min(s))
     }
 
-    /// Nothing plays or is about to, and no room is listened with: the player needs looking
-    /// after only when something happens.
+    /// Nothing is about to start and no room is listened with: a song goes on by itself, or
+    /// none plays, and what happens to it says so. The player needs looking after only now
+    /// and then (`wait`).
     pub(crate) fn quiet(&self) -> bool {
-        if self.jam_active() || self.loop_due.lock().unwrap().is_some() {
+        if self.jam_active() {
             return false;
         }
         let p = self.player.lock().unwrap();
-        !p.playing() && !p.buffering
+        !p.buffering && p.ab_loop().is_none()
     }
 
     /// The visualizer's bands are worked out only while they're drawn (the desktop's
@@ -976,7 +1001,7 @@ impl Play {
         if self.jam.lock().unwrap().active() {
             self.with_room(Player::jam_tick);
         }
-        let looping = self.with(|p| {
+        let looping = self.with_queue(false, |p, _| {
             p.sync_sleep(Instant::now());
             p.sync_staged();
             p.sync_started();
@@ -1312,7 +1337,7 @@ pub struct MediaItem {
 /// The media controls' side: what they were told, to tell them again only what changed.
 struct MediaSide {
     sync: MediaSync,
-    /// The queue, and its place, Shuffle, Repeat and loading, as last told.
+    /// The queue (its key), and its place, Shuffle, Repeat and loading, as last told.
     told_queue: Option<u64>,
     told: Option<u64>,
     backend: Backend,
@@ -1322,8 +1347,9 @@ struct MediaSide {
 
 impl MediaSide {
     /// What the player asked for (`effects`), then what the desktop window does for the
-    /// media controls every frame. The state to send, when they need telling.
-    fn follow(&mut self, p: &Player, audio: &AudioHandle, effects: &[Effect]) -> Option<MediaState> {
+    /// media controls every frame. The state to send, when they need telling. `queue`: the
+    /// queue's key.
+    fn follow(&mut self, p: &Player, audio: &AudioHandle, effects: &[Effect], queue: u64) -> Option<MediaState> {
         let now = Instant::now();
         let mut changed = false;
         // ui::responses::pump: the cover, now a file the system can read offline.
@@ -1366,16 +1392,9 @@ impl MediaSide {
             self.sync.sent(playing, pos, now);
             changed = true;
         }
-        use std::hash::{Hash, Hasher};
-        let queue = {
-            let mut h = std::hash::DefaultHasher::new();
-            for e in &p.queue.entries {
-                e.track.id.hash(&mut h);
-            }
-            h.finish()
-        };
         let requeued = self.told_queue.replace(queue) != Some(queue);
         let key = {
+            use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
             (p.queue.index, p.queue.shuffled(), repeat_name(p.queue.repeat), p.buffering).hash(&mut h);
             h.finish()
