@@ -1,9 +1,10 @@
 // A song in a list (`widgets::track_row`, narrow): its cover (or its number on an album),
 // title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
 // a long press opens the menu, as a right click does on the desktop.
-import { memo, useEffect, useMemo, useState } from 'react';
-import { Animated, Easing, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
+import { memo } from 'react';
+import { Pressable, Text, View, processColor, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
 import { act, tr, usePlayerOf, useRatingsOf, useRowShown, type Track } from '../core';
+import { SoundBars } from '../modules/ytm-core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { useFar } from './arrive';
 import { TOUCH_DELAY } from './controls';
@@ -14,55 +15,9 @@ import { DropLine, Grip, type GripCalls } from './rowDrag';
 import { Heart, Shape } from './Rating';
 import { fmtTime } from './time';
 
-/** Each bar's two waves: their speeds (turns of a radian a second) and where it starts. */
-const WAVES: [number, number, number][] = [
-  [4.1, 2.3, 0],
-  [3.3, 5.2, 1.9],
-  [4.7, 2.9, 3.7],
-];
-const REST = [0.35, 0.6, 0.45];
-/** Every speed is so many tenths, so the waves come round again after this many seconds. */
-const EQ_LOOP = 20 * Math.PI;
-/** How many points of a loop are worked out: a dozen to the quickest wave's turn. */
-const EQ_STEPS = 600;
-const EQ_AT = Array.from({ length: EQ_STEPS + 1 }, (_, k) => k / EQ_STEPS);
-/** How tall each bar stands through a loop, 0.3 to 1 of the square. */
-let eqHeights: number[][] | null = null;
-function eqCurves(): number[][] {
-  eqHeights ??= WAVES.map(([a, b, off]) =>
-    EQ_AT.map((x) => {
-      const time = x * EQ_LOOP;
-      const wave = 0.5 + 0.3 * Math.sin(time * a + off) + 0.2 * Math.sin(time * b + off * 1.7);
-      return 0.3 + 0.7 * Math.min(1, Math.max(0, wave));
-    }),
-  );
-  return eqHeights;
-}
-
-/** The bars of a song playing (`widgets::equalizer`): two slow waves each, resting when
- * paused. The waves are handed to the system once, which moves the bars itself: nothing
- * is drawn anew here as they go. Each bar is a whole one slid down behind its own foot. */
+/** The bars of a song playing, resting when paused: SongViews.kt draws them. */
 export function Equalizer({ side, playing, color }: { side: number; playing: boolean; color: string }) {
-  const clock = useState(() => new Animated.Value(0))[0];
-  useEffect(() => {
-    if (!playing) return;
-    clock.setValue(0);
-    const a = Animated.loop(Animated.timing(clock, { toValue: 1, duration: EQ_LOOP * 1000, easing: Easing.linear, useNativeDriver: true }));
-    a.start();
-    return () => a.stop();
-  }, [playing, clock]);
-  const barW = Math.max(side * 0.22, 2);
-  const gap = barW * 0.75;
-  const drops = useMemo(() => (playing ? eqCurves().map((h) => clock.interpolate({ inputRange: EQ_AT, outputRange: h.map((amp) => side - Math.max(side * amp, barW)) })) : null), [playing, clock, side, barW]);
-  return (
-    <View style={{ width: side, height: side, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
-      {WAVES.map((_, i) => (
-        <View key={i} style={{ width: barW, height: side, borderRadius: barW / 2, overflow: 'hidden', marginLeft: i ? gap : 0 }}>
-          <Animated.View style={{ width: barW, height: side, borderRadius: barW / 2, backgroundColor: color, transform: [{ translateY: drops ? drops[i] : side - Math.max(side * REST[i], barW) }] }} />
-        </View>
-      ))}
-    </View>
-  );
+  return <SoundBars color={processColor(color)!} playing={playing} style={{ width: side, height: side }} />;
 }
 
 /** Artists' names, each with a page opening it (`widgets::linked_text`). The text

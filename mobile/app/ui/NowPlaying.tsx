@@ -8,14 +8,14 @@
 // width behind the title; a swipe down takes the panel back down, then closes Now playing.
 // A music video takes the artwork's place (`nowplaying::video_stage`), drawn by the core.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Animated, BackHandler, Easing, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, BackHandler, Easing, FlatList, Pressable, ScrollView, Text, processColor, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, go, menuOf, onLyricMenu, player, setSetting, shell, tr, useAccount, useCurrent, useInsets, useMenu, usePlayer, usePlayerOf, usePlayingFrom, useRatings, useShell, type Insets, type MenuItem, type NpTab, type Track } from '../core';
 import { colorOf, css, ForceDark, lerpColor, useTheme, withAlpha } from '../theme';
-import { Stage } from '../modules/ytm-core';
+import { SongTime, Stage } from '../modules/ytm-core';
 import { curve, easeOut, smoothstep, useLinear } from './anim';
 import { Backdrop } from './Backdrop';
-import { useHeldSeek, useLinePosition } from './Bar';
+import { useLinePosition } from './Bar';
 import { CommentsPanel } from './Comments';
 import { Fullbleed } from './Fullbleed';
 import { IconButton } from './controls';
@@ -32,7 +32,7 @@ import { SkeletonRows } from './skeleton';
 import { setVideoFull, useVideoOut, videoPip } from './VideoFull';
 import { VideoPlaceholder } from './VideoPlaceholder';
 import { tap, useSwipe } from './swipe';
-import { fmtEnd, fmtTime } from './time';
+import { fmtTime } from './time';
 
 /** Room at the sheet's sides, and at a video's: it's wider than the cover. */
 const PADX = 20;
@@ -42,6 +42,8 @@ const HEADER = 48;
  * the queue's handle with its name. */
 const ACTIONS_H = 36;
 const TIMES_H = 18;
+/** Room for each of the times, hours of them in big text too. */
+const TIME_W = 88;
 const TRANSPORT_H = 72;
 const HANDLE_H = 24;
 export const TABS_H = 84;
@@ -313,22 +315,36 @@ const toggle = () => player({ type: 'Toggle' });
 const next = () => player({ type: 'Next' });
 const repeatNext = () => player({ type: 'Repeat' });
 
-/** The seek line with the time each side under it. On its own: it's drawn several times a
- * second as the song goes, and the transport under it isn't. */
+/** The seek line with the time each side under it. They go with the song by themselves
+ * (SongViews.kt): a time written here would have the whole page laid out anew each second. */
 function Seek({ onTake }: { onTake(): void }) {
   const t = useTheme();
   const state = usePlayer();
   const { timeLeft } = useShell();
   const guest = !!state?.jam?.guest;
   // Still while paused, but for a jam's guest: the host can move the song then, untold.
-  const p = useLinePosition(!!state?.playing || guest);
-  const [shownPos, hold] = useHeldSeek(p.pos);
+  const { pos, total, follows, held, hold } = useLinePosition(!!state?.playing || guest, state?.abLoop != null);
   const chrome = t.tokens.preset.chrome ?? {};
   const seek = (secs: number) => {
     hold(secs);
     player({ type: 'Seek', ms: Math.round(secs * 1000) });
   };
-  const timeStyle = [t.font(chrome.time_weight ?? 'regular', 12), { color: t.color.textDim, opacity: chrome.time_alpha ?? 1 }];
+  const font = t.font(chrome.time_weight ?? 'regular', 12);
+  const time = (atEnd: boolean) => (
+    <Pressable onPress={toggleLeft} style={{ width: TIME_W, height: font.lineHeight, opacity: chrome.time_alpha ?? 1 }}>
+      <SongTime
+        style={{ flex: 1 }}
+        color={processColor(t.color.textDim)!}
+        follows={follows}
+        held={held ?? -1}
+        atEnd={atEnd}
+        left={timeLeft}
+        family={font.fontFamily}
+        weight={Number(font.fontWeight) || 400}
+        size={font.fontSize!}
+      />
+    </Pressable>
+  );
   // Not for a jam's guest: what plays is the host's.
   const holdAt = (secs: number, x: number, y: number) => {
     const rows = menuOf({ player: 'loop', secs });
@@ -337,14 +353,10 @@ function Seek({ onTake }: { onTake(): void }) {
   return (
     <View>
       {/* Held, it offers an A-B loop from or to there (`ab_loop::loop_menu`). */}
-      <SeekLine roomy pos={shownPos} total={p.total} seekable onSeek={seek} onTake={onTake} loop={state?.abLoop} onHold={guest ? undefined : holdAt} />
+      <SeekLine roomy pos={pos} total={total} follows={follows} held={held != null} seekable onSeek={seek} onTake={onTake} loop={state?.abLoop} onHold={guest ? undefined : holdAt} />
       <View style={{ height: TIMES_H, marginTop: -4, flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={timeStyle} onPress={toggleLeft}>
-          {fmtTime(shownPos)}
-        </Text>
-        <Text style={timeStyle} onPress={toggleLeft}>
-          {fmtEnd(shownPos, p.total, timeLeft)}
-        </Text>
+        {time(false)}
+        {time(true)}
       </View>
     </View>
   );
@@ -690,11 +702,14 @@ function JamOrder({ order }: { order: 'added' | 'listener' }) {
  * desktop's karaoke renderer; a long press on a line pops its menu up where it was. */
 const LyricsPanel = memo(function LyricsPanel({ swipeTake }: { swipeTake(): void }) {
   const at = useRef({ x: 0, y: 0 });
+  // A theme's cover filling the screen is under them, drawn by the app.
+  const fullbleed = usePlayerOf((p) => p?.fullbleed != null);
   useEffect(() => onLyricMenu((items) => openItems(items, at.current.x, at.current.y)), []);
   return (
     <View style={{ flex: 1 }}>
       <Stage
         kind="lyrics"
+        inWindow={fullbleed}
         style={{ flex: 1 }}
         onTouchStart={(e) => {
           at.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
@@ -975,14 +990,21 @@ function usePlayingFromName(): string | null {
   return usePlayingFrom()?.name ?? null;
 }
 
-/** A theme whose Now playing is flat (a colour, or the cover's as a soft gradient) has
- * it as YouTube Music does: the cover's colour, dark, down the whole sheet. */
-function Tint() {
-  const t = useTheme();
+/** Now playing's background: a theme whose Now playing is flat (a colour, or the cover's
+ * as a soft gradient) has it as YouTube Music does, the cover's colour, dark, down the
+ * whole sheet. The rest have the desktop's. */
+function Under() {
+  const mode = useTheme().tokens.preset.background?.mode;
   const accent = usePlayerOf((p) => p?.cover?.accent);
-  const mode = t.tokens.preset.background?.mode;
-  if (mode !== 'accent_gradient' && mode !== 'solid') return null;
-  return <LinearGradient pointerEvents="none" colors={tintOf(accent)} style={{ position: 'absolute', inset: 0 }} />;
+  const tint = useMemo(() => tintOf(accent), [accent]);
+  if (mode !== 'accent_gradient' && mode !== 'solid') return <Backdrop nowPlaying />;
+  // On a stage too, for the lyrics to go over it on theirs: this one's there at once.
+  return (
+    <>
+      <LinearGradient pointerEvents="none" colors={tint} style={{ position: 'absolute', inset: 0 }} />
+      <Backdrop nowPlaying tint={tint} />
+    </>
+  );
 }
 
 /** The sheet, `t` (eased) of the way up. It takes touches once it's all the way up. */
@@ -1012,8 +1034,7 @@ export const NowPlaying = memo(function NowPlaying({ t: up, open }: { t: Animate
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.3)']} style={{ position: 'absolute', top: -28, left: 0, right: 0, height: 28 }} />
       {shown || open ? (
         <ForceDark>
-          <Backdrop nowPlaying />
-          <Tint />
+          <Under />
           {fullbleed ? (
             <>
               <Fullbleed />

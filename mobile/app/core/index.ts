@@ -839,24 +839,27 @@ export function useResponses(f: (r: any) => void) {
 
 export type Position = { pos: number; total: number; playing: boolean; buffering: boolean };
 
-/** Where the song is, read about 30 times a second while `on` (the desktop bar repaints
- * at that rate while playing); once otherwise. `px`: it's for a line that many screen
- * pixels long, and read only as often as the line gains one (a three-minute song's, the
- * screen's width long, moves a pixel six times a second), half a second apart at most (the time beside it
- * counts seconds). */
+/** Where the song is, for the time beside a line: read twice a second while `on`; otherwise
+ * it's only how long the song is, and where it was some time ago. The line itself goes on
+ * without the JavaScript (`SongLine`). `px`: something drawn here moves along a line that
+ * many screen pixels long, and it's read as often as the line gains one. */
 export function usePosition(on: boolean, px?: number): Position {
   const [p, setP] = useState<Position>(() => JSON.parse(YtmCore.position()));
   const state = usePlayer();
-  const every = px && p.total > 0 ? Math.round(Math.min(500, Math.max(33, (p.total * 1000) / px))) : 33;
+  const every = !on ? 2000 : px && p.total > 0 ? Math.round(Math.min(500, Math.max(33, (p.total * 1000) / px))) : 500;
+  // Paused, nothing goes on, and what changes the song says so.
+  const reads = on || !!state?.playing;
   useEffect(() => {
     const read = () => setP((was) => share(was, JSON.parse(YtmCore.position())));
     const first = setTimeout(read, 0);
-    const id = on ? setInterval(read, every) : undefined;
+    // A song's length can come some time after the song.
+    const again = on ? read : () => setP((was) => ((now: Position) => (now.total === was.total ? was : now))(JSON.parse(YtmCore.position())));
+    const id = reads ? setInterval(again, every) : undefined;
     return () => {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, [on, state, every]);
+  }, [on, reads, state, every]);
   return p;
 }
 

@@ -46,6 +46,21 @@ object CoreHost {
     private set
   private val mediaListeners = mutableListOf<(MediaState) -> Unit>()
 
+  /** Told that the player said something, on whichever thread it did. */
+  interface PlayerWatcher {
+    fun onPlayer()
+  }
+
+  private val playerWatchers = java.util.concurrent.CopyOnWriteArraySet<PlayerWatcher>()
+
+  fun watch(w: PlayerWatcher) {
+    playerWatchers.add(w)
+  }
+
+  fun unwatch(w: PlayerWatcher) {
+    playerWatchers.remove(w)
+  }
+
   private val listener = object : Listener {
     override fun onEvent(event: Event) {
       if (event is Event.Media) {
@@ -73,6 +88,7 @@ object CoreHost {
         is Event.Content -> mapOf("kind" to "content", "revision" to event.revision.toLong())
         is Event.Media, is Event.SignIn -> return
       }
+      if (event is Event.Player) playerWatchers.forEach { it.onPlayer() }
       // The React instance may be going away (the activity closed while music plays on).
       try {
         js?.invoke(body)

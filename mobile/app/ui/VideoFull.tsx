@@ -10,7 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { go, player, shell, tr, useCurrent, useInsets, usePlayer, usePlayerOf, useShell, type PlayerState, type Track } from '../core';
 import YtmCore, { Stage } from '../modules/ytm-core';
 import { useTheme } from '../theme';
-import { useHeldSeek, useLinePosition } from './Bar';
+import { useLinePosition } from './Bar';
 import { IconButton } from './controls';
 import { I, Icon } from './icon';
 import { VideoPlaceholder } from './VideoPlaceholder';
@@ -172,8 +172,7 @@ function Overlay({
   const insets = useInsets();
   // Still while paused, but for a jam's guest: the host can move the song then, untold.
   const guest = usePlayerOf((p) => !!p?.jam?.guest);
-  const p = useLinePosition(playing || guest);
-  const [pos, hold] = useHeldSeek(p.pos);
+  const { pos, total, follows, held, hold } = useLinePosition(playing || guest, true);
   const seek = (secs: number) => {
     hold(secs);
     player({ type: 'Seek', ms: Math.round(secs * 1000) });
@@ -213,7 +212,7 @@ function Overlay({
       </View>
       {/* The seek line, 66 points over the bottom. */}
       <View style={{ position: 'absolute', left: side.left + 8, right: side.right + 8, bottom: 66, height: 0 }}>
-        <SeekLine pos={pos} total={p.total} seekable onSeek={seek} onTake={wake} />
+        <SeekLine pos={pos} total={total} follows={follows} held={held != null} seekable onSeek={seek} onTake={wake} />
       </View>
       <View pointerEvents="box-none" style={{ position: 'absolute', left: side.left, right: side.right, bottom: 6, height: 50, flexDirection: 'row', alignItems: 'center', columnGap: 2 }}>
         <IconButton glyph={I.SKIP_BACK} size={20} color={white} label={tr('ui-previous')} onPress={() => (player({ type: 'Prev' }), wake())} />
@@ -225,9 +224,9 @@ function Overlay({
           onPress={() => (player({ type: 'Toggle' }), wake())}
         />
         <IconButton glyph={I.SKIP_FORWARD} size={20} color={white} label={tr('ui-next')} onPress={() => (player({ type: 'Next' }), wake())} />
-        {p.total > 0 ? (
+        {total > 0 ? (
           <Text onPress={() => (shell({ type: 'ToggleTimeLeft' }), wake())} style={[t.font('regular', 13.5), { color: white, marginLeft: 12, fontVariant: ['tabular-nums'] }]}>
-            {fmtRunning(pos, p.total, timeLeft)}
+            {fmtRunning(pos, total, timeLeft)}
           </Text>
         ) : null}
         <View style={{ flex: 1 }} />

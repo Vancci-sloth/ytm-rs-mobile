@@ -79,6 +79,15 @@ impl Kind {
     fn pace(self) -> Duration {
         if matches!(self, Kind::Page | Kind::NowPlaying | Kind::NpOver) { DRIFT } else { Duration::ZERO }
     }
+
+    /// Of `wanted`, the pixels drawn along each side for one shown, and how many of them
+    /// make a point. The backgrounds are a cover blurred till only its colours are left:
+    /// drawn at half the screen's size, a quarter of the pixels, and scaled up as they're
+    /// shown, they look the same. The visualizer's bars have edges, so they get them all.
+    fn drawn(self, wanted: &Wanted, sharp: bool) -> ((u32, u32), f32) {
+        let (w, h) = wanted.size;
+        if self.background() && !sharp { ((w.div_ceil(2), h.div_ceil(2)), wanted.density / 2.0) } else { ((w, h), wanted.density) }
+    }
 }
 
 /// The surfaces showing the video: the last to go stops its decoding.
@@ -98,6 +107,8 @@ fn np_shown_by(on: bool) {
     use std::sync::atomic::Ordering::SeqCst;
     if on {
         NP_SHOWN.fetch_add(1, SeqCst);
+        // The visualizer's bands are worked out again (`Play::sync_spectrum`).
+        crate::api::stir();
     } else {
         let _ = NP_SHOWN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
     }
@@ -117,6 +128,7 @@ fn lyrics_shown_by(on: bool) {
     use std::sync::atomic::Ordering::SeqCst;
     if on {
         LYRICS_SHOWN.fetch_add(1, SeqCst);
+        crate::api::stir();
     } else {
         let _ = LYRICS_SHOWN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
     }
@@ -130,6 +142,8 @@ struct Wanted {
     density: f32,
     /// The pages draw light.
     light: bool,
+    /// Now playing's background is just this, from its top to its bottom.
+    tint: Option<[Color32; 2]>,
     /// On screen: hidden, it isn't drawn.
     shown: bool,
     /// Kept drawing; false once the surface goes.
@@ -144,6 +158,8 @@ struct Asked {
     input: Vec<(f64, egui::Event)>,
     /// A finger is down: frames go on, for egui to see a long press.
     touching: bool,
+    /// The first frame is on the surface: the app can show it.
+    drawn: bool,
 }
 
 type Shared = Arc<(Mutex<Asked>, Condvar)>;
@@ -161,9 +177,13 @@ struct Stage {
 
 /// While nothing moves, how often it looks whether what it shows changed.
 const IDLE: Duration = Duration::from_millis(100);
+/// The same, for one that shows nothing of what plays.
+const STILL: Duration = Duration::from_secs(5);
 /// Between a moving background's frames: a little under a 30th of a second, as the swap
 /// then waits for the next refresh.
 const DRIFT: Duration = Duration::from_millis(30);
+/// Between the lyrics' frames as they follow the song: a little under a 60th.
+const WORDS: Duration = Duration::from_millis(14);
 /// How often it looks for a video's next picture: they come 24 to 60 times a second.
 const PICTURE: Duration = Duration::from_millis(5);
 /// Between the pages' background's frames under an open Now playing, which covers it but
@@ -205,8 +225,8 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageAttach(env: JNI
         6 => Kind::NpOver,
         _ => Kind::Page,
     };
-    let wanted = Wanted { size: (width.max(1) as u32, height.max(1) as u32), density: density.max(0.5), light: light != 0, shown: true, alive: true };
-    let shared: Shared = Arc::new((Mutex::new(Asked { wanted, input: Vec::new(), touching: false }), Condvar::new()));
+    let wanted = Wanted { size: (width.max(1) as u32, height.max(1) as u32), density: density.max(0.5), light: light != 0, tint: None, shown: true, alive: true };
+    let shared: Shared = Arc::new((Mutex::new(Asked { wanted, input: Vec::new(), touching: false, drawn: false }), Condvar::new()));
     let theirs = shared.clone();
     let thread = std::thread::Builder::new().name(format!("stage-{kind:?}")).spawn(move || {
         if let Err(e) = run(&window, kind, &theirs) {
@@ -239,10 +259,39 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageResize(_env: JN
     with(handle, |a| a.wanted.size = (width.max(1) as u32, height.max(1) as u32));
 }
 
+/// The surface has its first frame. Before it there's nothing to show through the hole a
+/// `SurfaceView` makes in the app's window.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageDrawn(_env: JNIEnv, _class: JClass, handle: jlong) -> jboolean {
+    let mut drawn = false;
+    with(handle, |a| drawn = a.drawn);
+    drawn.into()
+}
+
+/// Where the song is, for the app's progress lines (SongViews.kt): its milliseconds in the
+/// high half, and how long it is in the low.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_songPlace(_env: JNIEnv, _class: JClass) -> jlong {
+    let (pos, total) = crate::api::play().map_or((0.0, 0.0), crate::play::Play::place);
+    let ms = |secs: f32| (secs.max(0.0) * 1000.0) as u32 as jlong;
+    ms(pos) << 32 | ms(total)
+}
+
 /// The pages draw light, or dark.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetLight(_env: JNIEnv, _class: JClass, handle: jlong, light: jboolean) {
     with(handle, |a| a.wanted.light = light != 0);
+}
+
+/// Now playing's background is one colour fading into another, `top` to `bottom` (as
+/// Android writes them), instead of the theme's.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_stageSetTint(_env: JNIEnv, _class: JClass, handle: jlong, top: jint, bottom: jint) {
+    let [top, bottom] = [top, bottom].map(|c| {
+        let [_, r, g, b] = c.to_be_bytes();
+        Color32::from_rgb(r, g, b)
+    });
+    with(handle, |a| a.wanted.tint = Some([top, bottom]));
 }
 
 /// The surface shows, or is hidden (and isn't drawn).
@@ -345,8 +394,9 @@ fn with(handle: jlong, f: impl FnOnce(&mut Asked)) {
     cv.notify_all();
 }
 
-/// OpenGL ES on the surface.
+/// OpenGL ES on the surface, drawn at a size of its own: the system scales it to the surface's.
 struct Gl {
+    window: NativeWindow,
     surface: egl::surface::Surface<WindowSurface>,
     context: egl::context::PossiblyCurrentContext,
     gl: Arc<glow::Context>,
@@ -355,6 +405,8 @@ struct Gl {
 impl Gl {
     fn new(window: &NativeWindow, (w, h): (u32, u32)) -> anyhow::Result<Self> {
         let raw = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window.ptr().cast()));
+        // The format is EGL's to pick, as it makes its surface.
+        window.set_buffers_geometry(w as i32, h as i32, None)?;
         // SAFETY: Android's one display, and a window kept alive by the caller while this lives.
         let display = unsafe { egl::display::Display::new(RawDisplayHandle::Android(AndroidDisplayHandle::new()))? };
         let template = ConfigTemplateBuilder::new().with_api(Api::GLES3).with_alpha_size(8).with_surface_type(ConfigSurfaceTypes::WINDOW).compatible_with_native_window(raw).build();
@@ -370,10 +422,13 @@ impl Gl {
             log::warn!("stage: no vsync: {e}");
         }
         let gl = Arc::new(unsafe { glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) });
-        Ok(Gl { surface, context, gl })
+        Ok(Gl { window: window.clone(), surface, context, gl })
     }
 
     fn resize(&self, (w, h): (u32, u32)) {
+        if let Err(e) = self.window.set_buffers_geometry(w as i32, h as i32, Some(self.window.format())) {
+            log::warn!("stage: size {w}x{h}: {e}");
+        }
         if let (Some(w), Some(h)) = (NonZeroU32::new(w), NonZeroU32::new(h)) {
             self.surface.resize(&self.context, w, h);
         }
@@ -434,9 +489,12 @@ fn passes(input: Vec<(f64, egui::Event)>, passed: f64, now: f64) -> Vec<(f64, Ve
 
 fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()> {
     let mut wanted = shared.0.lock().unwrap().wanted;
-    let gl = Gl::new(window, wanted.size)?;
+    // Settings › Appearance › Visualizer, over Now playing's background.
+    let bars = |w: &Wanted| kind == Kind::NowPlaying && w.tint.is_none() && crate::settings::flag("visualizer", false);
+    let (mut size, _) = kind.drawn(&wanted, bars(&wanted));
+    let gl = Gl::new(window, size)?;
     let mut painter = egui_glow::Painter::new(gl.gl.clone(), "", None, false).map_err(|e| anyhow::anyhow!("{e}"))?;
-    let bg = if kind.background() { Some(Background::new(&gl.gl)?) } else { None };
+    let mut bg = None;
     let ctx = egui::Context::default();
     let mut clock = Clock::default();
     let mut lyric = LyricView::default();
@@ -444,11 +502,12 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
     let mut art = None;
     let mut chrome = None;
     let mut moving = true;
+    let mut shown_first = false;
     // A video or clip is playing: its next picture is looked for.
     let mut playing_pictures = false;
     // When the last frame was started, for `Kind::pace`.
     let mut framed = Instant::now();
-    let mut size = wanted.size;
+    let mut pace = kind.pace();
     // Frames still to draw after the window's size changed: the first one after goes
     // into the buffer of the old size (Android swaps in the new one after it), so a
     // still picture would stay drawn small in a corner.
@@ -492,9 +551,12 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             } else if a.wanted.alive && a.input.is_empty() && Some(a.wanted) == drawn.map(|d| d.wanted) {
                 let wait = if moving {
                     let covered = kind == Kind::Page && crate::api::play().is_some_and(crate::play::Play::np_open);
-                    (if covered { COVERED } else { kind.pace() }).saturating_sub(framed.elapsed())
+                    (if covered { COVERED } else { pace }).saturating_sub(framed.elapsed())
                 } else if playing_pictures {
                     PICTURE
+                } else if a.wanted.tint.is_some() {
+                    // Only what the app asks of it changes it, which wakes this.
+                    STILL
                 } else {
                     IDLE
                 };
@@ -508,9 +570,15 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         if !wanted.alive {
             break;
         }
-        if wanted.size != size {
-            gl.resize(wanted.size);
-            size = wanted.size;
+        if kind.background() && wanted.tint.is_none() && bg.is_none() {
+            bg = Some(Background::new(&gl.gl)?);
+            art = None;
+        }
+        let (to, density) = kind.drawn(&wanted, bars(&wanted));
+        if to != size {
+            gl.resize(to);
+            size = to;
+            drawn = None;
             settling = 2;
         }
         let Some(play) = crate::api::play() else {
@@ -598,7 +666,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             bg.set_art(state.art.clone());
             art = Some(state.revision);
         }
-        let points = egui::vec2(size.0 as f32, size.1 as f32) / wanted.density;
+        let points = egui::vec2(size.0 as f32, size.1 as f32) / density;
         let raw = |time: f64, events: Vec<egui::Event>| {
             let mut raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, points)),
@@ -608,7 +676,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                 events,
                 ..Default::default()
             };
-            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(wanted.density);
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(density);
             raw
         };
         let passes = passes(input, passed, now);
@@ -621,6 +689,7 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             let s = crate::look::scene(choices, look, &state);
             clock.tick(&s, now);
             animated = s.playing
+                && wanted.tint.is_none()
                 && match kind {
                     Kind::Page => scene::page_moves(&s),
                     Kind::NowPlaying => scene::np_moves(&s),
@@ -650,6 +719,10 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
                             let under = kind == Kind::NowPlaying;
                             let over = kind == Kind::NpOver || !fullbleed;
                             let mut moves = false;
+                            if let Some([top, bottom]) = wanted.tint {
+                                scene::vgradient(&p, screen, top, bottom);
+                                return;
+                            }
                             if under {
                                 let d = NpDim::new(&s, false, play.on_video());
                                 moves = scene::np_under(&p, screen, now, &s, &clock, bg.as_ref(), d);
@@ -722,6 +795,9 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
             // The view asks for frames while it moves (the song, a scroll, the resume pill).
             let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
             moving = touching || delay < IDLE;
+            // The song's words move on 60 times a second, as many as the view asks for; a
+            // finger, or a scroll running on, gets every refresh the screen has.
+            pace = if touching || delay.is_zero() { Duration::ZERO } else { WORDS };
             for line in menus {
                 let items = crate::content::lyric_menu(play, line);
                 crate::api::emit(crate::api::Event::Player { json: serde_json::json!({ "type": "LyricMenu", "items": items }).to_string() });
@@ -744,6 +820,9 @@ fn run(window: &NativeWindow, kind: Kind, shared: &Shared) -> anyhow::Result<()>
         if let Err(e) = gl.surface.swap_buffers(&gl.context) {
             log::warn!("stage {kind:?}: {e}");
             std::thread::sleep(IDLE);
+        } else if !shown_first {
+            shown_first = true;
+            shared.0.lock().unwrap().drawn = true;
         }
     }
     // Nothing shows the video or the clip now: they stop decoding (picked up from the
