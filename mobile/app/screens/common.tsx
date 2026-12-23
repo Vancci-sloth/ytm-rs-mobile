@@ -26,7 +26,8 @@ function Pinned({ children }: { children: ReactNode }) {
   );
 }
 
-/** A page's scroll: `onNearEnd` when its end is less than 700 points away (Home's more).
+/** A page's scroll: `onNearEnd` when its end is less than 700 points away (Home's more),
+ * or twice what shows once it scrolls: what comes next is there by the time it's reached.
  * `hero`: the page starts with a picture under the top bar, which is told how far it
  * has scrolled. `pinned`: what stays at the page's top as the rest scrolls under it. */
 export function PageScroll({ children, onNearEnd, hero, pinned }: { children: ReactNode; onNearEnd?(): void; hero?: boolean; pinned?: ReactNode }) {
@@ -40,7 +41,8 @@ export function PageScroll({ children, onNearEnd, hero, pinned }: { children: Re
   useEffect(() => (pins ? () => topHeroScroll(0) : undefined), [pins]);
   const near = (e: { nativeEvent: NativeScrollEvent }) => {
     const n = e.nativeEvent;
-    if (onNearEnd && n.contentSize.height - (n.contentOffset.y + n.layoutMeasurement.height) < 700) onNearEnd();
+    const h = n.layoutMeasurement.height;
+    if (onNearEnd && n.contentSize.height - (n.contentOffset.y + h) < Math.max(700, 2 * h)) onNearEnd();
   };
   return (
     <ScrollView
@@ -50,7 +52,8 @@ export function PageScroll({ children, onNearEnd, hero, pinned }: { children: Re
         near(e);
         if (told) topHeroScroll(e.nativeEvent.contentOffset.y);
       }}
-      onContentSizeChange={() => onNearEnd && scroll.h > 0 && onNearEnd()}
+      // Drawn shorter than the screen, or short of its end, with no scroll to say so.
+      onContentSizeChange={(_, height) => onNearEnd && scroll.h > 0 && height - (scroll.y + scroll.h) < 700 && onNearEnd()}
       scrollEventThrottle={told ? 16 : 32}
       stickyHeaderIndices={pinned != null ? [0] : undefined}
       keyboardDismissMode="on-drag"

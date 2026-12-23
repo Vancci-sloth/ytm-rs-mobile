@@ -15,6 +15,8 @@ export type ModeColors = {
   bg: string;
   /** The theme's flat page colour (`Preset::solid`). */
   page: string;
+  /** What the pages are where they're one colour with nothing drawn on it. */
+  plain?: string | null;
   text: string;
   textDim: string;
   textFaint: string;

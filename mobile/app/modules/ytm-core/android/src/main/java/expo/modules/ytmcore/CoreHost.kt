@@ -1,5 +1,7 @@
 package expo.modules.ytmcore
 
+import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
@@ -18,6 +20,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import uniffi.ytm_mobile.Event
 import uniffi.ytm_mobile.Listener
 import uniffi.ytm_mobile.MediaState
+import kotlin.concurrent.thread
 
 /**
  * The Rust core for the whole process: started once, by the app or by the playback
@@ -46,13 +49,30 @@ object CoreHost {
     private set
   private val mediaListeners = mutableListOf<(MediaState) -> Unit>()
 
+  /** Told that the player said something, on whichever thread it did. */
+  interface PlayerWatcher {
+    fun onPlayer()
+  }
+
+  private val playerWatchers = java.util.concurrent.CopyOnWriteArraySet<PlayerWatcher>()
+
+  fun watch(w: PlayerWatcher) {
+    playerWatchers.add(w)
+  }
+
+  fun unwatch(w: PlayerWatcher) {
+    playerWatchers.remove(w)
+  }
+
   private val listener = object : Listener {
     override fun onEvent(event: Event) {
       if (event is Event.Media) {
         main.post {
-          media = event.state
+          // The queue comes only when it changed: it's the one last told.
+          val state = if (event.state.queue == null) event.state.copy(queue = media?.queue) else event.state
+          media = state
           mediaAt = SystemClock.elapsedRealtime()
-          mediaListeners.toList().forEach { it(event.state) }
+          mediaListeners.toList().forEach { it(state) }
         }
         return
       }
@@ -71,6 +91,7 @@ object CoreHost {
         is Event.Content -> mapOf("kind" to "content", "revision" to event.revision.toLong())
         is Event.Media, is Event.SignIn -> return
       }
+      if (event is Event.Player) playerWatchers.forEach { it.onPlayer() }
       // The React instance may be going away (the activity closed while music plays on).
       try {
         js?.invoke(body)
@@ -167,6 +188,26 @@ object CoreHost {
     }
     val hex = { id: Int -> String.format("#%06x", context.getColor(id) and 0xffffff) }
     uniffi.ytm_mobile.setSystemAccent(hex(android.R.color.system_accent1_200), hex(android.R.color.system_accent1_600))
+  }
+
+  /** The app left the screen, or came back to it. */
+  fun away(away: Boolean) {
+    main.removeCallbacks(tidy)
+    if (away) main.postDelayed(tidy, 10_000)
+  }
+
+  /**
+   * Has the app let go of what it no longer uses, soon after it's left and now and then
+   * while it's away. Android asks this of the apps nobody uses, and one with a song on
+   * isn't: JavaScript, with nothing to do, would keep the pages it's done with for hours.
+   */
+  private val tidy = object : Runnable {
+    override fun run() {
+      (appContext as? Application)?.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+      // Once JavaScript is through with its own.
+      main.postDelayed({ thread(name = "tidy") { CoreNative.giveBack() } }, 2_000)
+      main.postDelayed(this, 600_000)
+    }
   }
 
   fun onMedia(l: (MediaState) -> Unit) {

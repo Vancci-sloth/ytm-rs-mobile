@@ -23,6 +23,8 @@ dependencies {
   // UniFFI's Kotlin bindings (src/main/java/uniffi, written by mobile/rust/build.sh) call
   // the Rust library (src/main/jniLibs) through JNA.
   implementation "net.java.dev.jna:jna:5.17.0@aar"
+  // React Native's own fonts, for the text drawn here (SongTimeView).
+  implementation 'com.facebook.react:react-android'
   // The media session: notification, lock screen, headphone and Bluetooth buttons.
   implementation "androidx.media3:media3-session:1.9.1"
   // Its loader of covers, which the lock screen's player gets them drawn through (TajoArt).

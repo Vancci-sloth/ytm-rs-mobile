@@ -37,7 +37,9 @@ pub(crate) struct Play {
     file: PathBuf,
     started: Instant,
     /// The last state the app was told, so it's told again only when it changed.
-    told: Mutex<String>,
+    told: Mutex<Told>,
+    /// The session as last written, so it's written again only when it changed.
+    kept: Mutex<u64>,
     saved_at: Mutex<Instant>,
     cover: Mutex<Cover>,
     /// What the queue was started from (the desktop's `queue_source`): the album, playlist
@@ -69,6 +71,14 @@ pub(crate) struct Play {
     loop_due: Mutex<Option<Instant>>,
     /// The audio engine works out the visualizer's bands (`sync_spectrum`).
     spectrum: std::sync::atomic::AtomicBool,
+}
+
+/// What the app was last told of the player: the state without its queue, and the queue by
+/// its key (`queue_key`). The queue is most of a state's size and seldom what changed.
+#[derive(Default)]
+struct Told {
+    state: String,
+    queue: Option<u64>,
 }
 
 /// The playing song's lyrics as the desktop window keeps them (`lyrics`, `lyrics_extras`,
@@ -247,12 +257,13 @@ impl Play {
             player: Mutex::new(player),
             jam: Mutex::new(Session::named(crate::settings::get("jam_name").unwrap_or_default())),
             // MediaSession's controllers count the position on while playing, as Windows does.
-            media: Mutex::new(MediaSide { sync: MediaSync::new(), told: None, backend: backend.clone(), cover: Default::default() }),
+            media: Mutex::new(MediaSide { sync: MediaSync::new(), told_queue: None, told: None, backend: backend.clone(), cover: Default::default() }),
             backend,
             audio,
             file,
             started: Instant::now(),
-            told: Mutex::new(String::new()),
+            told: Mutex::default(),
+            kept: Mutex::new(0),
             saved_at: Mutex::new(Instant::now()),
             // The desktop's colours before any cover: red, over the idle backdrop.
             cover: Mutex::new(Cover { key: None, uncovered: false, art: crate::art::idle(), revision: 0, changed: -10.0 }),
@@ -278,6 +289,11 @@ impl Play {
         }
     }
 
+    /// Look at the player, changing nothing: unlike `with`, no state is worked out after.
+    pub(crate) fn read<R>(&self, f: impl FnOnce(&Player) -> R) -> R {
+        f(&self.player.lock().unwrap())
+    }
+
     /// Do `f` with the player, then tell the app what it asked for and how it stands now.
     pub(crate) fn with<R>(&self, f: impl FnOnce(&mut Player) -> R) -> R {
         self.with_room(|p, _| f(p))
@@ -285,8 +301,14 @@ impl Play {
 
     /// `with`, the Listen together room too: the player plays as the room has it.
     pub(crate) fn with_room<R>(&self, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
+        self.with_queue(true, f)
+    }
+
+    /// `with_room`; `touched` is false for what leaves the queue's songs as they are (the
+    /// tick), which spares going through all of them to see whether one changed.
+    fn with_queue<R>(&self, touched: bool, f: impl FnOnce(&mut Player, &mut Session) -> R) -> R {
         let np = NpState { no_lyrics: self.no_lyrics(), fullbleed: self.fullbleed() };
-        let (r, effects, state, media) = {
+        let (r, effects, state, key, queue, media) = {
             let mut p = self.player.lock().unwrap();
             let mut room = self.jam.lock().unwrap();
             p.jam = room.role();
@@ -325,11 +347,15 @@ impl Play {
                 }
             }
             let source = self.source.lock().unwrap().clone().filter(|_| !p.queue.plays_elsewhere());
-            let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects);
+            let last = self.told.lock().unwrap().queue;
+            let key = last.filter(|_| !touched).unwrap_or_else(|| queue_key(&p));
+            let media = self.media.lock().unwrap().follow(&p, &self.audio, &effects, key);
             let clip = p.current_id().and_then(|id| self.clip_colours(id));
             let cover = self.cover.lock().unwrap().json(clip.as_ref());
             let video = video_json(&mut p, self.np_open.load(Ordering::Relaxed), self.video_height());
-            (r, effects, state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam, np), media)
+            let state = state_json(&p, cover, source, video, crate::play_on::button(&self.audio), jam, np);
+            let queue = (last != Some(key)).then(|| queue_json(&p));
+            (r, effects, state, key, queue, media)
         };
         if let Some(state) = media {
             emit(Event::Media { state });
@@ -340,9 +366,20 @@ impl Play {
             }
         }
         let mut told = self.told.lock().unwrap();
-        if *told != state {
-            emit(Event::Player { json: state.clone() });
-            *told = state;
+        match queue {
+            Some(queue) => {
+                // The state's object, with the queue's fields in it.
+                let body = state.strip_suffix('}').unwrap_or(&state);
+                emit(Event::Player { json: format!("{body},{queue}}}") });
+                *told = Told { state, queue: Some(key) };
+            }
+            // Another thread told another queue meanwhile: the next look tells this one.
+            None if told.queue != Some(key) => {}
+            None if told.state != state => {
+                emit(Event::Player { json: state.clone() });
+                told.state = state;
+            }
+            None => {}
         }
         r
     }
@@ -521,7 +558,7 @@ impl Play {
             // The app's JavaScript started again (a reload, the activity back while the
             // music played on): it's told how the player stands, changed or not.
             "State" => {
-                self.told.lock().unwrap().clear();
+                *self.told.lock().unwrap() = Told::default();
                 self.with(|_| ());
             }
             // Listen together's page (`jam::page`): start a room, join one, leave it.
@@ -893,21 +930,49 @@ impl Play {
     /// length, else the song's listed one; the position as the audio clock smooths it.
     pub(crate) fn position_json(&self) -> String {
         let p = self.player.lock().unwrap();
+        let (pos, total) = self.place_of(&p);
+        json!({ "pos": pos, "total": total, "playing": p.playing(), "buffering": p.buffering }).to_string()
+    }
+
+    /// Where the song is and how long it is, in seconds.
+    #[cfg(target_os = "android")]
+    pub(crate) fn place(&self) -> (f32, f32) {
+        self.place_of(&self.player.lock().unwrap())
+    }
+
+    fn place_of(&self, p: &Player) -> (f32, f32) {
         let status = &self.audio.status;
         let total = status.duration().map(|d| d.as_secs_f32()).or(p.current().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
-        let pos = status.position_smooth().as_secs_f32().min(total.max(0.0));
-        json!({ "pos": pos, "total": total, "playing": p.playing(), "buffering": p.buffering }).to_string()
+        (status.position_smooth().as_secs_f32().min(total.max(0.0)), total)
     }
 
     pub(crate) fn on_audio(&self, ev: AudioEvent) {
         self.with(|p| p.on_audio(ev));
     }
 
-    /// How long the events loop may wait before looking after the player again: a tick,
-    /// or less for an A-B loop's end coming sooner, which goes back on time.
-    pub(crate) fn wait(&self) -> Duration {
+    /// How long the events loop may wait before looking after the player again: `most`, or
+    /// less for what comes sooner and is to be on time (an A-B loop's end, the sleep timer,
+    /// a stretch SponsorBlock skips).
+    pub(crate) fn wait(&self, most: Duration) -> Duration {
+        let now = Instant::now();
         let due = *self.loop_due.lock().unwrap();
-        due.map_or(TICK, |at| at.saturating_duration_since(Instant::now()).min(TICK))
+        let sleep = match self.player.lock().unwrap().sleep {
+            Some(Sleep::At(at)) => Some(at),
+            _ => None,
+        };
+        let wait = [due, sleep].into_iter().flatten().map(|at| at.saturating_duration_since(now)).fold(most, Duration::min);
+        self.next_segment().map_or(wait, |s| wait.min(s))
+    }
+
+    /// Nothing is about to start and no room is listened with: a song goes on by itself, or
+    /// none plays, and what happens to it says so. The player needs looking after only now
+    /// and then (`wait`).
+    pub(crate) fn quiet(&self) -> bool {
+        if self.jam_active() {
+            return false;
+        }
+        let p = self.player.lock().unwrap();
+        !p.buffering && p.ab_loop().is_none()
     }
 
     /// The visualizer's bands are worked out only while they're drawn (the desktop's
@@ -936,7 +1001,7 @@ impl Play {
         if self.jam.lock().unwrap().active() {
             self.with_room(Player::jam_tick);
         }
-        let looping = self.with(|p| {
+        let looping = self.with_queue(false, |p, _| {
             p.sync_sleep(Instant::now());
             p.sync_staged();
             p.sync_started();
@@ -955,15 +1020,20 @@ impl Play {
         self.ask_lyrics();
         let due = self.saved_at.lock().unwrap().elapsed() >= SAVE_EVERY;
         if due {
-            self.save();
+            // The listening count keeps its own, longer pace (`Listening::sync`).
+            self.save_session();
         }
     }
 
     /// Keep the session, where long tracks were left, Repeat and the settings (the app
     /// also asks when it goes to the background, where Android may end it).
     pub(crate) fn save(&self) {
-        *self.saved_at.lock().unwrap() = Instant::now();
         self.listening.lock().unwrap().save();
+        self.save_session();
+    }
+
+    fn save_session(&self) {
+        *self.saved_at.lock().unwrap() = Instant::now();
         let kept = {
             let p = self.player.lock().unwrap();
             Kept {
@@ -975,10 +1045,22 @@ impl Play {
             }
         };
         let Ok(text) = serde_json::to_string(&kept) else { return };
+        // Paused, nothing of it changes: the disk is left alone.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            text.hash(&mut h);
+            h.finish()
+        };
+        let mut last = self.kept.lock().unwrap();
+        if *last == key {
+            return;
+        }
         // Written beside it and moved over, so a kill midway leaves the last one whole.
         let tmp = self.file.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.file)) {
-            log::warn!("couldn't save the player: {e}");
+        match std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.file)) {
+            Ok(()) => *last = key,
+            Err(e) => log::warn!("couldn't save the player: {e}"),
         }
     }
 
@@ -995,6 +1077,11 @@ impl Play {
     /// Hosting a room.
     pub(crate) fn jam_host(&self) -> bool {
         self.jam.lock().unwrap().is_host()
+    }
+
+    /// Now playing is open, over the pages.
+    pub(crate) fn np_open(&self) -> bool {
+        self.np_open.load(Ordering::Relaxed)
     }
 
     /// Now playing opened or closed: the Song/Video switch is looked into while it's open.
@@ -1090,14 +1177,21 @@ struct NpState {
     fullbleed: Value,
 }
 
-/// How the player stands, for the app's player bar, Now playing and queue.
-fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value, np: NpState) -> String {
-    // In minutes left, rounded up, so the state doesn't change on every tick.
-    let sleep = match p.sleep {
-        Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
-        Some(Sleep::SongEnd) => json!("songEnd"),
-        None => Value::Null,
-    };
+/// Tells one queue from another as `queue_json` writes them, without writing it.
+fn queue_key(p: &Player) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    p.queue.entries.len().hash(&mut h);
+    for e in &p.queue.entries {
+        e.track.hash(&mut h);
+        e.jam.as_ref().and_then(|j| j.by.as_deref()).hash(&mut h);
+        p.queue.is_mixed(&e.track.id).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The queue's fields of a state (`"queue": […], "added": […]`), told only when they change.
+fn queue_json(p: &Player) -> String {
     let queue: Vec<&Track> = p.queue.entries.iter().map(|e| &e.track).collect();
     // A jam's songs say who added them, and Smart shuffle's say so (`queue_list`).
     let added: Vec<Option<String>> = p
@@ -1109,10 +1203,21 @@ fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, pl
             None => p.queue.is_mixed(&e.track.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
         })
         .collect();
+    let json = |v: serde_json::Result<String>| v.unwrap_or_else(|_| "[]".into());
+    format!(r#""queue":{},"added":{}"#, json(serde_json::to_string(&queue)), json(serde_json::to_string(&added)))
+}
+
+/// How the player stands, for the app's player bar, Now playing and queue; the queue itself
+/// apart (`queue_json`).
+fn state_json(p: &Player, cover: Value, source: Option<Target>, video: Value, play_on: Value, jam: Value, np: NpState) -> String {
+    // In minutes left, rounded up, so the state doesn't change on every tick.
+    let sleep = match p.sleep {
+        Some(Sleep::At(at)) => json!({ "minutes": at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60) }),
+        Some(Sleep::SongEnd) => json!("songEnd"),
+        None => Value::Null,
+    };
     json!({
         "type": "State",
-        "queue": queue,
-        "added": added,
         "index": p.queue.index,
         "generation": p.generation,
         "playing": p.playing(),
@@ -1215,7 +1320,8 @@ pub struct MediaState {
     pub position_ms: u64,
     pub shuffle: bool,
     pub repeat: String,
-    pub queue: Vec<MediaItem>,
+    /// `None` while it's the one last told.
+    pub queue: Option<Vec<MediaItem>>,
     pub index: Option<u32>,
 }
 
@@ -1231,7 +1337,8 @@ pub struct MediaItem {
 /// The media controls' side: what they were told, to tell them again only what changed.
 struct MediaSide {
     sync: MediaSync,
-    /// The queue, Shuffle, Repeat and loading as last told.
+    /// The queue (its key), and its place, Shuffle, Repeat and loading, as last told.
+    told_queue: Option<u64>,
     told: Option<u64>,
     backend: Backend,
     /// The song's cover, once it's a file of ours (`media_cover`).
@@ -1240,8 +1347,9 @@ struct MediaSide {
 
 impl MediaSide {
     /// What the player asked for (`effects`), then what the desktop window does for the
-    /// media controls every frame. The state to send, when they need telling.
-    fn follow(&mut self, p: &Player, audio: &AudioHandle, effects: &[Effect]) -> Option<MediaState> {
+    /// media controls every frame. The state to send, when they need telling. `queue`: the
+    /// queue's key.
+    fn follow(&mut self, p: &Player, audio: &AudioHandle, effects: &[Effect], queue: u64) -> Option<MediaState> {
         let now = Instant::now();
         let mut changed = false;
         // ui::responses::pump: the cover, now a file the system can read offline.
@@ -1284,16 +1392,14 @@ impl MediaSide {
             self.sync.sent(playing, pos, now);
             changed = true;
         }
+        let requeued = self.told_queue.replace(queue) != Some(queue);
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
-            for e in &p.queue.entries {
-                e.track.id.hash(&mut h);
-            }
             (p.queue.index, p.queue.shuffled(), repeat_name(p.queue.repeat), p.buffering).hash(&mut h);
             h.finish()
         };
-        if self.told.replace(key) != Some(key) {
+        if self.told.replace(key) != Some(key) || requeued {
             changed = true;
         }
         if !changed {
@@ -1314,18 +1420,16 @@ impl MediaSide {
             position_ms: ms(pos),
             shuffle: p.queue.shuffled(),
             repeat: repeat_name(p.queue.repeat).to_owned(),
-            queue: p
-                .queue
-                .entries
-                .iter()
-                .map(|e| MediaItem {
+            queue: requeued.then(|| {
+                let item = |e: &crate::player::queue::Entry| MediaItem {
                     id: e.track.id.clone(),
                     title: e.track.title.clone(),
                     artist: e.track.artist_line(),
                     art: crate::backend::art_url(&e.track),
                     duration_ms: e.track.duration.map(|d| d as u64 * 1000),
-                })
-                .collect(),
+                };
+                p.queue.entries.iter().map(item).collect()
+            }),
             index: p.queue.index.map(|i| i as u32),
         })
     }

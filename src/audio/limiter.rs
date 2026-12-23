@@ -27,8 +27,8 @@ pub struct Limiter {
     /// The last `lookahead` frames, interleaved; the oldest is the next out.
     delay: Vec<f32>,
     at: usize,
-    /// The peaks of the frames in `delay`, in falling order from the oldest: the front
-    /// is the loudest still to come out.
+    /// The peaks over the ceiling of the frames in `delay`, in falling order from the
+    /// oldest: the front is the loudest still to come out.
     peaks: VecDeque<(u64, f32)>,
     frame: u64,
     lookahead: u64,
@@ -73,7 +73,11 @@ impl Limiter {
     /// earlier out.
     pub fn process(&mut self, s: f32, channel: usize) -> f32 {
         let out = std::mem::replace(&mut self.delay[self.at], s);
-        self.at = (self.at + 1) % self.delay.len();
+        // Compared, not divided: this runs for every sample.
+        self.at += 1;
+        if self.at == self.delay.len() {
+            self.at = 0;
+        }
         self.peak = self.peak.max(s.abs());
         if channel + 1 >= self.channels {
             self.end_frame();
@@ -83,18 +87,24 @@ impl Limiter {
 
     fn end_frame(&mut self) {
         let peak = std::mem::take(&mut self.peak);
-        while self.peaks.back().is_some_and(|&(_, p)| p <= peak) {
-            self.peaks.pop_back();
+        if peak > CEILING {
+            while self.peaks.back().is_some_and(|&(_, p)| p <= peak) {
+                self.peaks.pop_back();
+            }
+            self.peaks.push_back((self.frame, peak));
         }
-        self.peaks.push_back((self.frame, peak));
         while self.peaks.front().is_some_and(|&(f, _)| f + self.lookahead <= self.frame) {
             self.peaks.pop_front();
         }
         self.frame += 1;
-        let loudest = self.peaks.front().map_or(0.0, |&(_, p)| p);
-        let want = if (self.frame < self.boost_until || self.on.load(Ordering::Relaxed)) && loudest > CEILING { CEILING / loudest } else { 1.0 };
-        let k = if want < self.gain { self.attack } else { self.release };
-        self.gain += (want - self.gain) * k;
+        let want = match self.peaks.front() {
+            Some(&(_, loudest)) if self.frame < self.boost_until || self.on.load(Ordering::Relaxed) => CEILING / loudest,
+            _ => 1.0,
+        };
+        if want != self.gain {
+            let k = if want < self.gain { self.attack } else { self.release };
+            self.gain += (want - self.gain) * k;
+        }
     }
 }
 

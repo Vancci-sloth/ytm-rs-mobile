@@ -1,7 +1,7 @@
 // A card (`widgets::card`): the cover, square or round for an artist, its title on up to
 // two lines and a linked subtitle, ⋮ for its menu. Its play button rests on the item
 // playing (as pause or play) and rises in while it's pressed; tapping the card opens it.
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Animated, Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 import { act, getPlayer, usePlayerOf, type Card as CardData, type PlayerState, type Target } from '../core';
 import { useTheme } from '../theme';
@@ -37,7 +37,7 @@ export function playTarget(target: Target) {
   else act({ type: 'PlayCollection', target, shuffle: false });
 }
 
-export function Card({ card, width, even }: { card: CardData; width: number; even?: boolean }) {
+export const Card = memo(function Card({ card, width, even }: { card: CardData; width: number; even?: boolean }) {
   const t = useTheme();
   const [pressed, setPressed] = useState(false);
   const active = useActive(card.target);
@@ -101,4 +101,4 @@ export function Card({ card, width, even }: { card: CardData; width: number; eve
       </Animated.View>
     </View>
   );
-}
+});

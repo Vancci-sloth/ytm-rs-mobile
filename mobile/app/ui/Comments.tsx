@@ -1,7 +1,7 @@
 // Now playing's Comments panel (`ui::comments::panel`), as the core keeps it
 // (mobile/rust/src/comments_view.rs): the count with Top and Newest, the box to comment
 // in, then the comments, their replies opening under them, and "Show more".
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { FlatList, Image, Pressable, Text, TextInput, View } from 'react-native';
 import { act, commentsAct, useAccount, useComments, type CommentRow } from '../core';
 import { useTheme } from '../theme';
@@ -39,7 +39,7 @@ function Field({ value, hint, onChange }: { value: string; hint: string; onChang
   );
 }
 
-function Comment({ c, texts, signedIn, replyDraft, sending }: { c: Extract<CommentRow, { kind: 'comment' }>; texts: Record<string, string>; signedIn: boolean; replyDraft: string; sending: boolean }) {
+const Comment = memo(function Comment({ c, texts, signedIn, replyDraft, sending }: { c: Extract<CommentRow, { kind: 'comment' }>; texts: Record<string, string>; signedIn: boolean; replyDraft: string; sending: boolean }) {
   const t = useTheme();
   const size = c.depth === 0 ? 32 : 24;
   const [draft, setDraft] = useState(replyDraft);
@@ -114,7 +114,7 @@ function Comment({ c, texts, signedIn, replyDraft, sending }: { c: Extract<Comme
       </View>
     </View>
   );
-}
+});
 
 /** The box at the top (`composer`): signed in, a field to comment in; signed out, a
  * prompt to sign in. */
@@ -167,7 +167,7 @@ function Composer({ texts, signedIn, canCompose, draft: kept, sending, note }: {
   );
 }
 
-export function CommentsPanel({ onScroll }: { onScroll(): void }) {
+export const CommentsPanel = memo(function CommentsPanel({ onScroll }: { onScroll(): void }) {
   const t = useTheme();
   const c = useComments();
   if (!c) return null;
@@ -226,4 +226,4 @@ export function CommentsPanel({ onScroll }: { onScroll(): void }) {
       />
     </View>
   );
-}
+});

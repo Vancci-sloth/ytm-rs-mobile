@@ -104,7 +104,7 @@ pub(crate) fn tokens(choices: &Choices, cover: Color32) -> Value {
     let was = theme::light();
     let modes = [false, true].map(|light| {
         theme::set_light(light);
-        mode(p, &choices.accent, cover)
+        mode(p, choices, cover)
     });
     theme::set_light(was);
     let a = &p.app;
@@ -202,13 +202,25 @@ pub(crate) fn scene(choices: &Choices, p: &'static preset::Preset, s: &crate::pl
     }
 }
 
+/// The pages' background where it's one colour and nothing else (`scene::page`): the app
+/// paints it itself, without a surface to draw it on. Light or dark as `theme::set_light`
+/// has it.
+fn plain(p: &preset::Preset, choices: &Choices) -> Option<Color32> {
+    if choices.flat_bg {
+        return Some(preset::hex(&choices.flat_color).unwrap_or_else(|| p.solid()));
+    }
+    let washed = p.app.page_wash.is_some() && !theme::light();
+    (crate::scene::page_mode(p) == preset::BgMode::Solid && !washed).then(|| if theme::file_background().is_some() { theme::bg() } else { p.solid() })
+}
+
 /// The colours for light or dark pages, as `theme::set_light` has it.
-fn mode(p: &preset::Preset, accent_choice: &str, cover: Color32) -> Value {
+fn mode(p: &preset::Preset, choices: &Choices, cover: Color32) -> Value {
     let light = theme::light();
-    let accent = accent(p, accent_choice, cover);
+    let accent = accent(p, &choices.accent, cover);
     json!({
         "bg": hex(theme::bg()),
         "page": hex(p.solid()),
+        "plain": plain(p, choices).map(hex),
         "text": hex(theme::text()),
         "textDim": hex(theme::text_dim()),
         "textFaint": hex(theme::text_faint()),
@@ -267,6 +279,10 @@ mod tests {
         assert_eq!(t["dark"]["accent"], "#ffe0e8");
         assert_ne!(t["light"]["accent"], "#ffe0e8");
         assert!(t["preset"]["app"].is_object());
+        // Pages of one colour say which; ones with the cover's art don't.
+        assert!(t["dark"]["plain"].is_null());
+        let flat = Choices { flat_bg: true, flat_color: "#102030".into(), ..Default::default() };
+        assert_eq!(tokens(&flat, theme::RED)["dark"]["plain"], "#102030");
         assert!(!theme::light());
     }
 }

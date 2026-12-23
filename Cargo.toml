@@ -133,6 +133,26 @@ strip = true
 # must fail that request, not close the app.
 panic = "unwind"
 
+# Small rather than fast, where fast is never noticed: what finds speakers, reads and writes
+# a file's tags or a settings file now and then, and what waits for the network anyway
+# (its encryption is ring's, and what's played and drawn stays at 3).
+[profile.release.package]
+mdns-sd = { opt-level = "s" }
+mp4ameta = { opt-level = "s" }
+lofty = { opt-level = "s" }
+ron = { opt-level = "s" }
+plist = { opt-level = "s" }
+roxmltree = { opt-level = "s" }
+zip = { opt-level = "s" }
+tar = { opt-level = "s" }
+reqwest = { opt-level = "s" }
+hyper = { opt-level = "s" }
+hyper-util = { opt-level = "s" }
+h2 = { opt-level = "s" }
+http = { opt-level = "s" }
+tungstenite = { opt-level = "s" }
+url = { opt-level = "s" }
+
 # Keep debug builds usable: optimize dependencies (decoders, egui) even in dev.
 [profile.dev.package."*"]
 opt-level = 2
@@ -143,6 +163,8 @@ egui_system_font_provider = "0.37.0"
 tokio = { version = "1.53.2", features = ["test-util"] }
 
 [build-dependencies]
+# Packs the languages into the binary (build/generated.rs).
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 winresource = "0.1.31"
 
 # egui's text layout with one change for right-to-left text (#141): see the ytm-rs notes

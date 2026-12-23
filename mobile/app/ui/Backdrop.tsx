@@ -1,22 +1,26 @@
 // What the app is drawn over: the desktop's own background (`shell::background`, and
 // Now playing's `nowplaying::backdrop`), the Kawarp shader moving the cover's colours,
-// drawn by the core on a surface of its own (mobile/rust/src/stage.rs).
-import { Animated, StyleSheet } from 'react-native';
+// drawn by the core on a surface of its own (mobile/rust/src/stage.rs). Pages of one plain
+// colour need none: they're painted here.
+import { Animated, processColor, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { usePlayer } from '../core';
+import { usePlayerOf } from '../core';
 import { Stage } from '../modules/ytm-core';
 import { colorOf, useTheme } from '../theme';
 import { topScrollY } from './TopBar';
 
-export function Backdrop({ light, nowPlaying }: { light?: boolean; nowPlaying?: boolean }) {
-  return <Stage kind={nowPlaying ? 'nowPlaying' : 'page'} light={!!light} pointerEvents="none" style={StyleSheet.absoluteFill} />;
+/** `tint`: Now playing's is this, from its top to its bottom, instead of the desktop's. */
+export function Backdrop({ light, nowPlaying, tint }: { light?: boolean; nowPlaying?: boolean; tint?: readonly [string, string] }) {
+  const { plain } = useTheme().color;
+  if (plain && !nowPlaying) return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: plain }]} />;
+  return <Stage kind={nowPlaying ? 'nowPlaying' : 'page'} light={!!light} tint={tint?.map((c) => processColor(c)!)} pointerEvents="none" style={StyleSheet.absoluteFill} />;
 }
 
 /** Home's glow on a theme with flat pages that glows in the cover's colour (YouTube
  * Music's): the playing song's colour down the top of the screen, gone as the page scrolls. */
 export function PageGlow() {
   const t = useTheme();
-  const cover = usePlayer()?.cover?.accent;
+  const cover = usePlayerOf((p) => p?.cover?.accent);
   if (t.light || t.tokens.preset.background?.mode !== 'accent_gradient' || t.tokens.preset.app?.page_bg !== 'solid') return null;
   // Nothing playing: a quiet violet, as the app's own colour.
   const own = cover ? colorOf(cover) : [96, 84, 120];

@@ -48,11 +48,17 @@ pub(crate) fn flag(key: &str, default: bool) -> bool {
 }
 
 pub(crate) fn put(key: &str, value: impl Into<String>) {
+    let value = value.into();
     kept(|m| {
-        m.insert(key.to_owned(), value.into());
+        if m.get(key) == Some(&value) {
+            return;
+        }
+        m.insert(key.to_owned(), value);
         match serde_json::to_string(m) {
             Ok(text) => {
-                if let Err(e) = std::fs::write(file(), text) {
+                // Beside it and moved over it: closed midway, the last one is left whole.
+                let (file, tmp) = (file(), file().with_extension("json.tmp"));
+                if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file)) {
                     log::warn!("couldn't keep the settings: {e}");
                 }
             }

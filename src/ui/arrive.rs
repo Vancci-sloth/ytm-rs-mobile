@@ -57,7 +57,8 @@ pub fn group(ui: &Ui, key: impl Hash + std::fmt::Debug) -> Option<f64> {
         return None;
     }
     let id = Id::unique("arrive").with(key);
-    let at = ui.ctx().data(|d| d.get_temp::<Shown>(shown_id()).and_then(|s| s.groups.get(&id).copied()));
+    // In place: a copy would take every group on the page along, for each group on it.
+    let at = super::widgets::peek_temp(ui.ctx(), shown_id(), |s: &Shown| s.groups.get(&id).copied()).flatten();
     if at.is_some() {
         return at;
     }

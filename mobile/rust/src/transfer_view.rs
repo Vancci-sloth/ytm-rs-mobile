@@ -1245,6 +1245,11 @@ pub(crate) fn card(backend: &Backend) -> Value {
 
 // ------------------------------------------------------------------------- polling
 
+/// A transfer is under way.
+pub(crate) fn running() -> bool {
+    XFER.get().is_some_and(|x| x.running())
+}
+
 /// Between events: tell the user when the transfer needs them or finished, start the next
 /// of several, and check synced playlists when they're due (`poll`). The core runs only
 /// while the app is shown or playing, so checks wait for that. Whether the library and

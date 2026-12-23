@@ -4,6 +4,7 @@
 //! picture, the cover's clip, and the glow around them.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use egui::ColorImage;
@@ -380,5 +381,19 @@ impl Play {
             None if seg.end >= duration - 1.0 => self.with(|p| if p.repeats_one() { p.play_current() } else { p.next() }),
             _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
         }
+    }
+
+    /// How long until the next stretch to skip comes, while what plays has one ahead: a tick
+    /// at least, for one that stays (an A-B loop inside it).
+    pub(super) fn next_segment(&self) -> Option<Duration> {
+        let status = &self.audio.status;
+        if !sponsorblock() || !status.playing.load(Ordering::Relaxed) {
+            return None;
+        }
+        let (pos, duration) = (status.position_smooth().as_secs_f64(), status.duration()?.as_secs_f64());
+        let v = self.videos.lock().unwrap();
+        let (_, segs) = v.segments.as_ref()?;
+        let next = segs.iter().filter(|s| s.fits(duration) && pos < s.end - 0.3).map(|s| s.start - pos).min_by(f64::total_cmp)?;
+        Some(Duration::from_secs_f64((next / (status.speed() as f64).max(0.1)).max(super::TICK.as_secs_f64())))
     }
 }

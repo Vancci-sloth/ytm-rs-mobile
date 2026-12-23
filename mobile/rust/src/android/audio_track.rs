@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
-use jni::objects::{GlobalRef, JObject};
+use jni::objects::{GlobalRef, JObject, JValue};
+use jni::signature::{Primitive, ReturnType};
 use jni::{JNIEnv, JavaVM};
 
 // android.media's constants.
@@ -35,8 +36,8 @@ const THREAD_PRIORITY_AUDIO: i32 = -16;
 
 /// How much the track holds ahead of what's heard, so a pause or a seek is heard soon.
 const BUFFER_MS: u32 = 100;
-/// How much is written at a time.
-const CHUNK_MS: u32 = 10;
+/// How much is written at a time: each write goes through Java.
+const CHUNK_MS: u32 = 20;
 /// How often the writing thread measures how far behind what it's written the speakers are.
 const MEASURE_EVERY: u32 = 1000 / CHUNK_MS;
 
@@ -162,6 +163,8 @@ impl Writer<'_> {
         let len = frames as i32 * self.channels as i32;
         let array = checked(env, |env| env.new_float_array(len))?;
         let stamp = checked(env, |env| env.new_object("android/media/AudioTimestamp", "()V", &[]))?;
+        // Looked up once: by name at every write it cost more than the write.
+        let write = checked(env, |env| env.get_method_id("android/media/AudioTrack", "write", "([FIII)I"))?;
         let mut chunk = vec![0.0f32; len as usize];
         let mut written: i64 = 0;
         let mut chunks: u32 = 0;
@@ -172,7 +175,9 @@ impl Writer<'_> {
             checked(env, |env| env.set_float_array_region(&array, 0, &chunk))?;
             let mut at = 0;
             while at < len && !self.stop.load(Ordering::Relaxed) {
-                let wrote = checked(env, |env| env.call_method(self.track, "write", "([FIII)I", &[(&array).into(), at.into(), (len - at).into(), WRITE_BLOCKING.into()])?.i())?;
+                let args = [JValue::from(&array), at.into(), (len - at).into(), WRITE_BLOCKING.into()].map(|v| v.as_jni());
+                // SAFETY: the method, its arguments and what it returns are as looked up above.
+                let wrote = checked(env, |env| unsafe { env.call_method_unchecked(self.track, write, ReturnType::Primitive(Primitive::Int), &args) }?.i())?;
                 if wrote < 0 {
                     return Err(format!("write returned {wrote}"));
                 }

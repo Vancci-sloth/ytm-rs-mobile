@@ -3,9 +3,10 @@
 // play/pause. Now playing slides up behind it as the bar fades away: the transport is Now
 // playing's own there. Swiping it sideways is next and previous; a long press anywhere
 // but its buttons is the desktop's right click there, the song's menu.
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, PixelRatio, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
-import { go, player, shell, useCurrent, usePlayer, usePosition, useShell, tr } from '../core';
+import { memo, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, PixelRatio, Pressable, Text, View, processColor, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { getPlayer, go, onPlayerEvent, player, shell, useCurrent, usePlayer, usePosition, useShell, tr, type Position } from '../core';
+import { SongLine } from '../modules/ytm-core';
 import { colorOf, css, useTheme, withAlpha, type Theme } from '../theme';
 import { Cover } from './Cover';
 import { M, MIcon } from './icon';
@@ -23,35 +24,59 @@ export function barFill(t: Theme, alpha?: number): string {
   return c ? css(withAlpha(colorOf(c), a)) : t.panel(a);
 }
 
-/** Where the bar shows a seek until the song gets there (`seek_wheel_seeked`): within a
- * second of it, or two seconds on. */
-export function useHeldSeek(pos: number) {
-  const [held, setHeld] = useState<{ to: number; at: number } | null>(null);
-  // There: let it go as it's drawn.
-  if (held && Math.abs(pos - held.to) <= 1) setHeld(null);
+/** How long after a seek the place is still asked for with the song paused: the sound gets
+ * there once it has loaded that far. */
+const AFTER_SEEK_MS = 10_000;
+
+/** Whether a line has the song to follow: while `on`, and for a while after a seek with the
+ * song paused, so the line goes where it's sent. */
+export function useFollows(on: boolean) {
+  const [sought, setSought] = useState(0);
+  useEffect(() => onPlayerEvent((e) => e.type === 'Seeked' && !getPlayer()?.playing && setSought(Date.now())), []);
+  useEffect(() => {
+    if (!sought) return;
+    const id = setTimeout(() => setSought(0), AFTER_SEEK_MS);
+    return () => clearTimeout(id);
+  }, [sought]);
+  return on || sought > 0;
+}
+
+/** Where the song is (`usePosition`), for a seek line: `follows`, whether the line has it to
+ * follow, and `held`, where it shows a seek until the song gets there (`seek_wheel_seeked`:
+ * within a second of it, or two seconds on). The line and its times follow it by themselves:
+ * unless something `drawn` here goes with it too, `pos` is only where it was when the player
+ * last changed. */
+export function useLinePosition(on: boolean, drawn: boolean) {
+  const { width } = useWindowDimensions();
+  const [held, setHeld] = useState<{ to: number; at: number; from: Position } | null>(null);
+  // The knob is drawn here: where it always shows, it goes with the line.
+  const knob = !!useTheme().tokens.choices.seekKnob;
+  const follows = useFollows(on);
+  const p = usePosition(follows && (drawn || knob || held != null), knob ? width * PixelRatio.get() : undefined);
+  // There, by a place read since: let it go as it's drawn.
+  if (held && p !== held.from && Math.abs(p.pos - held.to) <= 1) setHeld(null);
   useEffect(() => {
     if (!held) return;
     const id = setTimeout(() => setHeld((h) => (h === held ? null : h)), Math.max(0, held.at + 2000 - Date.now()));
     return () => clearTimeout(id);
   }, [held]);
-  return [held ? held.to : pos, (to: number) => setHeld({ to, at: Date.now() })] as const;
+  return { pos: held?.to ?? p.pos, total: p.total, follows, held: held?.to ?? null, hold: (to: number) => setHeld({ to, at: Date.now(), from: p }) };
 }
 
-/** How far the song is: a line the bar's width, read while it plays. */
+/** How far the song is: a line the bar's width. */
 function Progress({ on }: { on: boolean }) {
   const t = useTheme();
   const chrome = t.tokens.preset.chrome;
-  const p = usePosition(on, useWindowDimensions().width * PixelRatio.get());
+  const follows = useFollows(on);
   const px = chrome.progress_px ?? 3;
-  const frac = p.total > 0 ? Math.min(1, Math.max(0, p.pos / p.total)) : 0;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: px, backgroundColor: t.glass(chrome.progress_track ?? 0.12) }}>
-      <View style={{ width: `${frac * 100}%`, height: px, backgroundColor: t.color.accent }} />
+      <SongLine color={processColor(t.color.accent)!} follows={follows} part={-1} style={{ height: px }} />
     </View>
   );
 }
 
-export function Bar({ swipe }: { swipe: Swipe }) {
+export const Bar = memo(function Bar({ swipe }: { swipe: Swipe }) {
   const t = useTheme();
   const state = usePlayer();
   const frame = useShell();
@@ -116,4 +141,4 @@ export function Bar({ swipe }: { swipe: Swipe }) {
       <Progress on={!!state?.playing && !open} />
     </View>
   );
-}
+});

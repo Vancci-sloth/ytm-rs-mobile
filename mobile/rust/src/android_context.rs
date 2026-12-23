@@ -35,6 +35,23 @@ pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_onNetworkChanged(
     crate::proxy::set_network_state(metered != 0, cellular != 0, down_kbps.max(0) as u32);
 }
 
+/// Gives back to the phone the memory already freed that the allocator keeps at hand.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_ytmcore_CoreNative_giveBack(_env: JNIEnv, _class: JClass) {
+    unsafe extern "C" {
+        fn mallopt(option: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    /// All of it, which Android has from its version 14 on.
+    const PURGE_ALL: std::ffi::c_int = -104;
+    const PURGE: std::ffi::c_int = -101;
+    // SAFETY: no pointers go in, and an Android without the option answers 0 and does nothing.
+    unsafe {
+        if mallopt(PURGE_ALL, 0) == 0 {
+            mallopt(PURGE, 0);
+        }
+    }
+}
+
 /// Takes (`on`) or lets go of Wi-Fi's multicast lock: without it Android drops the
 /// multicast answers speakers give to the search for them (`destination::discover`).
 pub(crate) fn multicast_lock(on: bool) -> Result<(), String> {

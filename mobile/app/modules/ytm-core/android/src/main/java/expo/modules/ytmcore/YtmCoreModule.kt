@@ -19,6 +19,10 @@ object CoreNative {
   @JvmStatic
   external fun onNetworkChanged(metered: Boolean, cellular: Boolean, downKbps: Int)
 
+  /** Gives back to the phone the memory already freed that the allocator keeps at hand. */
+  @JvmStatic
+  external fun giveBack()
+
   /** Draws on `surface` (mobile/rust/src/stage.rs): a handle for the calls below, or 0. */
   @JvmStatic
   external fun stageAttach(surface: android.view.Surface, kind: Int, width: Int, height: Int, density: Float, light: Boolean): Long
@@ -26,14 +30,26 @@ object CoreNative {
   @JvmStatic
   external fun stageResize(handle: Long, width: Int, height: Int)
 
+  /** Whether its first frame is on the surface. */
+  @JvmStatic
+  external fun stageDrawn(handle: Long): Boolean
+
   @JvmStatic
   external fun stageSetLight(handle: Long, light: Boolean)
+
+  /** Now playing's background is one colour fading into another, instead of the theme's. */
+  @JvmStatic
+  external fun stageSetTint(handle: Long, top: Int, bottom: Int)
 
   @JvmStatic
   external fun stageSetShown(handle: Long, shown: Boolean)
 
   @JvmStatic
   external fun stageTouch(handle: Long, action: Int, pointer: Int, first: Boolean, x: Float, y: Float)
+
+  /** Where the song is, its milliseconds in the high half, and how long it is, in the low. */
+  @JvmStatic
+  external fun songPlace(): Long
 
   /** Stops drawing; back once nothing draws on the surface any more. */
   @JvmStatic
@@ -90,6 +106,41 @@ class YtmCoreModule : Module() {
       Prop("light") { view: StageView, light: Boolean ->
         view.light = light
       }
+      Prop("tint") { view: StageView, tint: IntArray? ->
+        view.tint = tint
+      }
+      Prop("inWindow") { view: StageView, inWindow: Boolean ->
+        view.inWindow = inWindow
+      }
+      OnViewDidUpdateProps { view: StageView ->
+        view.show()
+      }
+    }
+
+    View(SongLineView::class) {
+      Name("SongLine")
+      Prop("color") { view: SongLineView, color: Int -> view.color = color }
+      Prop("follows") { view: SongLineView, follows: Boolean -> view.follows = follows }
+      Prop("part") { view: SongLineView, part: Float -> view.part = part }
+    }
+
+    View(SongTimeView::class) {
+      Name("SongTime")
+      Prop("color") { view: SongTimeView, color: Int -> view.color = color }
+      Prop("follows") { view: SongTimeView, follows: Boolean -> view.follows = follows }
+      Prop("atEnd") { view: SongTimeView, atEnd: Boolean -> view.atEnd = atEnd }
+      Prop("left") { view: SongTimeView, left: Boolean -> view.left = left }
+      Prop("held") { view: SongTimeView, held: Float -> view.held = held }
+      Prop("family") { view: SongTimeView, family: String? -> view.family = family }
+      Prop("weight") { view: SongTimeView, weight: Int -> view.weight = weight }
+      Prop("size") { view: SongTimeView, size: Float -> view.size = size }
+      OnViewDidUpdateProps { view: SongTimeView -> view.dress() }
+    }
+
+    View(SoundBarsView::class) {
+      Name("SoundBars")
+      Prop("color") { view: SoundBarsView, color: Int -> view.color = color }
+      Prop("playing") { view: SoundBarsView, playing: Boolean -> view.playing = playing }
     }
 
     OnCreate {
@@ -98,6 +149,14 @@ class YtmCoreModule : Module() {
 
     OnDestroy {
       CoreHost.js = null
+    }
+
+    OnActivityEntersBackground {
+      CoreHost.away(true)
+    }
+
+    OnActivityEntersForeground {
+      CoreHost.away(false)
     }
 
     Function("start") { language: String ->

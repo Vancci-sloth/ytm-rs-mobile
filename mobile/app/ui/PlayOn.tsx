@@ -4,7 +4,7 @@
 // speaker picked, to watch it connect or pick again; a tap outside or Back closes it.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, BackHandler, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import { readPlayOn, setSetting, useInsets, type PlayOn, type PlayOnSpeaker } from '../core';
+import { readPlayOn, setSetting, share, useInsets, type PlayOn, type PlayOnSpeaker } from '../core';
 import { useTheme } from '../theme';
 import { I, Icon } from './icon';
 
@@ -47,7 +47,12 @@ function Popup({ at }: { at: Open }) {
   const [fade] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
-    const timer = setInterval(() => open && set({ ...open, view: readPlayOn(false) }), POLL_MS);
+    const timer = setInterval(() => {
+      if (!open) return;
+      // Drawn again only when a speaker came, went or connected.
+      const view = share(open.view, readPlayOn(false));
+      if (view !== open.view) set({ ...open, view });
+    }, POLL_MS);
     fade.setValue(0);
     Animated.timing(fade, { toValue: 1, duration: t.dur(0.12), useNativeDriver: true }).start();
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {

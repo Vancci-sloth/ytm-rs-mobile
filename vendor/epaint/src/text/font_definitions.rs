@@ -6,7 +6,9 @@ use crate::text::{FontData, FontFamily, font_provider::FontProvider};
 use crate::text::FontTweak;
 
 #[cfg(feature = "default_fonts")]
-use epaint_default_fonts::{EGUI_ICONS, HACK_REGULAR, UBUNTU_LIGHT};
+use epaint_default_fonts::EGUI_ICONS;
+#[cfg(all(feature = "default_fonts", not(feature = "no_text_fonts")))]
+use epaint_default_fonts::{HACK_REGULAR, UBUNTU_LIGHT};
 #[cfg(feature = "monochrome_emoji_fonts")]
 use epaint_default_fonts::{EMOJI_ICON, NOTO_EMOJI_REGULAR};
 
@@ -124,15 +126,18 @@ impl Default for FontDefinitions {
 
         let mut families = BTreeMap::new();
 
-        font_data.insert(
-            "Hack".to_owned(),
-            Arc::new(FontData::from_static(HACK_REGULAR)),
-        );
+        #[cfg(not(feature = "no_text_fonts"))]
+        {
+            font_data.insert(
+                "Hack".to_owned(),
+                Arc::new(FontData::from_static(HACK_REGULAR)),
+            );
 
-        font_data.insert(
-            "Ubuntu-Light".to_owned(),
-            Arc::new(FontData::from_static(UBUNTU_LIGHT)),
-        );
+            font_data.insert(
+                "Ubuntu-Light".to_owned(),
+                Arc::new(FontData::from_static(UBUNTU_LIGHT)),
+            );
+        }
 
         // The handful of icons in `egui::special_emojis`, which no platform font has:
         font_data.insert(
@@ -176,14 +181,14 @@ impl Default for FontDefinitions {
                 .collect()
         };
 
-        families.insert(
-            FontFamily::Monospace,
-            family(&[
-                "Hack",
-                "Ubuntu-Light", // fallback for √ etc
-            ]),
-        );
-        families.insert(FontFamily::Proportional, family(&["Ubuntu-Light"]));
+        let (mono, text): (&[&str], &[&str]) = if cfg!(feature = "no_text_fonts") {
+            (&[], &[])
+        } else {
+            // Ubuntu-Light: fallback for √ etc
+            (&["Hack", "Ubuntu-Light"], &["Ubuntu-Light"])
+        };
+        families.insert(FontFamily::Monospace, family(mono));
+        families.insert(FontFamily::Proportional, family(text));
 
         Self {
             font_data,

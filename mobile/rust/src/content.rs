@@ -30,7 +30,9 @@ mod export;
 mod link;
 pub(crate) mod player_menu;
 mod playlists;
+mod previews;
 mod queue;
+mod ratings;
 mod related;
 mod select;
 mod suggest;
@@ -89,6 +91,23 @@ impl HomeCache {
                 }
             }
         });
+    }
+}
+
+/// How long a page that came isn't asked for again on going back to it (`still_fresh`), as
+/// lists aren't (`lists::Lists::visit`). Pulled down, it always is.
+const FRESH: Duration = Duration::from_secs(5 * 60);
+
+/// The pages `FRESH` goes for, by name. History and the library change with what's played
+/// and saved, so they're always asked for.
+fn kept_page(page: &Page) -> Option<&'static str> {
+    match page {
+        Page::Home => Some("home"),
+        Page::Explore => Some("explore"),
+        Page::Artist(_) => Some("artist"),
+        Page::Recap => Some("recap"),
+        Page::Library(LibTab::Uploads) => Some("uploads"),
+        _ => None,
     }
 }
 
@@ -232,6 +251,9 @@ pub(crate) struct Content {
     loads: u64,
     page_load: u64,
     home_load: u64,
+    /// When each of the pages that keep a while last came (`kept_page`): gone back to
+    /// before `FRESH` is over, they aren't asked for again.
+    came: HashMap<&'static str, Instant>,
     /// The page has nothing to show yet and waits for it.
     loading: bool,
     load_failed: bool,
@@ -263,7 +285,7 @@ pub(crate) struct Content {
     queue_pending: Vec<(Target, bool)>,
     /// The first songs of the playlists Home shows as panels (`ShelfLook::Panels`), the
     /// ones still to ask for, and how many are on their way.
-    previews: HashMap<String, Vec<Track>>,
+    previews: previews::Previews,
     previews_wanted: VecDeque<String>,
     previews_asked: HashSet<String>,
     previews_out: usize,
@@ -276,6 +298,7 @@ pub(crate) struct Content {
     /// Song ratings for the rows on show and the song playing (`App::ratings`), and the
     /// rows' songs the app last said were on show.
     song_ratings: crate::song_ratings::Ratings,
+    ratings_kept: ratings::Kept,
     rows_shown: Vec<String>,
     /// When the ratings may next ask for one: the event loop looks then.
     ratings_wake: Option<Instant>,
@@ -290,6 +313,8 @@ pub(crate) struct Outcome {
     pub(crate) go: Option<Page>,
     /// Put this on the clipboard (Copy link).
     pub(crate) copy: Option<String>,
+    /// The list it was about isn't here as the app has it: it's told again with its songs.
+    pub(crate) stale: bool,
 }
 
 fn str_of<'a>(v: &'a Value, key: &str) -> anyhow::Result<&'a str> {
@@ -486,6 +511,7 @@ impl Content {
             loads: 0,
             page_load: 0,
             home_load: 0,
+            came: HashMap::new(),
             loading: false,
             load_failed: false,
             offline: false,
@@ -505,7 +531,7 @@ impl Content {
             find: ListFind::default(),
             play_pending: None,
             play_pending_from: None,
-            previews: HashMap::new(),
+            previews: previews::Previews::new(),
             previews_wanted: VecDeque::new(),
             previews_asked: HashSet::new(),
             previews_out: 0,
@@ -515,10 +541,12 @@ impl Content {
             channels_asked: None,
             switching_to: None,
             song_ratings: Default::default(),
+            ratings_kept: ratings::Kept::new(),
             rows_shown: Vec::new(),
             ratings_wake: None,
         };
-        // Its panels' first songs aren't kept: asked for again.
+        content.ratings_kept.recall(content.backend.playlist_cache_scope(), &mut content.song_ratings);
+        content.previews.recall(content.backend.playlist_cache_scope());
         content.want_previews();
         content
     }
@@ -658,7 +686,7 @@ impl Content {
     /// your own playlist shown, or the queue's song `entry` played from a row of yours.
     pub(crate) fn remove_act(&self, row: Option<usize>, entry: Option<usize>, play: &Play) -> Option<Value> {
         if let Some(i) = entry {
-            let row = play.with(|p| p.queue.entries.get(i).and_then(|e| e.row.clone()))?;
+            let row = play.read(|p| p.queue.entries.get(i).and_then(|e| e.row.clone()))?;
             self.own_row(&row, play)?;
             return Some(json!({ "type": "RemoveQueuedFromPlaylist", "playlist": row.playlist, "setId": row.set_id }));
         }
@@ -946,7 +974,6 @@ impl Content {
             "signingIn": self.signing_in.load(Ordering::Relaxed),
             "name": self.account_name,
             "avatar": self.account_avatar,
-            "revision": REVISION.load(Ordering::Relaxed),
         })
     }
 
@@ -988,11 +1015,13 @@ impl Content {
     /// what's shown is asked for again as this one's.
     fn on_logged_in(&mut self, v: bool, play: &Play) {
         self.logged_in = v;
+        self.came.clear();
         // A question about adding to the last account's playlist goes with it.
         if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
             self.dialog = None;
         }
         self.song_ratings.reset();
+        self.ratings_kept.recall(self.backend.playlist_cache_scope(), &mut self.song_ratings);
         self.channels = None;
         self.channels_asked = None;
         crate::ui::saved::reset(v);
@@ -1029,7 +1058,7 @@ impl Content {
         play.set_source(None);
         self.play_pending = None;
         self.queue_pending.clear();
-        self.previews.clear();
+        self.previews.recall(self.backend.playlist_cache_scope());
         self.previews_wanted.clear();
         self.previews_asked.clear();
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
@@ -1114,6 +1143,7 @@ impl Content {
         // A page still looked up from a link isn't the newest place to go any more.
         self.link_page_left();
         let req = match &self.page.clone() {
+            page if self.still_fresh(page) => None,
             Page::Home if !self.home_loading => {
                 self.home_loading = true;
                 self.home_mood = false;
@@ -1190,9 +1220,33 @@ impl Content {
         self.changed();
     }
 
+    /// `page` is here and came a moment ago: going back and forth between pages doesn't
+    /// download the same ones over and over.
+    fn still_fresh(&self, page: &Page) -> bool {
+        let here = match page {
+            Page::Home => self.home.is_some() && !self.home_mood,
+            Page::Explore => self.explore.is_some(),
+            Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
+            Page::Recap => self.recap.is_some(),
+            Page::Library(LibTab::Uploads) => self.uploads.is_some(),
+            _ => false,
+        };
+        here && kept_page(page).and_then(|k| self.came.get(k)).is_some_and(|t| t.elapsed() < FRESH)
+    }
+
+    /// `page` just came (`still_fresh`).
+    fn came(&mut self, page: &Page) {
+        if let Some(k) = kept_page(page) {
+            self.came.insert(k, Instant::now());
+        }
+    }
+
     /// The page shown asked for again (its tab tapped again, Try again, pulled down): as the
     /// desktop's `refresh`, lists and searches load even when fresh.
     pub(crate) fn refresh(&mut self) {
+        if let Some(k) = kept_page(&self.page) {
+            self.came.remove(k);
+        }
         if let Some(id) = self.page_list().map(str::to_owned)
             && let Some(s) = self.lists.load(&id, matches!(self.page, Page::Album(_)), false)
         {
@@ -1263,10 +1317,10 @@ impl Content {
     fn heard(&self, play: &Play) -> Option<Value> {
         use crate::ytm::SongRating;
         let pending = self.pending_unlikes();
-        let heard = play.with(|p| p.playing_as().or_else(|| p.current()).cloned())?;
+        let heard = play.read(|p| p.playing_as().or_else(|| p.current()).cloned())?;
         // Its own rating once read, over Liked Music, which may not have loaded yet or
         // lists another version of it (`heard_liked`, #933).
-        let liked = play.with(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.song_ratings.is_liked(&t.id, &self.liked)));
+        let liked = play.read(|p| [p.playing_as(), p.current()].into_iter().flatten().any(|t| self.song_ratings.is_liked(&t.id, &self.liked)));
         let disliked = self.song_ratings.get(&heard.id) == Some(SongRating::Dislike);
         Some(json!({ "track": heard, "liked": liked && !pending.contains(&heard.id), "disliked": disliked }))
     }
@@ -1317,7 +1371,7 @@ impl Content {
         // The song playing and, while another stands in for it, the one listed: their hearts
         // are read when Liked Music can't tell them, as after resuming before it loads (#933).
         let logged_in = self.logged_in;
-        let (playing, listed, generation) = play.with(|p| {
+        let (playing, listed, generation) = play.read(|p| {
             let playing = p.playing_id().filter(|id| logged_in && !id.is_empty()).map(str::to_owned);
             let listed = p.current_id().filter(|id| logged_in && !id.is_empty() && Some(*id) != playing.as_deref()).map(str::to_owned);
             (playing, listed, p.generation)
@@ -1372,6 +1426,7 @@ impl Content {
     /// the new language.
     pub(crate) fn locale_changed(&mut self) {
         self.hl = crate::settings::locale().hl;
+        self.came.clear();
         self.search = None;
         self.scoped.clear();
         self.mood = None;
@@ -1473,6 +1528,7 @@ impl Content {
     /// Looked after between answers (the desktop does it each frame): offline, the page is
     /// asked for again now and then; a request for more of Home that went quiet is let go.
     pub(crate) fn tick(&mut self) {
+        self.ratings_kept.tick(&self.song_ratings);
         let now = Instant::now();
         if self.load_failed && self.offline {
             let next = *self.online_check.get_or_insert(now + self.online_wait);
@@ -1509,6 +1565,9 @@ impl Content {
                 self.previews_out = self.previews_out.saturating_sub(1);
                 self.previews.insert(id, tracks);
                 self.ask_previews();
+                if self.previews_out == 0 {
+                    self.previews.save();
+                }
             }
             Resp::QuickPicksMore { seed, tracks } => {
                 let hl = self.hl;
@@ -1525,6 +1584,7 @@ impl Content {
             }
             Resp::Explore(e) => {
                 self.explore = Some(e);
+                self.came(&Page::Explore);
                 self.loading = false;
             }
             Resp::Mood(m) => {
@@ -1561,6 +1621,7 @@ impl Content {
                 if let Some(channel) = a.channel_id.clone() {
                     a.subscribed = self.subscribed_shown(&channel, a.subscribed, a.asked);
                 }
+                self.came(&Page::Artist(a.id.clone()));
                 self.artist = Some(a);
             }
             Resp::ArtistReleases { id, asked, shelf, page } => {
@@ -1596,11 +1657,13 @@ impl Content {
             // A music video an unlike of both versions left as it was: as it was read.
             Resp::RatingRead { video_id, rating } => {
                 self.song_ratings.read_back(&video_id, rating);
+                self.ratings_kept.changed();
                 emit(Event::Player { json: json!({ "type": "Ratings" }).to_string() });
                 return;
             }
             Resp::SongRating { video_id, round, rating } => {
                 self.song_ratings.finish(video_id, round, rating, self.clock());
+                self.ratings_kept.changed();
                 // Only the ratings changed, and a page's rows ask for hundreds: the app reads
                 // those again (`ratings`), not every page it shows.
                 emit(Event::Player { json: json!({ "type": "Ratings" }).to_string() });
@@ -1661,6 +1724,7 @@ impl Content {
                 self.other_half_unliked(other);
             }
             Resp::Disliked { video_id, skip_generation, ok } => {
+                self.ratings_kept.changed();
                 let id = std::slice::from_ref(&video_id);
                 if ok {
                     self.lists.edits.confirm_likes(id, &[]);
@@ -1687,6 +1751,7 @@ impl Content {
                 }
             }
             Resp::RatingRemoved { video_id, was_disliked, ok } => {
+                self.ratings_kept.changed();
                 if ok {
                     self.song_ratings.confirm(&video_id, crate::ytm::SongRating::Indifferent);
                     if was_disliked {
@@ -1826,6 +1891,7 @@ impl Content {
             }
             Resp::Recap(r) => {
                 self.recap = Some(r);
+                self.came(&Page::Recap);
                 if self.page == Page::Recap {
                     self.loading = false;
                 }
@@ -1836,6 +1902,7 @@ impl Content {
             }
             Resp::Uploads(t) => {
                 self.set_uploads(t);
+                self.came(&Page::Library(LibTab::Uploads));
                 if self.page == Page::Library(LibTab::Uploads) {
                     self.loading = false;
                 }
@@ -1900,6 +1967,9 @@ impl Content {
         }
         self.home = Some(HomeState { chips, shelves: page.shelves, continuation: page.continuation, loading_more: None, picks_loading: false, picks_expanded: false });
         self.home_loading = false;
+        if !self.home_mood {
+            self.came(&Page::Home);
+        }
         if self.page == Page::Home {
             self.loading = false;
         }
@@ -1920,6 +1990,7 @@ impl Content {
             let ShelfKind::Cards(cards) = &s.kind else { continue };
             for c in cards {
                 if let Target::Playlist(id) = &c.target
+                    && self.previews.get(id).is_none()
                     && self.previews_asked.insert(id.clone())
                 {
                     self.previews_wanted.push_back(id.clone());
@@ -2093,6 +2164,15 @@ impl Content {
         Some(QueueFill { id: id.to_owned(), load: o.load, ran_out: false })
     }
 
+    /// The songs of the list kept as `id`, when they're the ones the app shows: as many as
+    /// it says (`count`), with the same song (`song`) at the row tapped.
+    fn whole_list(&self, id: &str, v: &Value) -> Option<Vec<Track>> {
+        let tracks = &self.lists.get(id)?.c.tracks;
+        let row = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let same = v["count"].as_u64() == Some(tracks.len() as u64) && tracks.get(row).is_some_and(|t| v["song"].as_str() == Some(t.id.as_str()));
+        same.then(|| tracks.clone())
+    }
+
     /// `tracks` to play from the playlist the queue now plays from: each knows its row
     /// when they're all of it as kept here, in its order (`collections::listed`).
     fn listed(&self, source: Option<&Target>, tracks: Vec<Track>) -> Vec<Entry> {
@@ -2154,6 +2234,18 @@ impl Content {
             play.with_room(|p, s| p.jam_request(s, cmd));
             return Ok(out);
         }
+        // A whole list as shown, by its name (`list_view`'s `list`).
+        let whole = match v.get("list").and_then(Value::as_str).filter(|_| matches!(v["type"].as_str(), Some("Play" | "Shuffle"))) {
+            None => None,
+            Some(id) => match self.whole_list(id, &v) {
+                Some(tracks) => Some(tracks),
+                None => {
+                    out.stale = true;
+                    return Ok(out);
+                }
+            },
+        };
+        let songs = || -> anyhow::Result<Vec<Track>> { whole.map_or_else(|| of(&v, "tracks"), Ok) };
         // Another play asked for: a song's link still being looked up is dropped
         // (`playback::drop_pending_play`).
         if matches!(str_of(&v, "type")?, "Play" | "PlayFound" | "QueueJump" | "Shuffle" | "PlayCollection" | "PlayFrom" | "Radio" | "Mix") {
@@ -2163,19 +2255,19 @@ impl Content {
             // In someone else's room, what would change its playback goes to the host
             // instead (`jam::guest_action`).
             "Play" | "PlayFound" if play.jam_guest() => {
-                let tracks: Vec<Track> = of(&v, "tracks")?;
+                let tracks = songs()?;
                 let i = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 play.with_room(|p, s| p.jam_guest_play(s, tracks, i));
             }
             "Shuffle" | "PlayCollection" | "PlayFrom" | "QueueCollection" if play.jam_guest() => toast(crate::tr!("jam-add-one")),
             // A row: the list from it. The song playing pauses or goes on instead.
             kind @ ("Play" | "PlayFound") => {
-                let tracks: Vec<Track> = of(&v, "tracks")?;
+                let tracks = songs()?;
                 let i = v.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let current = play.with(|p| p.current_id().map(str::to_owned));
+                let current = play.read(|p| p.current_id().map(str::to_owned));
                 // Unless it's tapped in another list than the queue's: then it plays again
                 // from there, and the queue is that list (`actions::click_replays`).
-                if tracks.get(i).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && play.with(|p| p.resume_at.is_none()) && !self.tap_replays(play) {
+                if tracks.get(i).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && play.read(|p| p.resume_at.is_none()) && !self.tap_replays(play) {
                     play.with(|p| p.toggle());
                 } else if tracks.get(i).is_some_and(|t| !hidden(t)) {
                     let source = self.page_source();
@@ -2193,7 +2285,7 @@ impl Content {
                 }
             }
             "Shuffle" => {
-                let tracks: Vec<Track> = of(&v, "tracks")?;
+                let tracks = songs()?;
                 if !tracks.is_empty() {
                     let source = self.page_source();
                     let fill = self.page_fill(&tracks);
@@ -2230,7 +2322,7 @@ impl Content {
                 let id = str_of(&v, "id")?.to_owned();
                 let song = str_of(&v, "song")?.to_owned();
                 let target = Target::Playlist(id.clone());
-                if play.with(|p| p.current_id() == Some(song.as_str())) && play.source().as_ref() == Some(&target) {
+                if play.read(|p| p.current_id() == Some(song.as_str())) && play.source().as_ref() == Some(&target) {
                     play.with(|p| p.toggle());
                 } else if self.lists.get(&id).is_some() {
                     self.play_opened(&id, false, Some(&song), play);
@@ -2262,7 +2354,7 @@ impl Content {
                 Target::Song(t) if hidden(&t) => {}
                 // Hosting a room, a song tapped plays now and what people queued stays after it.
                 Target::Song(t) if play.jam_host() => {
-                    if play.with(|p| p.current_id() != Some(t.id.as_str())) {
+                    if play.read(|p| p.current_id() != Some(t.id.as_str())) {
                         play.with_room(|p, s| {
                             let entry = s.host_entry(t, false);
                             p.queue.play_now(entry);
@@ -2272,8 +2364,8 @@ impl Content {
                     }
                 }
                 // Autoplay off: the song plays on its own (#648).
-                Target::Song(t) if !play.with(|p| p.settings.autoplay) => {
-                    if play.with(|p| p.current_id() != Some(t.id.as_str())) {
+                Target::Song(t) if !play.read(|p| p.settings.autoplay) => {
+                    if play.read(|p| p.current_id() != Some(t.id.as_str())) {
                         play.set_source(None);
                         play.with(|p| {
                             p.radio_pending = None;
@@ -2344,7 +2436,7 @@ impl Content {
             "Download" => {
                 let track: Track = of(&v, "track")?;
                 toast(crate::tr!("status-downloading", title = track.title.as_str()));
-                let for_video = play.with(|p| if p.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { p.current_id().map(str::to_owned) } else { None });
+                let for_video = play.read(|p| if p.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { p.current_id().map(str::to_owned) } else { None });
                 self.backend.request(Req::Download { track, for_video });
             }
             // These need an account: as the desktop says, signed out.
@@ -2494,7 +2586,7 @@ impl Content {
             "Dislike" => {
                 let t: Track = of(&v, "track")?;
                 let id = Some(t.id.as_str());
-                let skip_generation = play.with(|p| (p.current_id() == id || p.playing_id() == id).then_some(p.generation));
+                let skip_generation = play.read(|p| (p.current_id() == id || p.playing_id() == id).then_some(p.generation));
                 self.rating(|r| r == t.id);
                 self.set_liked(std::slice::from_ref(&t), false);
                 self.backend.request(Req::Dislike { video_id: t.id, skip_generation });
@@ -2531,7 +2623,7 @@ impl Content {
             }
             // Up next's Save queue to a playlist: each of its songs once, as Add to playlist.
             "SaveQueue" => {
-                let tracks = play.with(|p| p.queue.songs_once());
+                let tracks = play.read(|p| p.queue.songs_once());
                 if !tracks.is_empty() {
                     return self.act(&json!({ "type": "AddToPlaylist", "tracks": tracks }).to_string(), play);
                 }
@@ -2879,7 +2971,7 @@ impl Content {
                 }
             },
             Page::Library(LibTab::Downloads) => {
-                let allow_song = play.with(|p| p.allows_song_versions());
+                let allow_song = play.read(|p| p.allows_song_versions());
                 self.downloads_view(page, hide, allow_song)
             }
             Page::Library(LibTab::Uploads) => match self.uploads.clone() {
@@ -2932,7 +3024,7 @@ impl Content {
             o.insert("select".into(), self.select_view(page));
         }
         self.playlists_view(page, &mut body, play);
-        json!({ "state": state, "data": body, "revision": REVISION.load(Ordering::Relaxed) })
+        json!({ "state": state, "data": body })
     }
 
     fn home_view(&self, shows: &dyn Fn(&Track) -> bool, cards: &dyn Fn(&[Card]) -> Vec<Card>) -> Value {
@@ -3112,6 +3204,8 @@ impl Content {
         let own = self.logged_in && !c.is_album && !matches!(id, "LM" | "SE") && c.owned;
         let (description, credit) = description_json(c.description.as_deref());
         json!({
+            // What it's kept as here, for a play of all of it (`whole_list`).
+            "list": id,
             "id": c.id,
             "isAlbum": c.is_album,
             // Its Download, and More › Keep downloaded (`pages.rs`).

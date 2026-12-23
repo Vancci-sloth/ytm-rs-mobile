@@ -1,7 +1,7 @@
 // Home's shelves that aren't a row of cards, laid out as YouTube Music's app has them
 // (`model::ShelfLook`): Speed dial's squares with their names on them, a playlist's panel
 // with its first songs, and Daily discover's wide pictures. What each holds is the core's.
-import { useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, go, tr, type Card as CardData, type Track } from '../core';
@@ -30,7 +30,7 @@ const DIAL_SIDE = 3;
 const DIAL_GAP = 4;
 const DIAL_SHADE = 28;
 
-function DialTile({ card, side }: { card: CardData; side: number }) {
+const DialTile = memo(function DialTile({ card, side }: { card: CardData; side: number }) {
   const t = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={card.title} onPress={() => open(card)} onLongPress={menuOf(card)} delayLongPress={400} unstable_pressDelay={TOUCH_DELAY}>
@@ -48,7 +48,7 @@ function DialTile({ card, side }: { card: CardData; side: number }) {
       )}
     </Pressable>
   );
-}
+});
 
 /** Speed dial's heading (`pages::speed_dial_shelf`): History at its end, where all that was
  * played is, and the section's ⋮. */
@@ -157,10 +157,11 @@ const PANEL_H = 16 + PANEL_COVER + 16 + 48 + 8 + PANEL_SONGS * 64 + 8;
 /** A playlist as a panel: its cover, its name and whose it is with Play beside them, and
  * its first songs, each playing the playlist from there. `songs`: none while they're
  * still on their way. */
-function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width: number }) {
+const Panel = memo(function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width: number }) {
   const t = useTheme();
   const active = useActive(card.target);
   const id = 'Playlist' in card.target ? card.target.Playlist : null;
+  const playFrom = useCallback((_: number, track: Track) => id && act({ type: 'PlayFrom', id, song: track.id }), [id]);
   return (
     <View style={{ width, height: PANEL_H, borderRadius: 16, backgroundColor: t.glass(0.13), paddingHorizontal: 16, paddingTop: 16 }}>
       <Pressable accessibilityRole="button" accessibilityLabel={card.title} onPress={() => open(card)} onLongPress={menuOf(card)} delayLongPress={400} unstable_pressDelay={TOUCH_DELAY}>
@@ -187,7 +188,7 @@ function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width:
       </Pressable>
       <View style={{ marginTop: 8 }}>
         {songs
-          ? songs.slice(0, PANEL_SONGS).map((track) => <SongRow key={track.id} preview track={track} onPress={() => id && act({ type: 'PlayFrom', id, song: track.id })} />)
+          ? songs.slice(0, PANEL_SONGS).map((track) => <SongRow key={track.id} preview track={track} onPress={playFrom} />)
           : Array.from({ length: PANEL_SONGS }, (_, i) => (
               <View key={i} style={{ height: 64, flexDirection: 'row', alignItems: 'center' }}>
                 <View style={{ width: 48, height: 48, borderRadius: t.tokens.radius.thumb, backgroundColor: t.glass(0.07) }} />
@@ -200,7 +201,7 @@ function Panel({ card, songs, width }: { card: CardData; songs?: Track[]; width:
       </View>
     </View>
   );
-}
+});
 
 /** Playlists as panels (From your library, From the community), a panel a swipe.
  * `songs`: each playlist's first songs, by its id. */
@@ -232,7 +233,7 @@ export function PanelsShelf({ title, cards, songs, more, menu }: { title: string
 
 /** A picture nearly as wide as the page, its name and who's on it over its top. A song's
  * has Play in its corner; the rest open, and say so with an arrow after the name. */
-function WideCard({ card, side }: { card: CardData; side: number }) {
+const WideCard = memo(function WideCard({ card, side }: { card: CardData; side: number }) {
   const t = useTheme();
   const active = useActive(card.target);
   const song = !opensPage(card);
@@ -262,7 +263,7 @@ function WideCard({ card, side }: { card: CardData; side: number }) {
       )}
     </Pressable>
   );
-}
+});
 
 /** Daily discover: its mix, then the songs picked for the day, a picture a swipe. */
 export function WideShelf({ title, cards, more, menu }: { title: string; cards: CardData[]; more?: { label: string; onPress(): void }; menu?: ShelfMenu | null }) {

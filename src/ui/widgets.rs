@@ -783,11 +783,15 @@ fn steady_url(ctx: &egui::Context, base: &str, px: u32) -> String {
     let want = sized(base, px);
     let id = egui::Id::unique(("cover-shown", base));
     let ready = matches!(egui::Image::new(want.as_str()).load_for_size(ctx, Vec2::splat(px as f32)), Ok(egui::load::TexturePoll::Ready { .. }));
+    let last = ctx.data(|d| d.get_temp::<u32>(id));
     if ready {
-        ctx.data_mut(|d| d.insert_temp(id, px));
+        // Written when it changes: every cover on screen comes through here each frame.
+        if last != Some(px) {
+            ctx.data_mut(|d| d.insert_temp(id, px));
+        }
         return want;
     }
-    match ctx.data(|d| d.get_temp::<u32>(id)) {
+    match last {
         Some(shown) if shown != px => sized(base, shown),
         _ => want,
     }
@@ -1717,15 +1721,21 @@ impl PlayingSong {
     }
 }
 
+/// Reads what was kept under `id` with `insert_temp` where it is; `get_temp` copies it out.
+pub fn peek_temp<T: 'static, R>(ctx: &egui::Context, id: egui::Id, read: impl FnOnce(&T) -> R) -> Option<R> {
+    ctx.data(|d| d.get_temp_raw(egui::util::id_type_map::RawKey::new::<T>(id)).and_then(|v| (v as &dyn std::any::Any).downcast_ref::<T>()).map(read))
+}
+
 /// `Some(playing)` when `target` is what's loaded: the current song, or the album /
-/// playlist / artist the queue came from.
+/// playlist / artist the queue came from. Asked by every card and its play button.
 pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
-    let np = ui.ctx().data(|d| d.get_temp::<NowPlaying>(NowPlaying::id()))?;
-    let hit = match target {
-        Target::Song(t) => np.song.is(&t.id),
-        t => np.source.as_ref() == Some(t),
-    };
-    hit.then_some(np.playing)
+    peek_temp(ui.ctx(), NowPlaying::id(), |np: &NowPlaying| {
+        let hit = match target {
+            Target::Song(t) => np.song.is(&t.id),
+            t => np.source.as_ref() == Some(t),
+        };
+        hit.then_some(np.playing)
+    })?
 }
 
 /// Round button glyph: pause bars while `active` is playing, otherwise a play triangle.
@@ -2122,15 +2132,45 @@ pub fn digits_at(ui: &Ui, right: Pos2, s: &str, font: egui::FontId, color: Color
     time_at(ui, right, Align2::RIGHT_CENTER, s, font, color)
 }
 
+/// A line of text's exact advance, not its galley's rounded-out size.
+fn advance(g: &egui::Galley) -> f32 {
+    g.rows.first().map_or(0.0, |r| r.row.size.x)
+}
+
+/// How wide `font` draws each digit, measured once per font, size and screen scale: a list
+/// asks for every time on it, each frame.
+fn digit_widths(ui: &Ui, font: &egui::FontId) -> [f32; 10] {
+    /// The fonts installed ([`theme::fonts_generation`]), and the pass they were first seen on.
+    type Seen = (u32, u64);
+    let ctx = ui.ctx();
+    let (fonts, pass) = (theme::fonts_generation(), ctx.cumulative_pass_nr());
+    let seen_id = egui::Id::unique("digit-widths-fonts");
+    let since = match ctx.data(|d| d.get_temp::<Seen>(seen_id)) {
+        Some((f, since)) if f == fonts => since,
+        _ => {
+            ctx.data_mut(|d| d.insert_temp(seen_id, (fonts, pass)));
+            pass
+        }
+    };
+    let id = egui::Id::unique(("digit-widths", font, ctx.pixels_per_point().to_bits()));
+    if let Some((_, widths)) = ctx.data(|d| d.get_temp::<(u32, [f32; 10])>(id)).filter(|(f, _)| *f == fonts) {
+        return widths;
+    }
+    let widths = std::array::from_fn(|d| advance(&ui.painter().layout_no_wrap(char::from(b'0' + d as u8).to_string(), font.clone(), Color32::WHITE)));
+    // Fonts installed during a pass draw from the next one on: this one still has the old.
+    if pass > since {
+        ctx.data_mut(|d| d.insert_temp(id, (fonts, widths)));
+    }
+    widths
+}
+
 /// `s` with every digit centred in a cell as wide as the widest digit, so a running time
 /// keeps its width and doesn't shuffle sideways each second (egui can't ask the font for
 /// its tabular figures). Everything else keeps its own width.
 pub fn time_galley(ui: &Ui, s: &str, font: egui::FontId, color: Color32) -> std::sync::Arc<egui::Galley> {
     use egui::text::{LayoutJob, TextFormat};
-    // The exact advance, not the galley's rounded-out size.
-    let advance = |g: &egui::Galley| g.rows.first().map_or(0.0, |r| r.row.size.x);
     let width_of = |c: char| advance(&ui.painter().layout_no_wrap(c.to_string(), font.clone(), color));
-    let widths: [f32; 10] = std::array::from_fn(|d| width_of(char::from(b'0' + d as u8)));
+    let widths = digit_widths(ui, &font);
     let cell = widths.iter().copied().fold(0.0, f32::max);
     let format = TextFormat::simple(font.clone(), color);
     let mut job = LayoutJob::default();
@@ -3114,6 +3154,23 @@ mod time_tests {
             }
         });
         out.textures_delta.clear();
+    }
+
+    /// Kept from one frame to the next, and each font and size its own.
+    #[test]
+    fn digits_are_measured_once_per_font() {
+        let ctx = egui::Context::default();
+        let frame = |size: f32| {
+            let mut widths = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| widths = Some(super::digit_widths(ui, &egui::FontId::proportional(size))));
+            out.textures_delta.clear();
+            widths.unwrap()
+        };
+        let small = frame(13.0);
+        assert!(small.iter().all(|&w| w > 0.0));
+        assert_eq!((frame(13.0), frame(13.0)), (small, small));
+        assert!(frame(26.0)[0] > small[0] * 1.5);
+        assert_eq!(frame(13.0), small);
     }
 
     #[test]

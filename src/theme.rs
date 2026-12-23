@@ -1113,15 +1113,49 @@ pub mod icon {
     pub const ROTATE_CW: char = '\u{ee11}';
 }
 
+/// A bundled text font's file, `assets/fonts/<name>.ttf`, as `file` opens it: packed in the
+/// phone's core (build/generated.rs), where they'd be a tenth of the app.
+#[cfg(not(ytm_mobile))]
+macro_rules! font_file {
+    ($name:literal) => {
+        include_bytes!(concat!("../assets/fonts/", $name, ".ttf"))
+    };
+}
+#[cfg(ytm_mobile)]
+macro_rules! font_file {
+    ($name:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/font-", $name, ".z"))
+    };
+}
+
+/// A bundled font's bytes.
+#[cfg(not(ytm_mobile))]
+const fn file(font: &'static [u8]) -> &'static [u8] {
+    font
+}
+
+/// A bundled font's bytes, unpacked the first time it's asked for and kept from then on.
+#[cfg(ytm_mobile)]
+fn file(font: &'static [u8]) -> &'static [u8] {
+    static OPEN: std::sync::Mutex<Vec<(usize, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
+    let mut open = OPEN.lock().unwrap();
+    if let Some((_, bytes)) = open.iter().find(|(p, _)| *p == font.as_ptr() as usize) {
+        return bytes;
+    }
+    let bytes: &'static [u8] = crate::packed::bytes(font).leak();
+    open.push((font.as_ptr() as usize, bytes));
+    bytes
+}
+
 /// Inter (SIL OFL 1.1), the default face: regular / semibold / extra bold, subset to
 /// Latin (with Vietnamese), Greek and Cyrillic, so those scripts never fall back to
 /// another font letter by letter.
 const INTER: [&[u8]; 5] = [
-    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-ExtraBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
-    include_bytes!("../assets/fonts/Inter-Light.ttf"),
+    font_file!("Inter-Regular"),
+    font_file!("Inter-SemiBold"),
+    font_file!("Inter-ExtraBold"),
+    font_file!("Inter-Medium"),
+    font_file!("Inter-Light"),
 ];
 const ONII_ICONS: &[u8] = include_bytes!("../assets/fonts/OniiIcons.ttf");
 
@@ -1132,32 +1166,32 @@ const ONII_ICONS: &[u8] = include_bytes!("../assets/fonts/OniiIcons.ttf");
 /// that instead of shipping a weight nothing draws.
 const LYRIC_FONTS: &[(&str, [&[u8]; 5])] = &[
     ("dmsans", [
-        include_bytes!("../assets/fonts/DMSans-Regular.ttf"),
-        include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/DMSans-Bold.ttf"),
-        include_bytes!("../assets/fonts/DMSans-Medium.ttf"),
-        include_bytes!("../assets/fonts/DMSans-Regular.ttf"),
+        font_file!("DMSans-Regular"),
+        font_file!("DMSans-SemiBold"),
+        font_file!("DMSans-Bold"),
+        font_file!("DMSans-Medium"),
+        font_file!("DMSans-Regular"),
     ]),
     ("googlesansflex", [
-        include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-Bold.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-Medium.ttf"),
-        include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"),
+        font_file!("GoogleSansFlex-Regular"),
+        font_file!("GoogleSansFlex-SemiBold"),
+        font_file!("GoogleSansFlex-Bold"),
+        font_file!("GoogleSansFlex-Medium"),
+        font_file!("GoogleSansFlex-Regular"),
     ]),
     ("figtree", [
-        include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
-        include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/Figtree-ExtraBold.ttf"),
-        include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
-        include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+        font_file!("Figtree-Regular"),
+        font_file!("Figtree-SemiBold"),
+        font_file!("Figtree-ExtraBold"),
+        font_file!("Figtree-Medium"),
+        font_file!("Figtree-Regular"),
     ]),
     ("instrumentsans", [
-        include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-Medium.ttf"),
-        include_bytes!("../assets/fonts/InstrumentSans-Regular.ttf"),
+        font_file!("InstrumentSans-Regular"),
+        font_file!("InstrumentSans-SemiBold"),
+        font_file!("InstrumentSans-SemiBold"),
+        font_file!("InstrumentSans-Medium"),
+        font_file!("InstrumentSans-Regular"),
     ]),
 ];
 
@@ -1202,7 +1236,7 @@ pub fn bundled_face(name: &str) -> (&'static str, [&'static str; 6], f32) {
     let key = lyric_key(&name).unwrap_or("inter");
     let files = FACE_FILES.iter().find(|(k, _)| *k == key).map_or(FACE_FILES[0].1, |(_, f)| *f);
     let regular = if key == "inter" { INTER[0] } else { LYRIC_FONTS.iter().find(|(k, _)| *k == key).map_or(INTER[0], |(_, w)| w[0]) };
-    let line = em_metrics(regular, 0).map_or(1.21, |(_, h)| h);
+    let line = em_metrics(file(regular), 0).map_or(1.21, |(_, h)| h);
     (key, [files[0], files[1], files[2], files[3], files[4], files[2]], line)
 }
 
@@ -1221,7 +1255,7 @@ fn face_files_are_the_bundled_faces() {
     for ((key, faces), (file_key, files)) in bundled.zip(FACE_FILES) {
         assert_eq!(key, *file_key);
         for (face, file) in faces.iter().zip(files) {
-            assert!(std::fs::read(dir.join(format!("{file}.ttf"))).unwrap() == *face, "{key}: {file}");
+            assert!(std::fs::read(dir.join(format!("{file}.ttf"))).unwrap() == self::file(face), "{key}: {file}");
         }
     }
     assert_eq!(FACE_FILES.len(), LYRIC_FONTS.len() + 1);
@@ -1278,8 +1312,9 @@ struct Face {
 }
 
 impl Face {
-    const fn of(bytes: &'static [u8]) -> Self {
-        Self { bytes, index: 0, wght: None, opsz: None }
+    /// A bundled one.
+    fn of(font: &'static [u8]) -> Self {
+        Self { bytes: file(font), index: 0, wght: None, opsz: None }
     }
 }
 
@@ -1437,7 +1472,7 @@ fn letters_check(key: &str, text: &str, check: fn(&str, Charmap, Charmap) -> boo
             None => return false,
         },
     };
-    let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(INTER[0])) else { return false };
+    let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(file(INTER[0]))) else { return false };
     let (has, inter) = (font.charmap(), inter.charmap());
     check(text, &|c| has.map(c).is_some(), &|c| inter.map(c).is_some())
 }
@@ -1466,10 +1501,21 @@ static INSTALLED_FONTS: std::sync::OnceLock<Vec<SysFamily>> = std::sync::OnceLoc
 static SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SCANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Start looking for installed fonts, so nothing on the UI thread has to wait for it.
-pub fn warm_fonts(ctx: &egui::Context) {
+/// Start looking for installed fonts, so nothing on the UI thread has to wait for it: only
+/// if what `install_fonts` is about to be given names one the app doesn't bring. It opens
+/// every font file on the PC, which most launches have no use for.
+pub fn warm_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
+    let (name, extras) = installed_wanted(ui_font, others);
+    if name.is_some() || !extras.is_empty() {
+        look_for_fonts(ctx);
+    }
+}
+
+/// The installed fonts, once they've been looked for (see [`installed_fonts`]): the next
+/// frame after that comes at once.
+pub fn look_for_fonts(ctx: &egui::Context) -> Option<&'static [SysFamily]> {
     let ctx = ctx.clone();
-    let _ = installed_fonts(move || ctx.request_repaint());
+    installed_fonts(move || ctx.request_repaint())
 }
 
 /// Whether the scan has finished since this was last asked.
@@ -1479,7 +1525,7 @@ pub fn fonts_became_ready() -> bool {
 
 /// Text fonts installed on this PC, sorted by name, without the bundled ones. `None`
 /// while a background scan (started by the first call) runs; `done` runs after it.
-pub fn installed_fonts(done: impl FnOnce() + Send + 'static) -> Option<&'static [SysFamily]> {
+fn installed_fonts(done: impl FnOnce() + Send + 'static) -> Option<&'static [SysFamily]> {
     if let Some(v) = INSTALLED_FONTS.get() {
         return Some(v);
     }
@@ -1591,13 +1637,11 @@ fn face_near(family: &SysFamily, target: f32) -> Option<Face> {
     Some(Face { bytes, index: best.index, wght: best.wght.map(|(lo, hi)| target.clamp(lo, hi)), opsz: best.opsz.map(|(lo, hi)| 14.0f32.clamp(lo, hi)) })
 }
 
-/// Load the faces of the installed fonts in use, if that's what they are: the listener's
-/// pick, else what the theme names for its interface (Fluent's Segoe UI Variable) and,
-/// in `others`, for the rest. A name can list fallbacks, "Segoe UI Variable, Segoe UI",
-/// tried in order. Until the scan has finished they're all Inter; `fonts_became_ready`
-/// says when to come back.
-fn load_choice(ui_font: &str, others: &[&str]) {
-    let wanted = |n: &str| !n.is_empty() && lyric_key(n).is_none() && !n.eq_ignore_ascii_case("inter");
+/// The names in use that aren't the app's own fonts, so only an installed one can draw
+/// them: the interface's, and the rest (the lyrics', and what the theme names in `others`).
+fn installed_wanted(ui_font: &str, others: &[&str]) -> (Option<String>, Vec<String>) {
+    // "system" is the phone's own font, which only the phone has: Inter here.
+    let wanted = |n: &str| !n.is_empty() && lyric_key(n).is_none() && !["inter", "system"].iter().any(|own| n.eq_ignore_ascii_case(own));
     let ui_name = effective_font(ui_font);
     let mut extras: Vec<String> = Vec::new();
     for other in others {
@@ -1611,11 +1655,20 @@ fn load_choice(ui_font: &str, others: &[&str]) {
         extras.insert(0, lyric);
     }
     extras.truncate(EXTRA_KEYS.len());
-    let name = wanted(&ui_name).then_some(ui_name);
+    (wanted(&ui_name).then_some(ui_name), extras)
+}
+
+/// Load the faces of the installed fonts in use, if that's what they are: the listener's
+/// pick, else what the theme names for its interface (Fluent's Segoe UI Variable) and,
+/// in `others`, for the rest. A name can list fallbacks, "Segoe UI Variable, Segoe UI",
+/// tried in order. Until the scan has finished they're all Inter; `fonts_became_ready`
+/// says when to come back.
+fn load_choice(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
+    let (name, extras) = installed_wanted(ui_font, others);
     if CHOICE.read().unwrap().as_ref().map(|c| &c.name) == name.as_ref() && EXTRAS.read().unwrap().iter().map(|c| &c.name).eq(extras.iter()) {
         return;
     }
-    let scan = if name.is_some() || !extras.is_empty() { installed_fonts(|| {}) } else { None };
+    let scan = if name.is_some() || !extras.is_empty() { look_for_fonts(ctx) } else { None };
     let Some(all) = scan else {
         *CHOICE.write().unwrap() = None;
         EXTRAS.write().unwrap().clear();
@@ -1784,7 +1837,7 @@ fn font_data(face: Face, y_offset_factor: f32) -> FontData {
 ///
 /// `others`: what else the theme names, beyond what's bundled and `ui_font`.
 pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
-    load_choice(ui_font, others);
+    load_choice(ctx, ui_font, others);
     let ui_key = font_key(ui_font);
     // Installing rebuilds the font atlas; most themes share a UI font, so skip repeats.
     // Kept with the context: each has its own fonts (the phone draws with several).

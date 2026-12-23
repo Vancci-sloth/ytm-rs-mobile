@@ -34,8 +34,9 @@ class Scroll {
 const ScrollContext = createContext<Scroll | null>(null);
 /** When the group came into view (ms), or null while it hasn't. */
 const GroupContext = createContext<number | null>(0);
-/** Where the view a group is laid out in starts in the page's scroll content. */
-const OffsetContext = createContext(0);
+/** Where the view a group is laid out in starts in the page's scroll content; null till
+ * that's known. */
+const OffsetContext = createContext<number | null>(0);
 /** Whether what's drawn here is far from showing. */
 const FarContext = createContext(false);
 
@@ -55,8 +56,26 @@ export function usePageScroll() {
   };
 }
 
+/** Around what a scroll view holds: the page's, or a list's of its own inside it. */
 export function PageScrollProvider({ scroll, children }: { scroll: Scroll; children: ReactNode }) {
-  return <ScrollContext.Provider value={scroll}>{children}</ScrollContext.Provider>;
+  return (
+    <ScrollContext.Provider value={scroll}>
+      <OffsetContext.Provider value={0}>{children}</OffsetContext.Provider>
+    </ScrollContext.Provider>
+  );
+}
+
+/** A view in the page's scroll content with groups or `Later`s of its own in it: it tells
+ * them where it starts, which they can't say themselves. Straight in the scroll content,
+ * or in another of these. */
+export function ScrollPart({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const offset = useContext(OffsetContext);
+  const [y, setY] = useState<number | null>(null);
+  return (
+    <View style={style} onLayout={(e) => setY(e.nativeEvent.layout.y)}>
+      <OffsetContext.Provider value={y == null || offset == null ? null : offset + y}>{children}</OffsetContext.Provider>
+    </View>
+  );
 }
 
 /** A group of items, laid out straight in the page's scroll content (or a `Later` in it):
@@ -73,7 +92,7 @@ export function ArriveGroup({ children, style }: { children: ReactNode; style?: 
   useEffect(() => {
     if (!scroll || since != null) return;
     const check = () => {
-      if (y.current != null && scroll.h > 0 && offset + y.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
+      if (offset != null && y.current != null && scroll.h > 0 && offset + y.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
     };
     scroll.subs.add(check);
     check();
@@ -86,7 +105,7 @@ export function ArriveGroup({ children, style }: { children: ReactNode; style?: 
       style={style}
       onLayout={(e) => {
         y.current = e.nativeEvent.layout.y;
-        if (scroll && since == null && scroll.h > 0 && offset + y.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
+        if (scroll && since == null && offset != null && scroll.h > 0 && offset + y.current + SEEN <= scroll.y + scroll.h) setSince(Date.now());
       }}
     >
       <GroupContext.Provider value={t.tokens.motion.off ? -1 : since}>{children}</GroupContext.Provider>
@@ -97,12 +116,14 @@ export function ArriveGroup({ children, style }: { children: ReactNode; style?: 
 /** What it holds is drawn once it's within `AHEAD` screens of showing, and kept: till
  * then, room `height` tall. A long page (a mood's dozens of shelves) comes in at once
  * without building every card it has. Its pictures go while it's `FAR` from showing
- * (`useFar`) and are back before it shows. Laid out straight in the page's scroll content. */
-export function Later({ height, children }: { height: number; children: ReactNode }) {
+ * (`useFar`) and are back before it shows. Laid out straight in the page's scroll content,
+ * or in a `ScrollPart`. `now`: it's drawn with the page, without waiting to know where it is. */
+export function Later({ height, now, children }: { height: number; now?: boolean; children: ReactNode }) {
   const scroll = useContext(ScrollContext);
   const offset = useContext(OffsetContext);
-  const [top, setTop] = useState<number | null>(null);
-  const [near, setNear] = useState(!scroll);
+  const [y, setY] = useState<number | null>(null);
+  const top = y == null || offset == null ? null : offset + y;
+  const [near, setNear] = useState(!scroll || !!now);
   const [far, setFar] = useState(false);
   const tall = useRef(height);
   useEffect(() => {
@@ -128,16 +149,43 @@ export function Later({ height, children }: { height: number; children: ReactNod
       style={near ? undefined : { height }}
       onLayout={(e) => {
         tall.current = e.nativeEvent.layout.height;
-        setTop(offset + e.nativeEvent.layout.y);
+        setY(e.nativeEvent.layout.y);
       }}
     >
       {near ? (
-        <OffsetContext.Provider value={top ?? offset}>
+        <OffsetContext.Provider value={top}>
           <FarContext.Provider value={far}>{children}</FarContext.Provider>
         </OffsetContext.Provider>
       ) : null}
     </View>
   );
+}
+
+/** A long list down a page, arriving as one group: `per` of its `count` items to a block,
+ * and each block drawn as it comes near showing (`Later`), the first with the page.
+ * `block`: the items `from` up to `to`; `height`: how tall those are, exact where it can be,
+ * so nothing moves as they're drawn. */
+export function LaterList({ count, per, height, block }: { count: number; per: number; height(from: number, to: number): number; block(from: number, to: number): ReactNode }) {
+  const starts = Array.from({ length: Math.ceil(count / per) }, (_, b) => b * per);
+  return (
+    <ScrollPart>
+      <ArriveGroup>
+        {starts.map((from) => {
+          const to = Math.min(count, from + per);
+          return (
+            <Later key={from} now={from === 0} height={height(from, to)}>
+              <Block from={from} to={to} block={block} />
+            </Later>
+          );
+        })}
+      </ArriveGroup>
+    </ScrollPart>
+  );
+}
+
+/** What a block holds, made only once the block is drawn. */
+function Block({ from, to, block }: { from: number; to: number; block(from: number, to: number): ReactNode }) {
+  return block(from, to);
 }
 
 const quint = (t: number) => 1 - Math.pow(1 - t, 5);

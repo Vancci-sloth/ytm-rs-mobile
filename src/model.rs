@@ -1,6 +1,6 @@
 //! App-side data types, parsed from YouTube Music's responses in `ytm.rs`.
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Thumb {
     pub url: String,
     pub width: u32,
@@ -26,7 +26,7 @@ impl Thumb {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Link {
     pub name: String,
     /// Browse id (artist channel / album) when the name is clickable.
@@ -130,7 +130,7 @@ mod artist_link_tests {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub id: String,
     pub title: String,

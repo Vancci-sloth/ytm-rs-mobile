@@ -28,7 +28,7 @@ impl Content {
     /// queue becomes this list, rather than pausing it: the queue plays from somewhere else
     /// (`actions::click_replays`).
     pub(super) fn tap_replays(&self, play: &Play) -> bool {
-        let elsewhere = play.with(|p| p.queue.plays_elsewhere());
+        let elsewhere = play.read(|p| p.queue.plays_elsewhere());
         !crate::player::queue::pauses_in(self.page_queue_list().as_ref(), play.list().as_ref(), elsewhere)
     }
 
@@ -181,7 +181,7 @@ impl Content {
     /// `{label, name, target}`, or null.
     pub(crate) fn playing_from(&self, play: &Play) -> Value {
         let Some(source) = play.source() else { return Value::Null };
-        let (elsewhere, current) = play.with(|p| (p.queue.plays_elsewhere(), p.current().cloned()));
+        let (elsewhere, current) = play.read(|p| (p.queue.plays_elsewhere(), p.current().cloned()));
         if elsewhere {
             return Value::Null;
         }

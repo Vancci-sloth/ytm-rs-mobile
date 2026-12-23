@@ -2,7 +2,7 @@
 // since a finger's drag elsewhere scrolls the list: the row picked up stays dimmed in its
 // old place, a copy follows the finger, a line in the accent shows the gap it would go
 // to, and within 56 of the list's top or bottom edge the list scrolls.
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Animated, PanResponder, Text, View, type FlatList, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import type { Track } from '../core';
 import { useTheme } from '../theme';
@@ -13,6 +13,14 @@ const SCROLL_EDGE = 56;
 /** Scrolling speed at the very edge, in points a second (`SCROLL_SPEED`). */
 const SCROLL_SPEED = 900;
 
+/** What a grip tells its list: the same functions for as long as the list is, so handing
+ * them to a row doesn't draw it again. */
+export type GripCalls = {
+  start(row: number, pageY: number, grab: number): void;
+  move(pageY: number): void;
+  end(drop: boolean): void;
+};
+
 export type RowDrag = {
   /** The row picked up and the gap it would go to (0 is above the first); null: none. */
   at: { from: number; gap: number } | null;
@@ -21,9 +29,8 @@ export type RowDrag = {
   /** For the list: it keeps still while a row is dragged, and says how far it scrolled. */
   scrollEnabled: boolean;
   onScroll(e: NativeSyntheticEvent<NativeScrollEvent>): void;
-  start(row: number, pageY: number, grab: number): void;
-  move(pageY: number): void;
-  end(drop: boolean): void;
+  /** For its rows' grips. */
+  grip: GripCalls;
 };
 
 /** The list a row is dragged in, and the box around it, for where its edges are. */
@@ -101,7 +108,14 @@ export function useRowDrag(
       },
     };
   }, [list, box, y]);
-  return { at, y, scrollEnabled: at == null, ...calls };
+  return { at, y, scrollEnabled: at == null, onScroll: calls.onScroll, grip: calls };
+}
+
+/** How many screens of rows a list keeps drawn, `usual` at rest: more as a row is carried
+ * away, for the one picked up to stay among them. The finger is its grip's, and the drag
+ * would end with it. */
+export function dragWindow(at: RowDrag['at'], usual: number): number {
+  return at ? Math.min(21, Math.max(usual, 3 + 2 * Math.ceil(Math.abs(at.gap - at.from) / 3))) : usual;
 }
 
 /** Six dots, two by three: a row's handle for dragging it. */
@@ -122,7 +136,7 @@ function Dots({ color }: { color: string }) {
 
 /** A row's grip: pressed and moved, it carries its row (`row_drag::grip`). Two lines where
  * the theme draws Material's symbols, as YouTube Music's queue; `wide`, it ends the row. */
-export function Grip({ drag, row, height, wide }: { drag: RowDrag; row: number; height: number; wide?: boolean }) {
+export const Grip = memo(function Grip({ drag, row, height, wide }: { drag: GripCalls; row: number; height: number; wide?: boolean }) {
   const t = useTheme();
   const lines = t.tokens.preset.app?.icon_set === 'material';
   const { start, move, end } = drag;
@@ -152,7 +166,7 @@ export function Grip({ drag, row, height, wide }: { drag: RowDrag; row: number; 
       )}
     </View>
   );
-}
+});
 
 /** The line row `k` shows, of `count`: over the gap above it where a row would land
  * there, or below the last one for the end; none where it would stay where it was. */

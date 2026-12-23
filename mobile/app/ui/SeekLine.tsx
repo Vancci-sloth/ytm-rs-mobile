@@ -6,7 +6,8 @@
 // still there, it asks for the point's menu (an A-B loop from or to it, `ab_loop`) and
 // doesn't seek; a loop shows on it as the desktop's does.
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Text, View } from 'react-native';
+import { Animated, Text, View, processColor } from 'react-native';
+import { SongLine } from '../modules/ytm-core';
 import { useTheme } from '../theme';
 import { useAnimBool } from './anim';
 import { fmtTime } from './time';
@@ -25,6 +26,8 @@ export type Loop = { start: number; end: number | null };
 export function SeekLine({
   pos,
   total,
+  follows,
+  held,
   seekable,
   onSeek,
   onTake,
@@ -34,6 +37,10 @@ export function SeekLine({
 }: {
   pos: number;
   total: number;
+  /** The song goes on, and the line with it by itself, more often than `pos` comes. */
+  follows: boolean;
+  /** `pos` isn't where the song is, but where it's been sent: the line waits there. */
+  held: boolean;
   seekable: boolean;
   onSeek(secs: number): void;
   /** A finger took the line: it isn't a swipe. */
@@ -48,6 +55,8 @@ export function SeekLine({
   const chrome = t.tokens.preset.chrome;
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
+  // Where the finger last had the knob: let go, it shrinks there.
+  const [knob, setKnob] = useState(0);
   const h = useAnimBool(drag != null, t.dur(0.15));
   const thin = chrome.progress_px ?? 3;
   // Now playing's line is at least 4 points thick, as YouTube Music's, about the same middle.
@@ -58,11 +67,15 @@ export function SeekLine({
   const frac = total > 0 ? Math.min(1, Math.max(0, shown / total)) : 0;
   const at = (x: number) => (Math.min(width, Math.max(0, x)) / Math.max(width, 1)) * total;
   const can = seekable && total > 0;
+  const take = (secs: number) => {
+    setDrag(secs);
+    setKnob(total > 0 ? secs / total : 0);
+  };
   // Where the line starts on the screen, from where the finger landed.
   const origin = useRef(0);
   // Where it landed, and whether it was held there (the menu's up: no seek).
   const landed = useRef({ x: 0, y: 0 });
-  const held = useRef(false);
+  const menued = useRef(false);
   const holding = useRef<ReturnType<typeof setTimeout> | null>(null);
   const letGo = () => {
     if (holding.current) clearTimeout(holding.current);
@@ -83,27 +96,27 @@ export function SeekLine({
         const { pageX, pageY, locationX } = e.nativeEvent;
         origin.current = pageX - locationX;
         landed.current = { x: pageX, y: pageY };
-        held.current = false;
+        menued.current = false;
         const secs = at(locationX);
-        setDrag(secs);
+        take(secs);
         letGo();
         if (onHold)
           holding.current = setTimeout(() => {
             holding.current = null;
-            held.current = true;
+            menued.current = true;
             setDrag(null);
             onHold(secs, pageX, pageY);
           }, HOLD_MS);
       }}
       onResponderMove={(e) => {
-        if (held.current) return;
+        if (menued.current) return;
         const { pageX, pageY } = e.nativeEvent;
         if (Math.abs(pageX - landed.current.x) > STILL || Math.abs(pageY - landed.current.y) > STILL) letGo();
-        setDrag(at(pageX - origin.current));
+        take(at(pageX - origin.current));
       }}
       onResponderRelease={(e) => {
         letGo();
-        if (!held.current) onSeek(at(e.nativeEvent.pageX - origin.current));
+        if (!menued.current) onSeek(at(e.nativeEvent.pageX - origin.current));
         setDrag(null);
       }}
       onResponderTerminate={() => {
@@ -125,7 +138,7 @@ export function SeekLine({
           transform: [{ scaleY: h.interpolate({ inputRange: [0, 1], outputRange: [1, (px + 2) / px] }) }],
         }}
       >
-        <View style={{ width: `${frac * 100}%`, height: '100%', backgroundColor: t.color.accent }} />
+        <SongLine color={processColor(t.color.accent)!} follows={follows} part={drag == null && !held ? -1 : frac} style={{ height: '100%' }} />
         {/* Looping: what's before the start dimmed, the stretch it plays in the accent. */}
         {looping ? (
           <>
@@ -149,7 +162,7 @@ export function SeekLine({
           pointerEvents="none"
           style={{
             position: 'absolute',
-            left: frac * width - 7,
+            left: (drag == null && !t.tokens.choices.seekKnob ? knob : frac) * width - 7,
             top: lip + px / 2 - 7,
             width: 14,
             height: 14,

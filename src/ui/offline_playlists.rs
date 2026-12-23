@@ -152,7 +152,7 @@ impl App {
             Err(TryRecvError::Disconnected) => Default::default(),
         };
         self.offline_play_pending = None;
-        if !checked.missing.is_empty() && let Some(downloads) = &mut self.downloads {
+        if !checked.missing.is_empty() && let Some(downloads) = self.downloads.as_mut() {
             downloads.retain(|t| !checked.missing.contains(&t.id) || crate::downloads::can_play(t, false, false));
         }
         if let Some((queue, start)) = checked.queue {

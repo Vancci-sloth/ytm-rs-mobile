@@ -7,10 +7,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, BackHandler, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { go, player, shell, tr, useCurrent, useInsets, usePlayer, usePosition, useShell } from '../core';
+import { go, player, shell, tr, useCurrent, useInsets, usePlayer, usePlayerOf, useShell, type PlayerState, type Track } from '../core';
 import YtmCore, { Stage } from '../modules/ytm-core';
 import { useTheme } from '../theme';
-import { useHeldSeek } from './Bar';
+import { useLinePosition } from './Bar';
 import { IconButton } from './controls';
 import { I, Icon } from './icon';
 import { VideoPlaceholder } from './VideoPlaceholder';
@@ -107,15 +107,10 @@ export function VideoFullLayer() {
 }
 
 function Controls() {
-  const t = useTheme();
   const state = usePlayer();
   const track = useCurrent();
-  const frame = useShell();
-  const insets = useInsets();
   const video = state?.video;
   const playing = !!state?.playing || !!state?.buffering;
-  const p = usePosition(true);
-  const [pos, hold] = useHeldSeek(p.pos);
   const [up, setUp] = useState(true);
   const [touched, setTouched] = useState(() => Date.now());
   const [quality, setQuality] = useState(false);
@@ -146,6 +141,38 @@ function Controls() {
     if (up) setUp(false);
     else wake();
   };
+  return (
+    <>
+      <Pressable accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')} onPress={tapStage} style={{ position: 'absolute', inset: 0 }} />
+      {up ? <Overlay track={track} video={video} playing={playing} quality={quality} setQuality={setQuality} wake={wake} /> : null}
+    </>
+  );
+}
+
+/** What comes up over the video: the title, the seek line and the buttons. Where the song
+ * is is asked for by this alone, so not while it's away. */
+function Overlay({
+  track,
+  video,
+  playing,
+  quality,
+  setQuality,
+  wake,
+}: {
+  track: Track;
+  video: NonNullable<PlayerState['video']>;
+  playing: boolean;
+  quality: boolean;
+  setQuality(on: boolean): void;
+  /** Something was touched: it stays up a while longer. */
+  wake(): void;
+}) {
+  const t = useTheme();
+  const { timeLeft } = useShell();
+  const insets = useInsets();
+  // Still while paused, but for a jam's guest: the host can move the song then, untold.
+  const guest = usePlayerOf((p) => !!p?.jam?.guest);
+  const { pos, total, follows, held, hold } = useLinePosition(playing || guest, true);
   const seek = (secs: number) => {
     hold(secs);
     player({ type: 'Seek', ms: Math.round(secs * 1000) });
@@ -157,77 +184,72 @@ function Controls() {
   const at = video.height || video.quality;
   return (
     <>
-      <Pressable accessibilityLabel={tr(playing ? 'ui-pause' : 'ui-play')} onPress={tapStage} style={{ position: 'absolute', inset: 0 }} />
-      {up ? (
-        <>
-          <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.6)', 'transparent']} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 120 }} />
-          <LinearGradient pointerEvents="none" colors={['transparent', 'rgba(0,0,0,0.75)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 160 }} />
-          <View pointerEvents="box-none" style={{ position: 'absolute', left: side.left + 16, right: side.right + 16, top: 22 }}>
-            <Text numberOfLines={1} style={[t.font('bold', 20), { color: white }]}>
-              {track.title}
+      <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.6)', 'transparent']} style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 120 }} />
+      <LinearGradient pointerEvents="none" colors={['transparent', 'rgba(0,0,0,0.75)']} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 160 }} />
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: side.left + 16, right: side.right + 16, top: 22 }}>
+        <Text numberOfLines={1} style={[t.font('bold', 20), { color: white }]}>
+          {track.title}
+        </Text>
+        <Text numberOfLines={1} style={[t.font('regular', 15), { color: 'rgba(255,255,255,0.7)', marginTop: 6 }]}>
+          {track.artists.map((a, i) => (
+            <Text
+              key={i}
+              onPress={
+                a.id
+                  ? () => {
+                      set({ full: false });
+                      shell({ type: 'OpenNowPlaying', open: false });
+                      go({ kind: 'Artist', id: a.id! });
+                    }
+                  : undefined
+              }
+            >
+              {a.name}
+              {i < track.artists.length - 1 ? ', ' : ''}
             </Text>
-            <Text numberOfLines={1} style={[t.font('regular', 15), { color: 'rgba(255,255,255,0.7)', marginTop: 6 }]}>
-              {track.artists.map((a, i) => (
-                <Text
-                  key={i}
-                  onPress={
-                    a.id
-                      ? () => {
-                          set({ full: false });
-                          shell({ type: 'OpenNowPlaying', open: false });
-                          go({ kind: 'Artist', id: a.id! });
-                        }
-                      : undefined
-                  }
-                >
-                  {a.name}
-                  {i < track.artists.length - 1 ? ', ' : ''}
-                </Text>
-              ))}
-            </Text>
-          </View>
-          {/* The seek line, 66 points over the bottom. */}
-          <View style={{ position: 'absolute', left: side.left + 8, right: side.right + 8, bottom: 66, height: 0 }}>
-            <SeekLine pos={pos} total={p.total} seekable onSeek={seek} onTake={wake} />
-          </View>
-          <View pointerEvents="box-none" style={{ position: 'absolute', left: side.left, right: side.right, bottom: 6, height: 50, flexDirection: 'row', alignItems: 'center', columnGap: 2 }}>
-            <IconButton glyph={I.SKIP_BACK} size={20} color={white} label={tr('ui-previous')} onPress={() => (player({ type: 'Prev' }), wake())} />
-            <IconButton
-              glyph={playing ? I.PAUSE : I.PLAY}
-              size={24}
-              color={white}
-              label={tr(playing ? 'ui-pause' : 'ui-play')}
-              onPress={() => (player({ type: 'Toggle' }), wake())}
-            />
-            <IconButton glyph={I.SKIP_FORWARD} size={20} color={white} label={tr('ui-next')} onPress={() => (player({ type: 'Next' }), wake())} />
-            {p.total > 0 ? (
-              <Text onPress={() => (shell({ type: 'ToggleTimeLeft' }), wake())} style={[t.font('regular', 13.5), { color: white, marginLeft: 12, fontVariant: ['tabular-nums'] }]}>
-                {fmtRunning(pos, p.total, frame.timeLeft)}
-              </Text>
-            ) : null}
-            <View style={{ flex: 1 }} />
-            <QualityButton
-              label={`${at}p`}
-              open={quality}
-              onPress={() => {
-                setQuality(!quality);
-                wake();
-              }}
-            />
-            <View style={{ width: 6 }} />
-            <IconButton
-              glyph={I.MAXIMIZE_2}
-              size={18}
-              color={video.fill ? t.color.accent : white}
-              label={tr(video.fill ? 'player-fit-video' : 'player-fill-video')}
-              onPress={() => (player({ type: 'VideoFill', on: !video.fill }), wake())}
-            />
-            <IconButton glyph={I.PICTURE_IN_PICTURE} size={19} color={white} label={tr('player-pip')} onPress={videoPip} />
-            <IconButton glyph={I.SHRINK} size={20} color={white} label={tr('player-exit-full-screen')} onPress={() => set({ full: false })} />
-          </View>
-          {quality ? <QualityMenu right={side.right + 112} picked={video.quality} onPick={() => setQuality(false)} /> : null}
-        </>
-      ) : null}
+          ))}
+        </Text>
+      </View>
+      {/* The seek line, 66 points over the bottom. */}
+      <View style={{ position: 'absolute', left: side.left + 8, right: side.right + 8, bottom: 66, height: 0 }}>
+        <SeekLine pos={pos} total={total} follows={follows} held={held != null} seekable onSeek={seek} onTake={wake} />
+      </View>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: side.left, right: side.right, bottom: 6, height: 50, flexDirection: 'row', alignItems: 'center', columnGap: 2 }}>
+        <IconButton glyph={I.SKIP_BACK} size={20} color={white} label={tr('ui-previous')} onPress={() => (player({ type: 'Prev' }), wake())} />
+        <IconButton
+          glyph={playing ? I.PAUSE : I.PLAY}
+          size={24}
+          color={white}
+          label={tr(playing ? 'ui-pause' : 'ui-play')}
+          onPress={() => (player({ type: 'Toggle' }), wake())}
+        />
+        <IconButton glyph={I.SKIP_FORWARD} size={20} color={white} label={tr('ui-next')} onPress={() => (player({ type: 'Next' }), wake())} />
+        {total > 0 ? (
+          <Text onPress={() => (shell({ type: 'ToggleTimeLeft' }), wake())} style={[t.font('regular', 13.5), { color: white, marginLeft: 12, fontVariant: ['tabular-nums'] }]}>
+            {fmtRunning(pos, total, timeLeft)}
+          </Text>
+        ) : null}
+        <View style={{ flex: 1 }} />
+        <QualityButton
+          label={`${at}p`}
+          open={quality}
+          onPress={() => {
+            setQuality(!quality);
+            wake();
+          }}
+        />
+        <View style={{ width: 6 }} />
+        <IconButton
+          glyph={I.MAXIMIZE_2}
+          size={18}
+          color={video.fill ? t.color.accent : white}
+          label={tr(video.fill ? 'player-fit-video' : 'player-fill-video')}
+          onPress={() => (player({ type: 'VideoFill', on: !video.fill }), wake())}
+        />
+        <IconButton glyph={I.PICTURE_IN_PICTURE} size={19} color={white} label={tr('player-pip')} onPress={videoPip} />
+        <IconButton glyph={I.SHRINK} size={20} color={white} label={tr('player-exit-full-screen')} onPress={() => set({ full: false })} />
+      </View>
+      {quality ? <QualityMenu right={side.right + 112} picked={video.quality} onPick={() => setQuality(false)} /> : null}
     </>
   );
 }

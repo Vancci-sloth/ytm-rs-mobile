@@ -1,68 +1,23 @@
 // A song in a list (`widgets::track_row`, narrow): its cover (or its number on an album),
 // title and byline, its length, and ⋮ for its menu. Tapping it is the page's to decide;
 // a long press opens the menu, as a right click does on the desktop.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Animated, Easing, Pressable, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
+import { memo } from 'react';
+import { Pressable, Text, View, processColor, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
 import { act, tr, usePlayerOf, useRatingsOf, useRowShown, type Track } from '../core';
+import { SoundBars } from '../modules/ytm-core';
 import { colorOf, css, useTheme, withAlpha } from '../theme';
 import { useFar } from './arrive';
 import { TOUCH_DELAY } from './controls';
 import { Cover } from './Cover';
 import { I, Icon, M, MIcon } from './icon';
 import { openMenu } from './Menu';
-import { DropLine } from './rowDrag';
+import { DropLine, Grip, type GripCalls } from './rowDrag';
 import { Heart, Shape } from './Rating';
 import { fmtTime } from './time';
 
-/** Each bar's two waves: their speeds (turns of a radian a second) and where it starts. */
-const WAVES: [number, number, number][] = [
-  [4.1, 2.3, 0],
-  [3.3, 5.2, 1.9],
-  [4.7, 2.9, 3.7],
-];
-const REST = [0.35, 0.6, 0.45];
-/** Every speed is so many tenths, so the waves come round again after this many seconds. */
-const EQ_LOOP = 20 * Math.PI;
-/** How many points of a loop are worked out: a dozen to the quickest wave's turn. */
-const EQ_STEPS = 600;
-const EQ_AT = Array.from({ length: EQ_STEPS + 1 }, (_, k) => k / EQ_STEPS);
-/** How tall each bar stands through a loop, 0.3 to 1 of the square. */
-let eqHeights: number[][] | null = null;
-function eqCurves(): number[][] {
-  eqHeights ??= WAVES.map(([a, b, off]) =>
-    EQ_AT.map((x) => {
-      const time = x * EQ_LOOP;
-      const wave = 0.5 + 0.3 * Math.sin(time * a + off) + 0.2 * Math.sin(time * b + off * 1.7);
-      return 0.3 + 0.7 * Math.min(1, Math.max(0, wave));
-    }),
-  );
-  return eqHeights;
-}
-
-/** The bars of a song playing (`widgets::equalizer`): two slow waves each, resting when
- * paused. The waves are handed to the system once, which moves the bars itself: nothing
- * is drawn anew here as they go. Each bar is a whole one slid down behind its own foot. */
+/** The bars of a song playing, resting when paused: SongViews.kt draws them. */
 export function Equalizer({ side, playing, color }: { side: number; playing: boolean; color: string }) {
-  const clock = useState(() => new Animated.Value(0))[0];
-  useEffect(() => {
-    if (!playing) return;
-    clock.setValue(0);
-    const a = Animated.loop(Animated.timing(clock, { toValue: 1, duration: EQ_LOOP * 1000, easing: Easing.linear, useNativeDriver: true }));
-    a.start();
-    return () => a.stop();
-  }, [playing, clock]);
-  const barW = Math.max(side * 0.22, 2);
-  const gap = barW * 0.75;
-  const drops = useMemo(() => (playing ? eqCurves().map((h) => clock.interpolate({ inputRange: EQ_AT, outputRange: h.map((amp) => side - Math.max(side * amp, barW)) })) : null), [playing, clock, side, barW]);
-  return (
-    <View style={{ width: side, height: side, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
-      {WAVES.map((_, i) => (
-        <View key={i} style={{ width: barW, height: side, borderRadius: barW / 2, overflow: 'hidden', marginLeft: i ? gap : 0 }}>
-          <Animated.View style={{ width: barW, height: side, borderRadius: barW / 2, backgroundColor: color, transform: [{ translateY: drops ? drops[i] : side - Math.max(side * REST[i], barW) }] }} />
-        </View>
-      ))}
-    </View>
-  );
+  return <SoundBars color={processColor(color)!} playing={playing} style={{ width: side, height: side }} />;
 }
 
 /** Artists' names, each with a page opening it (`widgets::linked_text`). The text
@@ -135,7 +90,11 @@ function Explicit({ size }: { size: number }) {
 
 export type RowProps = {
   track: Track;
-  onPress(): void;
+  /** The page's to do, told which row was tapped (`at`) and its song: a list hands every
+   * row the same function, so a row is drawn again only when something of its own changes. */
+  onPress(at: number, track: Track): void;
+  /** Its place in the list on show, for `onPress` and its grip. */
+  at?: number;
   /** A song card's album, for the menu's Go to album. */
   album?: string | null;
   /** Show the number (albums) instead of the cover. */
@@ -144,8 +103,8 @@ export type RowProps = {
   row?: number;
   /** While selecting, whether it's picked; a tap then picks it (`RowOpts::selected`). */
   picked?: boolean;
-  /** Its grip, where its list's rows can be dragged into another order. */
-  grip?: ReactNode;
+  /** Its list's drag, where its rows can be dragged into another order: it has a grip. */
+  grip?: GripCalls;
   /** Picked up and being carried: dimmed where it was. */
   lifted?: boolean;
   /** A row carried would land above it or below it. */
@@ -188,8 +147,11 @@ export function PickMark({ on }: { on: boolean }) {
   );
 }
 
-export function SongRow({ track, onPress, album, numbered, row, picked, grip, lifted, line, big, preview }: RowProps) {
+/** Drawn again only when what it's given changes (`memo`): give it the same `onPress` and
+ * the same track each time. */
+export const SongRow = memo(function SongRow({ track, onPress, at = 0, album, numbered, row, picked, grip, lifted, line, big, preview }: RowProps) {
   const t = useTheme();
+  const press = () => onPress(at, track);
   // Whether it's the song in the player, and playing: all a row wants of the player.
   const state = usePlayerOf((p) => (p?.index != null && (p.queue[p.index]?.id === track.id || (p as any).playingAs?.id === track.id) ? (p.playing ? 2 : 1) : 0));
   const current = state > 0;
@@ -222,7 +184,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
   return (
     <View style={{ height, flexDirection: 'row', alignItems: 'center', opacity: lifted ? 0.35 : 1 }}>
       <Pressable
-        onPress={onPress}
+        onPress={press}
         onLongPress={menu}
         delayLongPress={400}
         unstable_pressDelay={TOUCH_DELAY}
@@ -276,7 +238,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
               {track.dl ? <DownloadMark /> : null}
               {/* As wide as its words, so the row's own press takes the rest of the line. */}
               <View pointerEvents="box-none" style={{ flex: 1, alignItems: 'flex-start' }}>
-                <Linked text={sub} links={track.albumArtists ? [] : track.artists} credit={track.credit} style={t.font('regular', 14)} color={c.textDim} onPress={onPress} onLongPress={menu} />
+                <Linked text={sub} links={track.albumArtists ? [] : track.artists} credit={track.credit} style={t.font('regular', 14)} color={c.textDim} onPress={press} onLongPress={menu} />
               </View>
             </View>
           ) : null}
@@ -301,7 +263,7 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
           )
         ) : null}
         {/* Its grip, where the rows can be put in another order, before the menu. */}
-        {grip}
+        {grip ? <Grip drag={grip} row={at} height={height} /> : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={track.title}
@@ -316,4 +278,4 @@ export function SongRow({ track, onPress, album, numbered, row, picked, grip, li
       {line ? <DropLine edge={line} /> : null}
     </View>
   );
-}
+});

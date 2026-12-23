@@ -328,7 +328,7 @@ impl<S: rodio::Source> Tempo<S> {
         self.out.clear();
         self.out_ms.clear();
         self.out_pos = 0;
-        while self.out_ms.len() < BLOCK && self.next_frame() {}
+        while self.out_ms.len() < BLOCK && self.next_frames() {}
     }
 
     /// The song's next frames, stretched as far as the resampler needs, onto `mid`.
@@ -485,39 +485,54 @@ impl<S: rodio::Source> Tempo<S> {
         best_of(rough.saturating_sub(COARSE - 1).max(lo), (rough + COARSE - 1).min(hi), 1, 1).0
     }
 
-    /// The next frame, resampled to the pitch (and, not keeping it, the speed), onto
-    /// `out`. False once the song's over.
-    fn next_frame(&mut self) -> bool {
+    /// The next frames onto `out`: the ones at hand all at once where there's nothing to
+    /// resample, else one. False once the song's over.
+    fn next_frames(&mut self) -> bool {
         let (_, ratio) = self.speed.stages();
-        if ratio == 1.0 {
-            self.mid_t = self.mid_t.round();
-        } else if self.kernel.ratio != ratio {
+        if ratio != 1.0 {
+            return self.next_frame(ratio);
+        }
+        self.mid_t = self.mid_t.round();
+        let from = self.mid_t as usize;
+        self.mid_to(from + 1);
+        let to = self.mid_end.unwrap_or_else(|| self.mid_frames()).min(from + BLOCK - self.out_ms.len());
+        if from >= to {
+            return false;
+        }
+        let ch = self.ch();
+        self.out.extend_from_slice(&self.mid[from * ch..to * ch]);
+        self.out_ms.extend(self.mid_ms[from..to].iter().map(|ms| ms.max(0.0) as u64));
+        self.mid_t = to as f64;
+        self.let_go();
+        true
+    }
+
+    /// The next frame, resampled to the pitch (and, not keeping it, the speed) by `ratio`,
+    /// onto `out`. False once the song's over.
+    fn next_frame(&mut self, ratio: f32) -> bool {
+        if self.kernel.ratio != ratio {
             self.kernel.set(ratio);
         }
-        let half = if ratio == 1.0 { 0 } else { self.kernel.half };
+        let half = self.kernel.half;
         // Silence past the end, for the filter to reach over.
         self.mid_to(self.mid_t as usize + half + 1);
         if self.mid_end.is_some_and(|end| self.mid_t >= end as f64) {
             return false;
         }
         let (ch, start, base) = (self.ch(), self.out.len(), self.mid_t as usize);
-        if ratio == 1.0 {
-            self.out.extend_from_slice(&self.mid[base * ch..(base + 1) * ch]);
-        } else {
-            self.out.resize(start + ch, 0.0);
-            let frame = &mut self.out[start..];
-            let mut sum = 0.0;
-            for k in base + 1 - half..=base + half {
-                let w = self.kernel.at(k as f64 - self.mid_t);
-                sum += w;
-                for (o, s) in frame.iter_mut().zip(&self.mid[k * ch..(k + 1) * ch]) {
-                    *o += w * s;
-                }
+        self.out.resize(start + ch, 0.0);
+        let frame = &mut self.out[start..];
+        let mut sum = 0.0;
+        for k in base + 1 - half..=base + half {
+            let w = self.kernel.at(k as f64 - self.mid_t);
+            sum += w;
+            for (o, s) in frame.iter_mut().zip(&self.mid[k * ch..(k + 1) * ch]) {
+                *o += w * s;
             }
-            // So the filter's table can't leave a hum or a level change.
-            if sum != 0.0 {
-                frame.iter_mut().for_each(|s| *s /= sum);
-            }
+        }
+        // So the filter's table can't leave a hum or a level change.
+        if sum != 0.0 {
+            frame.iter_mut().for_each(|s| *s /= sum);
         }
         // On the song's clock: between the two frames it falls between.
         let a = self.mid_ms[base];
@@ -525,15 +540,19 @@ impl<S: rodio::Source> Tempo<S> {
         let ms = a + (b - a) * (self.mid_t - base as f64);
         self.out_ms.push(ms.max(0.0) as u64);
         self.mid_t += ratio as f64;
-        // Let go of what's played, keeping the history.
+        self.let_go();
+        true
+    }
+
+    /// Lets go of what's played, keeping the history.
+    fn let_go(&mut self) {
         let done = (self.mid_t as usize).saturating_sub(HISTORY);
         if done >= DRAIN {
-            self.mid.drain(..done * ch);
+            self.mid.drain(..done * self.ch());
             self.mid_ms.drain(..done);
             self.mid_t -= done as f64;
             self.mid_end = self.mid_end.map(|e| e - done);
         }
-        true
     }
 }
 

@@ -2,7 +2,7 @@
 // which are kept as playlists: the header (cover above the text on a phone), its buttons,
 // the find box and sort, then the songs. What's kept, loaded, found and sorted is the
 // core's (mobile/rust/src/content.rs, over the desktop's lists.rs and find.rs).
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { BackHandler, FlatList, Modal, Pressable, RefreshControl, ScrollView, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { act, tr, useContent, useInsets, useRatingsOf, type Link, type Page, type Target, type Thumb, type Track } from '../core';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -17,7 +17,7 @@ import { I, Icon, M, MIcon } from '../ui/icon';
 import { openItems } from '../ui/Menu';
 import { PlayButton } from '../ui/PlayButton';
 import { Heart } from '../ui/Rating';
-import { Carried, Grip, lineAt, useRowDrag } from '../ui/rowDrag';
+import { Carried, dragWindow, lineAt, useRowDrag } from '../ui/rowDrag';
 import { GUTTER } from '../ui/Shelf';
 import { SkeletonRows } from '../ui/skeleton';
 import { setTopHero, TOP_H, topHeroScroll, useScrolledPast } from '../ui/TopBar';
@@ -460,14 +460,49 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
   });
   const movable = !!d.movable && !sel;
   const days = useMemo(() => (!d.shown && d.days?.length ? new Map(d.days.map((day) => [day.at, day.label])) : null), [d.shown, d.days]);
-  const extra = useMemo(() => [d.select, drag.at, movable], [d.select, drag.at, movable]);
+  // The rows are handed the same functions however often the list is drawn (a drag going
+  // over them, a song starting): only those that changed are drawn again.
+  const { tracks, shown: found, isAlbum } = d;
+  const picking = !!sel;
+  const press = useCallback(
+    (k: number) => {
+      const i = shown[k];
+      if (picking) act({ type: 'SelectRow', row: i });
+      else if (found) act({ type: 'PlayFound', tracks: found.map((j) => tracks[j]), index: k });
+      else act({ type: 'Play', tracks, index: i });
+    },
+    [picking, shown, found, tracks],
+  );
+  const { at, grip } = drag;
+  const row = useCallback(
+    ({ item: i, index: k }: { item: number; index: number }) => (
+      <Arrive seq={k} rise={10}>
+        {days?.has(i) ? (
+          <Text accessibilityRole="header" style={[t.font('bold', 22), { color: t.color.text, lineHeight: 29, marginTop: k ? 36 : 14, marginBottom: 14 }]}>
+            {days.get(i)}
+          </Text>
+        ) : null}
+        <SongRow
+          track={tracks[i]}
+          at={k}
+          numbered={isAlbum}
+          row={i}
+          picked={picked ? picked.has(i) : undefined}
+          grip={movable ? grip : undefined}
+          lifted={at?.from === k}
+          line={lineAt(at, k, shown.length)}
+          onPress={press}
+        />
+      </Arrive>
+    ),
+    [t, days, tracks, isAlbum, picked, movable, grip, at, shown, press],
+  );
   return (
     <View ref={box} style={{ flex: 1 }}>
     <ArriveGroup style={{ flex: 1 }}>
     <FlatList
       ref={list}
       data={shown}
-      extraData={extra}
       scrollEnabled={drag.scrollEnabled}
       onScroll={(e) => {
         drag.onScroll(e);
@@ -486,30 +521,8 @@ export function TrackList({ d, header, footer, hero }: { d: SongsData; header: R
       contentContainerStyle={{ paddingHorizontal: GUTTER }}
       refreshControl={<RefreshControl refreshing={false} progressViewOffset={hero ? insets.top + TOP_H : 0} onRefresh={() => act({ type: 'Refresh' })} colors={[t.color.accent]} progressBackgroundColor={t.color.menuSolid} />}
       initialNumToRender={14}
-      windowSize={11}
-      renderItem={({ item: i, index: k }) => (
-          <Arrive seq={k} rise={10}>
-            {days?.has(i) ? (
-              <Text accessibilityRole="header" style={[t.font('bold', 22), { color: t.color.text, lineHeight: 29, marginTop: k ? 36 : 14, marginBottom: 14 }]}>
-                {days.get(i)}
-              </Text>
-            ) : null}
-            <SongRow
-              track={d.tracks[i]}
-              numbered={d.isAlbum}
-              row={i}
-              picked={picked ? picked.has(i) : undefined}
-              grip={movable ? <Grip drag={drag} row={k} height={rowH} /> : undefined}
-              lifted={drag.at?.from === k}
-              line={lineAt(drag.at, k, shown.length)}
-              onPress={() => {
-                if (picked) act({ type: 'SelectRow', row: i });
-                else if (d.shown) act({ type: 'PlayFound', tracks: d.shown.map((j) => d.tracks[j]), index: k });
-                else act({ type: 'Play', tracks: d.tracks, index: i });
-              }}
-            />
-          </Arrive>
-      )}
+      windowSize={dragWindow(at, 11)}
+      renderItem={row}
     />
     </ArriveGroup>
     <Carried drag={drag} track={drag.at ? d.tracks[shown[drag.at.from]] : undefined} height={rowH} inset={GUTTER} />

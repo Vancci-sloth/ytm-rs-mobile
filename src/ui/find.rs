@@ -3,9 +3,9 @@
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 
 pub use crate::find::*;
-use super::widgets::{icon_at, named};
 use super::Page;
-use crate::model::Track;
+use super::tracks::Tracks;
+use super::widgets::{icon_at, named};
 use crate::theme::{self, icon};
 
 pub const BOX_W: f32 = 260.0;
@@ -14,8 +14,8 @@ const BOX_H: f32 = 38.0;
 impl ListFind {
     /// The box, for a list of `tracks`, with how many match inside it: true when what's
     /// looked for changed.
-    pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
-        let Some(total) = self.shown(page, tracks) else { return false };
+    pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: Tracks) -> bool {
+        let Some(total) = self.shown(page, &tracks) else { return false };
         let w = ui.available_width().min(BOX_W);
         let (rect, field) = ui.allocate_exact_size(vec2(w, BOX_H), Sense::click());
         let field = field.on_hover_cursor(egui::CursorIcon::Text);
@@ -23,7 +23,7 @@ impl ListFind {
         icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), icon::SEARCH, 15.0, theme::text_dim());
         let clearable = !self.query.is_empty();
         let end = rect.right() - if clearable { 36.0 } else { 12.0 };
-        let count = self.searching(page).then(|| self.found(page, tracks)).flatten().map(|f| ui.painter().layout_no_wrap(crate::tr!("ui-find-count", found = f.rows.len(), total = total), theme::regular(12.5), theme::text_faint()));
+        let count = self.searching(page).then(|| tracks.found(ui.ctx(), self, page)).flatten().map(|f| ui.painter().layout_no_wrap(crate::tr!("ui-find-count", found = f.rows.len(), total = total), theme::regular(12.5), theme::text_faint()));
         let count_w = count.as_ref().map_or(0.0, |g| g.size().x + 8.0);
         let inner = Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2((end - count_w).max(rect.left() + 60.0), rect.bottom() - 3.0));
         if let Some(g) = count {

@@ -582,7 +582,7 @@ impl Content {
     /// A kept playlist's Play, its files looked at (`poll_offline_play`).
     pub(crate) fn tick_downloads(&mut self, play: &Play) {
         let Some(pending) = &self.dl.play_pending else { return };
-        let (generation, allow_song, clean) = play.with(|p| (p.generation, p.allows_song_versions(), p.settings.hide_explicit));
+        let (generation, allow_song, clean) = play.read(|p| (p.generation, p.allows_song_versions(), p.settings.hide_explicit));
         if self.page != Page::Library(LibTab::Downloads)
             || self.dl.scope != self.backend.playlist_cache_scope()
             || pending.generation != generation
@@ -621,11 +621,14 @@ impl Content {
     pub(super) fn download_act(&mut self, kind: &str, v: &Value, play: &Play) -> anyhow::Result<bool> {
         match kind {
             // An album's or playlist's Download, or a selection's (`Action::DownloadMany`):
-            // `tracks` null, the backend loads all of it.
+            // `tracks` null, the backend loads all of it, unless it's here whole (`list`).
             "DownloadMany" => {
                 let target: Option<Target> = v.get("target").filter(|t| !t.is_null()).map(|t| serde_json::from_value(t.clone())).transpose()?;
                 let title = v.get("title").and_then(Value::as_str).unwrap_or_default().to_owned();
-                let tracks: Option<Vec<Track>> = v.get("tracks").filter(|t| !t.is_null()).map(|t| serde_json::from_value(t.clone())).transpose()?;
+                let tracks: Option<Vec<Track>> = match v.get("list").and_then(Value::as_str) {
+                    Some(id) => self.lists.get(id).filter(|o| o.complete).map(|o| o.c.tracks.clone()),
+                    None => v.get("tracks").filter(|t| !t.is_null()).map(|t| serde_json::from_value(t.clone())).transpose()?,
+                };
                 self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
             // Its Downloading's X (`Action::CancelDownload`): kept, it stops being.
@@ -660,12 +663,12 @@ impl Content {
                 let picked = v.get("index").and_then(Value::as_u64).map(|i| i as usize);
                 // The song playing, tapped in the list the queue plays from: it pauses or
                 // goes on (`offline_playlists::draw`).
-                let current = play.with(|p| p.current_id().filter(|_| p.resume_at.is_none()).map(str::to_owned));
+                let current = play.read(|p| p.current_id().filter(|_| p.resume_at.is_none()).map(str::to_owned));
                 if picked.and_then(|i| tracks.get(i)).is_some_and(|t| current.as_deref() == Some(t.id.as_str())) && !self.tap_replays(play) {
                     play.with(|p| p.toggle());
                     return Ok(true);
                 }
-                let (generation, allow_song, clean) = play.with(|p| (p.generation, p.allows_song_versions(), p.settings.hide_explicit));
+                let (generation, allow_song, clean) = play.read(|p| (p.generation, p.allows_song_versions(), p.settings.hide_explicit));
                 let ready = self.backend.check_offline_playlist(tracks, picked, allow_song, clean);
                 self.dl.play_pending = Some(PendingPlay { generation, allow_song, clean, ready });
             }
@@ -694,7 +697,7 @@ impl Content {
         }
         json!({
             "label": crate::tr!("settings-download"), "glyph": "DOWNLOAD",
-            "act": { "type": "DownloadMany", "target": target, "title": title, "tracks": if complete { json!(tracks) } else { Value::Null } },
+            "act": { "type": "DownloadMany", "target": target, "title": title, "list": complete.then_some(id) },
         })
     }
 

@@ -3384,6 +3384,7 @@ impl Glow {
             let atlas = self.atlas(ctx, atlas_size, &uvs);
             self.uvs = uvs;
             for j in jobs {
+                let ppp = glow_ppp(j.radius, ppp);
                 let bounds = j.quads.iter().fold(Rect::NOTHING, |a, q| a.union(q.0));
                 let source = glow_source(&j, bounds, ppp);
                 let (slot, rect) = match self.textures.remove(&j.key) {
@@ -3664,6 +3665,13 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Scratch
     scratch.alpha.clear();
     scratch.alpha.extend(buf.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8));
     Some(([w, h], Rect::from_min_size(origin, vec2(w as f32, h as f32) / ppp)))
+}
+
+/// The bitmap pixels per point a glow is worked out at. A phone's screen has close to three,
+/// and a wide blur is as soft from half of them, stretched back: a quarter of the work, at
+/// every frame of a word being sung.
+fn glow_ppp(radius: f32, ppp: f32) -> f32 {
+    if cfg!(target_os = "android") && radius * 0.5 * ppp >= 4.0 { ppp * 0.5 } else { ppp }
 }
 
 /// What a word's glow image depends on, in steps too small to see through the blur: its

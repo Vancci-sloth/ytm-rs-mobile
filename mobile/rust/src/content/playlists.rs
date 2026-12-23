@@ -168,7 +168,7 @@ impl Content {
                 // Played partway and left for something else: on from the song it got to,
                 // not from its first, which is Play's (`pages::collection`). Not while it's
                 // what plays.
-                let playing = play.source().is_some_and(|s| s == Target::Playlist(id.clone())) && !play.with(|p| p.queue.plays_elsewhere());
+                let playing = play.source().is_some_and(|s| s == Target::Playlist(id.clone())) && !play.read(|p| p.queue.plays_elsewhere());
                 if !playing
                     && let Some(at) = play.left_at(id)
                     && let Some(i) = o.c.tracks.iter().position(|t| t.id == at).filter(|&i| i > 0)

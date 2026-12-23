@@ -38,6 +38,36 @@ class CorePlayer(private val context: Context) : SimpleBasePlayer(Looper.getMain
     invalidateState()
   }
 
+  /** The queue as media3 has it, made once for each queue: the state is read again at every play and pause. */
+  private var made: List<uniffi.ytm_mobile.MediaItem>? = null
+  private var items: List<MediaItemData> = emptyList()
+
+  private fun itemsOf(queue: List<uniffi.ytm_mobile.MediaItem>): List<MediaItemData> {
+    if (queue !== made) {
+      items = queue.mapIndexed { i, item -> itemData(i, item.id, item.title, item.artist, null, item.art, item.durationMs) }
+      made = queue
+    }
+    return items
+  }
+
+  private fun itemData(place: Int, id: String, title: String, artist: String, album: String?, art: String?, duration: ULong?): MediaItemData {
+    val metadata = MediaMetadata.Builder()
+      .setTitle(title)
+      .setArtist(artist)
+      .setAlbumTitle(album)
+      .setArtworkUri(art?.let(Uri::parse))
+      .setIsPlayable(true)
+      .setIsBrowsable(false)
+      .build()
+    // The same song can be in the queue twice: its place makes it unique.
+    return MediaItemData.Builder("$place:$id")
+      .setMediaItem(MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata).build())
+      .setMediaMetadata(metadata)
+      .setDurationUs(duration?.let { it.toLong() * 1000 } ?: C.TIME_UNSET)
+      .setIsSeekable(true)
+      .build()
+  }
+
   override fun getState(): State {
     val m = media
     val commands = Player.Commands.Builder()
@@ -68,38 +98,19 @@ class CorePlayer(private val context: Context) : SimpleBasePlayer(Looper.getMain
       .setMaxSeekToPreviousPositionMs(3_000)
       .setSeekBackIncrementMs(10_000)
       .setSeekForwardIncrementMs(10_000)
-    if (m == null || m.empty || m.queue.isEmpty()) {
+    val queue = m?.queue.orEmpty()
+    if (m == null || m.empty || queue.isEmpty()) {
       return builder.setPlaybackState(STATE_IDLE).build()
     }
-    val index = (m.index?.toInt() ?: 0).coerceIn(0, m.queue.size - 1)
-    val items = m.queue.mapIndexed { i, item ->
-      // The one playing as the core shows it: a song version standing in has its own
-      // title and length.
-      val current = i == index
-      val title = if (current) m.title else item.title
-      val artist = if (current) m.artist else item.artist
-      val art = if (current) m.art else item.art
-      val duration = if (current) m.durationMs else item.durationMs
-      val metadata = MediaMetadata.Builder()
-        .setTitle(title)
-        .setArtist(artist)
-        .setAlbumTitle(if (current) m.album else null)
-        .setArtworkUri(art?.let(Uri::parse))
-        .setIsPlayable(true)
-        .setIsBrowsable(false)
-        .build()
-      // The same song can be in the queue twice: its place makes it unique.
-      MediaItemData.Builder("$i:${item.id}")
-        .setMediaItem(MediaItem.Builder().setMediaId(item.id).setMediaMetadata(metadata).build())
-        .setMediaMetadata(metadata)
-        .setDurationUs(duration?.let { it.toLong() * 1000 } ?: C.TIME_UNSET)
-        .setIsSeekable(true)
-        .build()
-    }
+    val index = (m.index?.toInt() ?: 0).coerceIn(0, queue.size - 1)
+    // The one playing as the core shows it: a song version standing in has its own title
+    // and length.
+    val playlist = itemsOf(queue).toMutableList()
+    playlist[index] = itemData(index, queue[index].id, m.title, m.artist, m.album, m.art, m.durationMs)
     val position = m.positionMs.toLong()
     val moving = m.playing && !m.loading
     return builder
-      .setPlaylist(items)
+      .setPlaylist(playlist)
       .setCurrentMediaItemIndex(index)
       .setContentPositionMs(PositionSupplier.getExtrapolating(position, if (moving) 1f else 0f))
       .setPlayWhenReady(m.playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)

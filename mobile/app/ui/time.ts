@@ -1,4 +1,5 @@
-// Times as the desktop writes them (`player::fmt_time`, `ui::fmt_end`, `ui::fmt_running`).
+// Times as the desktop writes them (`player::fmt_time`, `ui::fmt_running`; `ui::fmt_end` is
+// SongViews.kt's).
 
 /** `player::fmt_time`: whole seconds as "m:ss". */
 export const fmtTime = (secs: number) => {
@@ -16,9 +17,6 @@ function fmtLeft(pos: number, total: number, left: boolean): string | null {
   if (!(left && total > 0)) return null;
   return '-' + fmtTime(pos >= total ? 0 : Math.max(0, wholeLength(total) - Math.max(0, Math.trunc(pos))));
 }
-
-/** The right end of a time split along a seek bar: the length, or with `left` the time still to go. */
-export const fmtEnd = (pos: number, total: number, left: boolean) => fmtLeft(pos, total, left) ?? fmtTime(wholeLength(total));
 
 /** A running time as one label: "0:36 / 1:27", or with `left` "-0:51 / 1:27". */
 export const fmtRunning = (pos: number, total: number, left: boolean) =>

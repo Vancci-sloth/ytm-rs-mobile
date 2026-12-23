@@ -204,7 +204,7 @@ impl Content {
     /// A link's song: it plays as a song tapped does, and a paused one goes on (`actions::play_linked`).
     fn play_linked(&mut self, t: Track, play: &Play, out: &mut Outcome) -> anyhow::Result<()> {
         let hidden = play.hide_explicit() && t.explicit;
-        let paused = !hidden && !play.jam_guest() && play.with(|p| !p.playing() && playing_song(p, &t.id));
+        let paused = !hidden && !play.jam_guest() && play.read(|p| !p.playing() && playing_song(p, &t.id));
         self.play_pending = None;
         self.drop_link_play();
         self.open_target(Target::Song(t), play, out)?;

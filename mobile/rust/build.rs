@@ -10,4 +10,12 @@ fn main() {
     generated::theme_presets(&root);
     generated::lastfm_key();
     generated::locales(&root);
+    generated::solver(&root);
+    generated::fonts(&root);
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+        // Relocations packed as Android has read them since 6.0 (a tenth of their size), and
+        // functions that come out the same kept once.
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--pack-dyn-relocs=android");
+        println!("cargo:rustc-link-arg-cdylib=-Wl,--icf=all");
+    }
 }

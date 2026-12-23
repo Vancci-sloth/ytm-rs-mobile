@@ -1,10 +1,11 @@
 // An artist's page (`pages::artist`): the banner with the name over it, the buttons, top
 // songs, releases (which load more as their shelf reaches its end), and the rest by kind.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Image, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { act, tr, usePlayerOf, useContent, useInsets, type Card, type Thumb, type Track } from '../core';
 import { colorOf, useTheme } from '../theme';
+import { ScrollPart } from '../ui/arrive';
 import { activeState } from '../ui/Card';
 import { Pill } from '../ui/controls';
 import { CreditLine, type Credit } from '../ui/CreditLine';
@@ -129,14 +130,14 @@ function Releases({ r, i }: { r: ArtistData['releases'][number]; i: number }) {
     act({ type: 'ArtistReleases', shelf: i });
   };
   return (
-    <View>
+    <ScrollPart>
       <CardsShelf title={r.title} cards={r.cards} onEnd={r.load === 'ready' ? () => act({ type: 'ArtistReleases', shelf: i }) : undefined} reveal={reveal} />
       <View style={{ marginTop: 8, flexDirection: 'row' }}>
         {r.load === 'ready' ? <Pill label={tr('nav-more-releases')} onPress={more} /> : null}
         {r.load === 'loading' ? <Text style={[t.font('regular', 14), { color: t.color.textDim }]}>{tr('ui-loading')}</Text> : null}
         {r.load === 'failed' ? <Pill label={tr('ui-try-again')} onPress={() => act({ type: 'ArtistReleases', shelf: i })} /> : null}
       </View>
-    </View>
+    </ScrollPart>
   );
 }
 
@@ -148,6 +149,8 @@ export function Artist({ id }: { id: string }) {
   const insets = useInsets();
   const a = view.data;
   const active = usePlayerOf((p) => (a ? activeState(p, { Artist: a.id }) : null));
+  const topAll = a?.topAll;
+  const playTop = useCallback((index: number) => topAll && act({ type: 'Play', tracks: topAll, index }), [topAll]);
   // The top bar takes the name once the one over the banner has gone under it.
   const at = heroHeight(width, height) - insets.top - TOP_H;
   useEffect(() => {
@@ -199,8 +202,8 @@ export function Artist({ id }: { id: string }) {
         title={a.topTitle}
         tracks={a.top}
         rows={4}
-        onPlayAll={() => act({ type: 'Play', tracks: a.topAll, index: 0 })}
-        onPick={(i) => act({ type: 'Play', tracks: a.topAll, index: i })}
+        onPlayAll={() => playTop(0)}
+        onPick={playTop}
         more={topPlaylist ? { label: tr('nav-show-all'), onPress: () => act({ type: 'Open', target: { Playlist: topPlaylist } }) } : undefined}
       />
       {a.releases.map((r, i) => (
